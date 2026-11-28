@@ -278,6 +278,31 @@ export async function iniciarFase3(documento: string, reanudar = false): Promise
   return leer<Ejecucion>(respuesta)
 }
 
+export type EstadoFaseDocumento = 'completada' | 'incompleta' | 'en_curso' | 'pendiente'
+
+/** Una fase de un documento, según lo que dejó en disco (orchestrator/api.py). */
+export interface FaseDelDocumento {
+  fase: 1 | 2 | 3
+  nombre: string
+  estado: EstadoFaseDocumento
+  /** Qué dejó la fase, p. ej. «4 de 6 servicios». Vacío si no se hizo. */
+  detalle: string | null
+}
+
+export interface EstadoDocumento {
+  documento: string
+  fases: FaseDelDocumento[]
+  /** Última generación de la fase 3, para verla sin volver a ejecutarla. */
+  servicios: ResumenFase3 | null
+}
+
+/** Qué fases se completaron con el documento y cuáles faltan; sigue valiendo tras reiniciar la API. */
+export async function obtenerEstadoDocumento(idDocumento: string): Promise<EstadoDocumento> {
+  return leer<EstadoDocumento>(
+    await fetch(`/documentos/${encodeURIComponent(idDocumento)}/estado`),
+  )
+}
+
 export async function listarEjecuciones(estado?: EstadoEjecucion): Promise<Ejecucion[]> {
   const consulta = estado ? `?estado=${estado}` : ''
   return leer<Ejecucion[]>(await fetch(`/ejecuciones${consulta}`))

@@ -10,6 +10,7 @@ import {
   obtenerSalud,
   type DocumentoCargado,
   type Fase,
+  type ResumenFase3,
   type Salud,
 } from './api'
 import { ArquitecturaPropuesta } from './componentes/ArquitecturaPropuesta'
@@ -55,6 +56,8 @@ export default function App() {
   const [inicio, setInicio] = useState<Inicio>({ tipo: 'inactivo' })
   const [inicio2, setInicio2] = useState<Inicio>({ tipo: 'inactivo' })
   const [inicio3, setInicio3] = useState<Inicio>({ tipo: 'inactivo' })
+  // Resultado de la fase 3 guardado en disco que la persona pidió ver desde la lista de documentos.
+  const [guardados, setGuardados] = useState<ResumenFase3 | null>(null)
   const { eventos, conexion: conexionEventos } = useEventosEjecucion(seguida?.id ?? null)
   const { eventos: eventos2, conexion: conexionEventos2 } = useEventosEjecucion(
     seguida2?.id ?? null,
@@ -66,9 +69,18 @@ export default function App() {
   const resultado = resultadoDe(eventos)
   const arquitectura = arquitecturaDe(eventos2)
   const servicios = serviciosDe(eventos3)
+  // Lo que acaba de generar esta sesión, o lo guardado en disco que se pidió ver.
+  const serviciosAMostrar = servicios ?? guardados
   const terminada = finDe(eventos) !== null || conexionEventos === 'perdida'
   const terminada2 = finDe(eventos2) !== null || conexionEventos2 === 'perdida'
   const terminada3 = finDe(eventos3) !== null || conexionEventos3 === 'perdida'
+  // Cambia cuando una ejecución empieza o termina: la lista de documentos relee qué fases tiene
+  // cada uno, que es lo que esas ejecuciones dejan en disco.
+  const version = [
+    `${seguida?.id}:${terminada}`,
+    `${seguida2?.id}:${terminada2}`,
+    `${seguida3?.id}:${terminada3}`,
+  ].join('|')
   const ocupado =
     inicio.tipo === 'iniciando' ||
     inicio2.tipo === 'iniciando' ||
@@ -97,7 +109,40 @@ export default function App() {
     (!fase3Completada || faltan3 > 0) &&
     (seguida3 === null || terminada3)
 
+  // Seguir con otro documento deja sin sentido lo que se mostraba del anterior.
+  function limpiarOtrosDocumentos(documento: DocumentoCargado) {
+    if (seguida && seguida.documento !== documento.id) setSeguida(null)
+    if (seguida2 && seguida2.documento !== documento.id) setSeguida2(null)
+    if (seguida3 && seguida3.documento !== documento.id) setSeguida3(null)
+    setGuardados(null)
+  }
+
+  /** Fase 2 desde la lista de documentos: parte de los requisitos que ya dejó la fase 1. */
+  async function proponerDesdeLaLista(documento: DocumentoCargado) {
+    limpiarOtrosDocumentos(documento)
+    await continuarConLaFase2({ id: '', documento: documento.id, nombreDocumento: documento.nombre })
+  }
+
+  /** Fase 3 desde la lista de documentos; con `reanudar` genera solo los servicios que faltan. */
+  async function generarDesdeLaLista(documento: DocumentoCargado, reanudar: boolean) {
+    limpiarOtrosDocumentos(documento)
+    await continuarConLaFase3(
+      { id: '', documento: documento.id, nombreDocumento: documento.nombre },
+      reanudar,
+    )
+  }
+
+  function verServiciosGuardados(resumen: ResumenFase3) {
+    setSeguida3(null)
+    setGuardados(resumen)
+    // La tarjeta sale al final de la página: se lleva la vista hasta ella.
+    window.setTimeout(() => {
+      document.getElementById('servicios-generados')?.scrollIntoView?.({ block: 'start' })
+    }, 0)
+  }
+
   async function procesar(documento: DocumentoCargado) {
+    setGuardados(null)
     setInicio({ tipo: 'iniciando' })
     try {
       const ejecucion = await iniciarEjecucion(documento.id)
@@ -114,6 +159,7 @@ export default function App() {
   }
 
   async function continuarConLaFase2(origen: Seguida) {
+    setGuardados(null)
     setInicio2({ tipo: 'iniciando' })
     try {
       const ejecucion = await iniciarFase2(origen.documento)
@@ -129,6 +175,7 @@ export default function App() {
   }
 
   async function continuarConLaFase3(origen: Seguida, reanudar = false) {
+    setGuardados(null)
     setInicio3({ tipo: 'iniciando' })
     try {
       const ejecucion = await iniciarFase3(origen.documento, reanudar)
@@ -187,6 +234,15 @@ export default function App() {
             onCargado={(documento) => setDocumentos((previos) => [documento, ...previos])}
             onProcesar={(documento) => void procesar(documento)}
             ocupado={ocupado}
+          />
+          <DocumentosCargados
+            documentos={documentos}
+            ocupado={ocupado}
+            version={version}
+            onProcesar={(documento) => void procesar(documento)}
+            onProponer={(documento) => void proponerDesdeLaLista(documento)}
+            onGenerar={(documento, reanudar) => void generarDesdeLaLista(documento, reanudar)}
+            onVerServicios={(_documento, resumen) => verServiciosGuardados(resumen)}
           />
           {inicio.tipo === 'error' && (
             <p className="aviso aviso--error" role="alert">
@@ -252,12 +308,7 @@ export default function App() {
               }}
             />
           )}
-          {servicios && <ServiciosGenerados resumen={servicios} />}
-          <DocumentosCargados
-            documentos={documentos}
-            onProcesar={(documento) => void procesar(documento)}
-            ocupado={ocupado}
-          />
+          {serviciosAMostrar && <ServiciosGenerados resumen={serviciosAMostrar} />}
         </div>
         <ListaFases
           fases={fases}

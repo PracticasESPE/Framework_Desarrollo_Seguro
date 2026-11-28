@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from orchestrator import __version__
+from orchestrator.architecture import Arquitectura
 from orchestrator.config import obtener_configuracion
 from orchestrator.documentos import (
     ID_DOCUMENTO,
@@ -51,8 +52,10 @@ from orchestrator.ejecuciones import (
     trabajo_fase1,
     trabajo_fase2,
     trabajo_fase3,
+    ultima_fase3,
 )
 from orchestrator.fases import FASES, Fase
+from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
 from orchestrator.llm import ProveedorLLM, crear_proveedor
 
@@ -311,6 +314,126 @@ def fabrica_contexto() -> CrearContexto | None:
 
 
 Registro = Annotated[RegistroEjecuciones, Depends(registro_ejecuciones)]
+
+
+class FaseDelDocumento(BaseModel):
+    fase: Literal[1, 2, 3]
+    nombre: str
+    estado: Literal["completada", "incompleta", "en_curso", "pendiente"]
+    detalle: str | None = Field(default=None, description="Qué dejó la fase, p. ej. «4 de 6»")
+
+
+class EstadoDocumento(BaseModel):
+    documento: str
+    fases: list[FaseDelDocumento]
+    servicios: ResultadoSistema | None = Field(
+        default=None, description="Resumen de la última generación de la fase 3, si la hay"
+    )
+
+
+@app.get(
+    "/documentos/{id_documento}/estado",
+    tags=["documentos"],
+    summary="Qué fases se completaron con el documento y cuáles faltan",
+    responses={404: _error("El documento no existe")},
+)
+def ver_estado_del_documento(
+    id_documento: IdDocumento,
+    carpeta: Carpeta,
+    destino: CarpetaRequisitos,
+    destino_arquitectura: CarpetaArquitectura,
+    destino_servicios: CarpetaServicios,
+    registro: Registro,
+) -> EstadoDocumento:
+    """Se lee del disco (lo que dejaron las fases), así que sigue valiendo tras reiniciar la API.
+
+    La fase 3 queda «incompleta» si algún servicio no terminó (por ejemplo, por el límite de uso
+    del LLM): se puede reanudar sin repetir los que ya están.
+    """
+    try:
+        obtener_documento(carpeta, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+    en_curso = {
+        e.fase_actual
+        for e in registro.listar()
+        if e.documento == id_documento and not e.terminada and e.fase_actual
+    }
+    fases = [
+        _fase_del_documento(1, NOMBRES_FASES[1], en_curso, _detalle_fase1(destino, id_documento)),
+        _fase_del_documento(
+            2, NOMBRES_FASES[2], en_curso, _detalle_fase2(destino_arquitectura, id_documento)
+        ),
+    ]
+    servicios = _servicios_guardados(destino_servicios, id_documento)
+    if servicios is None:
+        fases.append(_fase_del_documento(3, NOMBRES_FASES[3], en_curso, None))
+    else:
+        total = len(servicios.servicios)
+        fases.append(
+            _fase_del_documento(
+                3,
+                NOMBRES_FASES[3],
+                en_curso,
+                f"{servicios.completos} de {total} servicios",
+                incompleta=servicios.completos < total,
+            )
+        )
+    return EstadoDocumento(documento=id_documento, fases=fases, servicios=servicios)
+
+
+NOMBRES_FASES = {1: "Requisitos", 2: "Arquitectura", 3: "Microservicios"}
+
+
+def _fase_del_documento(
+    fase: Literal[1, 2, 3],
+    nombre: str,
+    en_curso: set[int | None],
+    detalle: str | None,
+    incompleta: bool = False,
+) -> FaseDelDocumento:
+    if fase in en_curso:
+        estado = "en_curso"
+    elif detalle is None:
+        estado = "pendiente"
+    else:
+        estado = "incompleta" if incompleta else "completada"
+    return FaseDelDocumento(fase=fase, nombre=nombre, estado=estado, detalle=detalle)
+
+
+def _detalle_fase1(carpeta: Path, id_documento: str) -> str | None:
+    try:
+        modelo = ModeloRequisitos.model_validate_json(
+            (carpeta / f"{id_documento}.modelo_requisitos.json").read_bytes()
+        )
+    except (OSError, ValidationError):
+        return None
+    return f"{len(modelo.requisitos)} requisitos"
+
+
+def _detalle_fase2(carpeta: Path, id_documento: str) -> str | None:
+    """Solo existe `arquitectura.json` si OPA aprobó la propuesta."""
+    try:
+        arquitectura = Arquitectura.model_validate_json(
+            (carpeta / nombre_arquitectura(id_documento)).read_bytes()
+        )
+    except (OSError, ValidationError):
+        return None
+    return f"{len(arquitectura.servicios)} servicios"
+
+
+def _servicios_guardados(carpeta: Path, id_documento: str) -> ResultadoSistema | None:
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        return None
+    try:
+        resultado = ResultadoSistema.model_validate_json((ultima / ARCHIVO_RESUMEN).read_bytes())
+    except (OSError, ValidationError):
+        return None
+    # Solo el nombre de la carpeta, como en el evento de la fase 3: nunca la ruta de la máquina.
+    resultado.carpeta = ultima.name
+    return resultado
 
 
 class SolicitudEjecucion(BaseModel):

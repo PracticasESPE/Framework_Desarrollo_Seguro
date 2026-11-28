@@ -26,7 +26,7 @@ export function ServiciosGenerados({ resumen }: { resumen: ResumenFase3 }) {
   const llamadas = usos.reduce((suma, u) => suma + u.llamadas, 0)
 
   return (
-    <section className="tarjeta" aria-labelledby="titulo-servicios">
+    <section id="servicios-generados" className="tarjeta" aria-labelledby="titulo-servicios">
       <div className="tarjeta__cabecera">
         <h2 id="titulo-servicios">Microservicios generados</h2>
         <span className={`estado ${todos ? 'estado--ok' : 'estado--error'}`}>
@@ -34,8 +34,8 @@ export function ServiciosGenerados({ resumen }: { resumen: ResumenFase3 }) {
         </span>
       </div>
       <p className="tarjeta__intro">
-        En <code>salida/servicios/{resumen.carpeta}</code>, con un resumen de cada uno en{' '}
-        <code>sistema.json</code>.
+        De <strong>{resumen.documento}</strong>, en <code>salida/servicios/{resumen.carpeta}</code>,
+        con un resumen de cada uno en <code>sistema.json</code>.
         {!resumen.compilado && ' Se generaron sin compilar: falta comprobarlos con tsc y Jest.'}
       </p>
 
@@ -91,7 +91,7 @@ export function ServiciosGenerados({ resumen }: { resumen: ResumenFase3 }) {
 function Servicio({ servicio }: { servicio: ServicioGenerado }) {
   const titulo = `servicio-${servicio.servicio}`
   return (
-    <article className="ficha" aria-labelledby={titulo}>
+    <article className="servicio" aria-labelledby={titulo}>
       <div className="tarjeta__cabecera">
         <h3 id={titulo}>{servicio.servicio}</h3>
         <span className={`estado ${servicio.completo ? 'estado--ok' : 'estado--error'}`}>
