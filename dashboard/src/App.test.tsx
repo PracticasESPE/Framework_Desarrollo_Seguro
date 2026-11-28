@@ -186,6 +186,8 @@ interface Simulacion {
   ejecuciones?: Ejecucion[]
   /** Respuesta de POST /ejecuciones/{id}/cancelar. */
   alCancelar?: Response
+  /** Lo que devuelve GET /documentos/{id}/estado (qué fases tiene el documento en disco). */
+  estadoDocumento?: unknown
 }
 
 /** La petición de POST /ejecuciones que lanza la fase 2. */
@@ -210,6 +212,7 @@ function simularApi({
   alIniciarFase3,
   ejecuciones = [],
   alCancelar,
+  estadoDocumento,
 }: Simulacion = {}) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation((entrada, init) => {
     const ruta = typeof entrada === 'string' ? entrada : ''
@@ -225,6 +228,9 @@ function simularApi({
     }
     if (ruta === '/ejecuciones' && alIniciar) return Promise.resolve(alIniciar)
     if (ruta.endsWith('/cancelar') && alCancelar) return Promise.resolve(alCancelar)
+    if (ruta === `/documentos/${DOCUMENTO.id}/estado` && estadoDocumento) {
+      return Promise.resolve(json(estadoDocumento))
+    }
     return Promise.reject(new Error(`Ruta no simulada: ${ruta}`))
   })
 }
@@ -953,6 +959,58 @@ describe('App: fase 3', () => {
         body: JSON.stringify({ documento: DOCUMENTO.id, fase: 3, reanudar: true }),
       }),
     )
+  })
+
+  it('desde la lista de documentos reanuda la fase 3 de un documento que quedó a medias', async () => {
+    const fetchSimulado = simularApi({
+      alIniciarFase3: respuestaJson(EJECUCION_FASE3, 201),
+      estadoDocumento: {
+        documento: DOCUMENTO.id,
+        fases: [
+          { fase: 1, nombre: 'Requisitos', estado: 'completada', detalle: '5 requisitos' },
+          { fase: 2, nombre: 'Arquitectura', estado: 'completada', detalle: '6 servicios' },
+          { fase: 3, nombre: 'Microservicios', estado: 'incompleta', detalle: '4 de 6 servicios' },
+        ],
+        servicios: SERVICIOS,
+      },
+    })
+    const usuario = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByText('Fase 3 incompleta (4 de 6 servicios)')).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'tienda.docx' }))
+    await usuario.click(
+      screen.getByRole('button', { name: 'Generar los servicios que faltan de tienda.docx' }),
+    )
+
+    expect(llamadasDeFase3(fetchSimulado).at(-1)?.[1]).toEqual(
+      expect.objectContaining({
+        body: JSON.stringify({ documento: DOCUMENTO.id, fase: 3, reanudar: true }),
+      }),
+    )
+    expect(await screen.findByRole('region', { name: 'Progreso de la fase 3' })).toBeInTheDocument()
+  })
+
+  it('desde la lista de documentos muestra los servicios que ya estaban generados', async () => {
+    simularApi({
+      estadoDocumento: {
+        documento: DOCUMENTO.id,
+        fases: [
+          { fase: 1, nombre: 'Requisitos', estado: 'completada', detalle: '5 requisitos' },
+          { fase: 2, nombre: 'Arquitectura', estado: 'completada', detalle: '6 servicios' },
+          { fase: 3, nombre: 'Microservicios', estado: 'completada', detalle: '1 de 1 servicios' },
+        ],
+        servicios: SERVICIOS,
+      },
+    })
+    const usuario = userEvent.setup()
+    render(<App />)
+    await usuario.click(await screen.findByRole('button', { name: 'tienda.docx' }))
+    expect(screen.queryByRole('region', { name: 'Microservicios generados' })).not.toBeInTheDocument()
+    await usuario.click(
+      screen.getByRole('button', { name: 'Ver los servicios generados de tienda.docx' }),
+    )
+    expect(screen.getByRole('region', { name: 'Microservicios generados' })).toBeInTheDocument()
   })
 
   it('muestra el motivo si el motor no puede lanzar la fase 3 y permite reintentar', async () => {

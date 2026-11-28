@@ -12,7 +12,12 @@ necesita servidor propio ni CORS. No forma parte de lo que genera el framework.
 - **Escribir los requisitos.** En la pestaña «Escribir requisitos» se pueden escribir o pegar los
   requisitos o historias de usuario. Se envían como `requisitos-escritos.md` por la misma ruta y con
   las mismas validaciones que un archivo, así que para la fase 1 son un documento más.
-- **Documentos cargados.** Lista de lo subido, del más reciente al más antiguo.
+- **Documentos cargados.** Lista de lo subido, del más reciente al más antiguo, con lo que falta de
+  cada uno («Sin procesar», «Falta la fase 2», «Fase 3 incompleta (4 de 6 servicios)»). Al abrir un
+  documento se ven sus 3 fases y se sigue desde donde quedó: proponer la arquitectura, generar los
+  microservicios, generar solo los que faltan o ver los servicios ya generados. El estado sale del
+  disco (`GET /documentos/{id}/estado`), así que sigue ahí tras reiniciar la API o recargar la
+  página. Los servicios generados con la CLI también se pueden ver aquí.
 - **Fases del pipeline.** Las 11 fases que publica el motor en `/fases`, con los gates resaltados.
 - **Estado del motor.** Versión de la API, o aviso si no está levantada.
 

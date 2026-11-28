@@ -989,3 +989,187 @@ progress::-moz-progress-bar {
   font-size: 0.82rem;
   text-align: center;
 }
+
+/* Un servicio generado: cabecera, comprobaciones y tabla de entidades, una debajo de otra. */
+.servicio {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--borde);
+}
+
+.servicio .tarjeta__intro,
+.servicio .pasos {
+  margin: 0;
+}
+
+/* Documentos: filas que se abren para ver qué fases se hicieron y cuáles faltan. */
+.estado--aviso {
+  color: var(--gate);
+  background: var(--gate-suave);
+  border-color: transparent;
+}
+
+.estado--fila {
+  display: inline-block;
+  margin-left: 0;
+  padding: 2px 10px;
+  font-size: 0.8rem;
+  white-space: normal;
+}
+
+/* En la lista de documentos, el estado puede ocupar dos líneas en vez de empujar el botón fuera. */
+.tabla td:has(> .estado--fila) {
+  white-space: normal;
+  min-width: 150px;
+}
+
+.desplegable {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desplegable:hover {
+  background: var(--acento-suave);
+}
+
+.desplegable:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+
+.desplegable__flecha {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 6px solid currentcolor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s ease;
+}
+
+.desplegable[aria-expanded='true'] .desplegable__flecha {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desplegable__flecha {
+    transition: none;
+  }
+}
+
+.tabla__fila--abierta td {
+  border-bottom-color: transparent;
+}
+
+.tabla .tabla__detalle td {
+  white-space: normal;
+  padding: 4px 10px 16px;
+}
+
+.detalle-documento {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background: var(--fondo);
+}
+
+.fases-documento {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fases-documento__fase {
+  display: grid;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--borde);
+}
+
+.fases-documento__titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.fases-documento__nombre {
+  font-weight: 600;
+}
+
+.fases-documento__detalle {
+  margin: 0;
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+.fases-documento__fase .acciones {
+  gap: 8px;
+}
+
+.detalle-documento__huella {
+  margin: 0;
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+/* En pantallas estrechas, cada documento pasa a ser un bloque: nada queda fuera de la vista. */
+@media (max-width: 640px) {
+  .tabla--documentos thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .tabla--documentos,
+  .tabla--documentos tbody,
+  .tabla--documentos tr,
+  .tabla--documentos td {
+    display: block;
+    width: 100%;
+  }
+
+  .tabla--documentos tr {
+    padding: 10px 0 6px;
+    border-bottom: 1px solid var(--borde);
+  }
+
+  .tabla--documentos td,
+  .tabla .tabla__detalle td {
+    padding: 3px 0;
+    border: 0;
+    white-space: normal;
+    max-width: none;
+  }
+
+  .tabla--documentos tr.tabla__detalle {
+    padding: 4px 0 12px;
+    border-bottom: 0;
+  }
+
+  .tabla--documentos td .boton {
+    margin-top: 4px;
+  }
+}
