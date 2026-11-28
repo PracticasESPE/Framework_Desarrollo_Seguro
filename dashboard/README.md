@@ -18,6 +18,14 @@ necesita servidor propio ni CORS. No forma parte de lo que genera el framework.
   microservicios, generar solo los que faltan o ver los servicios ya generados. El estado sale del
   disco (`GET /documentos/{id}/estado`), así que sigue ahí tras reiniciar la API o recargar la
   página. Los servicios generados con la CLI también se pueden ver aquí.
+- **Fase 4: Gate 1.** Con los servicios generados, «Siguiente paso: fase 4» (o «Pasar el Gate 1» al
+  abrir el documento) lanza el análisis estático de cada servicio: tsc, ESLint, Semgrep, Gitleaks,
+  Trivy y Hadolint, y OPA decide si lo aprueba. No usa el LLM, pero necesita Docker en marcha y
+  tarda unos 2 minutos por servicio. El avance se ve por herramienta, se puede cancelar, y el
+  resultado («Gate 1: análisis estático») muestra por servicio la decisión, lo que bloquea y cada
+  hallazgo, de más a menos grave. Queda guardado en `gate1.json`, junto a los servicios que
+  analizó: se vuelve a ver con «Ver los hallazgos», y si se generan de nuevo los servicios, el Gate
+  1 anterior deja de valer.
 - **Fases del pipeline.** Las 11 fases que publica el motor en `/fases`, con los gates resaltados.
 - **Estado del motor.** Versión de la API, o aviso si no está levantada.
 

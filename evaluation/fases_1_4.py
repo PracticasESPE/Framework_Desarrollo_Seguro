@@ -44,12 +44,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from evaluation.fases_1_2 import ARCHIVO_USO, DATASETS, RAIZ, framework, procesar, uso_por_fase
+from orchestrator.gates.revision import HERRAMIENTAS  # noqa: F401  (lo usan las pruebas)
 
 RESULTADOS = RAIZ / "evaluation" / "resultados" / "sprint4" / "fases_1_4"
 SERVICIOS = RAIZ / "salida" / "servicios"
 SARIF_SERVICIOS = RAIZ / "salida" / "security" / "sarif" / "servicios"
 DECISIONES = RAIZ / "salida" / "gates" / "servicios"
-HERRAMIENTAS = ("eslint", "semgrep", "gitleaks", "trivy-fs", "trivy-config", "hadolint")
 
 
 def _es_windows() -> bool:
@@ -89,47 +89,10 @@ def gate1(carpeta_servicios: Path) -> tuple[int, str, float]:
 
 def hallazgos_del_gate1(servicios: list[str]) -> dict[str, dict]:
     """Por servicio: la decisión de OPA y cada hallazgo de cada herramienta."""
-    from orchestrator.gates.sarif import ErrorSarif, leer_sarif
+    from orchestrator.gates.revision import revisar_servicios
 
-    revision: dict[str, dict] = {}
-    for servicio in servicios:
-        decision_archivo = DECISIONES / servicio / "gate1.json"
-        decision = (
-            json.loads(decision_archivo.read_text(encoding="utf-8"))["decision"]
-            if decision_archivo.is_file()
-            else None
-        )
-        herramientas: dict[str, object] = {}
-        for herramienta in HERRAMIENTAS:
-            sarif = SARIF_SERVICIOS / servicio / f"{herramienta}.sarif"
-            if not sarif.is_file():
-                herramientas[herramienta] = "sin resultado (la herramienta no terminó)"
-                continue
-            try:
-                herramientas[herramienta] = [
-                    {
-                        "regla": h.regla_id,
-                        "severidad": h.severidad.value,
-                        "archivo": h.archivo,
-                        "linea": h.linea_inicio,
-                        "mensaje": h.mensaje[:300],
-                    }
-                    for h in leer_sarif(sarif)
-                ]
-            except ErrorSarif as error:
-                herramientas[herramienta] = f"SARIF no válido: {error}"
-        compila = (SARIF_SERVICIOS / servicio / "compilacion.txt").is_file() and (
-            (SARIF_SERVICIOS / servicio / "compilacion.txt").read_text(encoding="utf-8").strip()
-            == "ok"
-        )
-        revision[servicio] = {
-            "aprobado": decision["aprobado"] if decision else None,
-            "justificacion": decision["justificacion"] if decision else "sin decisión de OPA",
-            "bloqueantes": [b["motivo"] for b in decision["bloqueantes"]] if decision else [],
-            "compila": compila,
-            "herramientas": herramientas,
-        }
-    return revision
+    revisados = revisar_servicios(servicios, SARIF_SERVICIOS, DECISIONES)
+    return {r.servicio: r.model_dump(exclude={"servicio", "hallazgos"}) for r in revisados}
 
 
 def procesar_fases_1_4(

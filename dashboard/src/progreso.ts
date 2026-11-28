@@ -4,6 +4,7 @@ import {
   type Ejecucion,
   type EstadoEjecucion,
   type EventoEjecucion,
+  type ResultadoGate1,
   type ResumenFase1,
   type ResumenFase2,
   type ResumenFase3,
@@ -51,6 +52,10 @@ export function serviciosDe(eventos: EventoEjecucion[]): ResumenFase3 | null {
   return eventos.findLast((evento) => evento.servicios !== null)?.servicios ?? null
 }
 
+export function gate1De(eventos: EventoEjecucion[]): ResultadoGate1 | null {
+  return eventos.findLast((evento) => evento.gate1 !== null)?.gate1 ?? null
+}
+
 export function finDe(eventos: EventoEjecucion[]): EventoEjecucion | null {
   return eventos.find((evento) => evento.tipo === 'fin') ?? null
 }
@@ -79,21 +84,36 @@ export function recuperarSesion(ejecuciones: Ejecucion[]): {
   fase1: EjecucionRecordada | null
   fase2: EjecucionRecordada | null
   fase3: EjecucionRecordada | null
+  fase4: EjecucionRecordada | null
 } {
   const referencia = ejecuciones.find((e) => e.estado === 'en_curso') ?? ejecuciones[0]
-  if (!referencia) return { fase1: null, fase2: null, fase3: null }
+  if (!referencia) return { fase1: null, fase2: null, fase3: null, fase4: null }
   const delDocumento = ejecuciones.filter((e) => e.documento === referencia.documento)
   // Una ejecución de la fase 1 que aún no publicó nada tiene fase_actual null.
-  const fase1 = delDocumento.find((e) => e.fase_actual !== 2 && e.fase_actual !== 3) ?? null
+  const fase1 =
+    delDocumento.find((e) => e.fase_actual !== 2 && e.fase_actual !== 3 && e.fase_actual !== 4) ??
+    null
   // Una fase posterior que empezó antes que la anterior es de un procesamiento viejo.
   const despuesDe = (anterior: Ejecucion | null) => (e: Ejecucion) =>
     anterior === null || e.inicio > anterior.inicio
   const fase2 = delDocumento.find((e) => e.fase_actual === 2 && despuesDe(fase1)(e)) ?? null
+  // Cada fase se recupera si la anterior se recuperó o si el motor no recuerda ninguna anterior
+  // (p. ej. se lanzó desde la lista de documentos): una fase vieja de otro procesamiento se ignora.
+  const hubo = (fase: number) => delDocumento.some((e) => e.fase_actual === fase)
   const fase3 =
-    fase2 === null
+    fase2 === null && hubo(2)
       ? null
       : (delDocumento.find((e) => e.fase_actual === 3 && despuesDe(fase2)(e)) ?? null)
-  return { fase1: recordar(fase1), fase2: recordar(fase2), fase3: recordar(fase3) }
+  const fase4 =
+    fase3 === null && hubo(3)
+      ? null
+      : (delDocumento.find((e) => e.fase_actual === 4 && despuesDe(fase3)(e)) ?? null)
+  return {
+    fase1: recordar(fase1),
+    fase2: recordar(fase2),
+    fase3: recordar(fase3),
+    fase4: recordar(fase4),
+  }
 }
 
 export type ConexionEventos = 'conectando' | 'abierta' | 'reconectando' | 'cerrada' | 'perdida'

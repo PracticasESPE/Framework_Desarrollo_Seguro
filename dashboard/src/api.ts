@@ -237,6 +237,7 @@ export interface EventoEjecucion {
   resultado: ResumenFase1 | null
   arquitectura: ResumenFase2 | null
   servicios: ResumenFase3 | null
+  gate1: ResultadoGate1 | null
 }
 
 /** Lanza la fase 1 con un documento cargado; el progreso se sigue con `rutaEventos`. */
@@ -278,11 +279,47 @@ export async function iniciarFase3(documento: string, reanudar = false): Promise
   return leer<Ejecucion>(respuesta)
 }
 
-export type EstadoFaseDocumento = 'completada' | 'incompleta' | 'en_curso' | 'pendiente'
+/** Un hallazgo de una herramienta del Gate 1 (HallazgoServicio en orchestrator/gates/revision.py). */
+export interface HallazgoGate1 {
+  regla: string
+  /** critica, alta, media o baja. */
+  severidad: string
+  archivo: string | null
+  linea: number | null
+  mensaje: string
+}
+
+export interface ServicioRevisado {
+  servicio: string
+  /** null si OPA no dio decisión para el servicio. */
+  aprobado: boolean | null
+  justificacion: string
+  bloqueantes: string[]
+  compila: boolean
+  /** Los hallazgos de cada herramienta, o el motivo si no dio resultado. */
+  herramientas: Record<string, HallazgoGate1[] | string>
+  hallazgos: number
+}
+
+/** Resultado de la fase 4: el Gate 1 sobre los servicios de la fase 3 (ResultadoGate1). */
+export interface ResultadoGate1 {
+  documento: string
+  carpeta: string
+  servicios: ServicioRevisado[]
+  segundos: number
+  aprobados: number
+}
+
+export type EstadoFaseDocumento =
+  | 'completada'
+  | 'incompleta'
+  | 'con_hallazgos'
+  | 'en_curso'
+  | 'pendiente'
 
 /** Una fase de un documento, según lo que dejó en disco (orchestrator/api.py). */
 export interface FaseDelDocumento {
-  fase: 1 | 2 | 3
+  fase: 1 | 2 | 3 | 4
   nombre: string
   estado: EstadoFaseDocumento
   /** Qué dejó la fase, p. ej. «4 de 6 servicios». Vacío si no se hizo. */
@@ -294,6 +331,8 @@ export interface EstadoDocumento {
   fases: FaseDelDocumento[]
   /** Última generación de la fase 3, para verla sin volver a ejecutarla. */
   servicios: ResumenFase3 | null
+  /** Último Gate 1 sobre esos servicios, para verlo sin volver a ejecutarlo. */
+  gate1: ResultadoGate1 | null
 }
 
 /** Qué fases se completaron con el documento y cuáles faltan; sigue valiendo tras reiniciar la API. */
@@ -301,6 +340,19 @@ export async function obtenerEstadoDocumento(idDocumento: string): Promise<Estad
   return leer<EstadoDocumento>(
     await fetch(`/documentos/${encodeURIComponent(idDocumento)}/estado`),
   )
+}
+
+/**
+ * Lanza la fase 4: el Gate 1 (análisis estático) sobre los servicios de la última generación. No usa
+ * el LLM, pero necesita Docker y tarda unos 2 minutos por servicio.
+ */
+export async function iniciarFase4(documento: string): Promise<Ejecucion> {
+  const respuesta = await fetch('/ejecuciones', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ documento, fase: 4 }),
+  })
+  return leer<Ejecucion>(respuesta)
 }
 
 export async function listarEjecuciones(estado?: EstadoEjecucion): Promise<Ejecucion[]> {

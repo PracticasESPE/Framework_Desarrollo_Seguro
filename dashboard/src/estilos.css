@@ -1173,3 +1173,43 @@ progress::-moz-progress-bar {
     margin-top: 4px;
   }
 }
+
+/* Hallazgos del Gate 1: cada uno en su bloque, porque la regla, la ruta y el mensaje son largos. */
+.hallazgos {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hallazgo {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.hallazgo__cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.hallazgo__cabecera code,
+.hallazgo__donde code {
+  overflow-wrap: anywhere;
+}
+
+.hallazgo__donde,
+.hallazgo__mensaje {
+  margin: 0;
+}
+
+.hallazgo__donde {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
