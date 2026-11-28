@@ -6,7 +6,7 @@ const HORA = new Intl.DateTimeFormat('es-EC', { timeStyle: 'medium' })
 
 interface Props {
   /** Fase que sigue la ejecución; cambia los textos. */
-  fase?: 1 | 2 | 3
+  fase?: 1 | 2 | 3 | 4
   nombreDocumento: string
   eventos: EventoEjecucion[]
   conexion: ConexionEventos
@@ -36,6 +36,13 @@ const TEXTOS_FASE3 = {
   reintento: 'volver a lanzar la fase 3',
 }
 
+const TEXTOS_FASE4 = {
+  titulo: 'Progreso del Gate 1',
+  intro:
+    'Fase 4 con %: tsc, ESLint, Semgrep, Gitleaks, Trivy y Hadolint sobre cada servicio generado, y OPA decide si lo aprueba. No usa el LLM; tarda unos 2 minutos por servicio.',
+  reintento: 'volver a pasar el Gate 1',
+}
+
 export function ProgresoEjecucion({
   fase = 1,
   nombreDocumento,
@@ -43,7 +50,14 @@ export function ProgresoEjecucion({
   conexion,
   onCancelar,
 }: Props) {
-  const textos = fase === 3 ? TEXTOS_FASE3 : fase === 2 ? TEXTOS_FASE2 : TEXTOS_FASE1
+  const textos =
+    fase === 4
+      ? TEXTOS_FASE4
+      : fase === 3
+        ? TEXTOS_FASE3
+        : fase === 2
+          ? TEXTOS_FASE2
+          : TEXTOS_FASE1
   const [antes, despues] = textos.intro.split('%')
   const idTitulo = useId()
   const fin = finDe(eventos)

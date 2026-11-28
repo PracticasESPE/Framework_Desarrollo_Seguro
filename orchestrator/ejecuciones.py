@@ -29,6 +29,7 @@ Seguridad:
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import uuid
 from collections import Counter
@@ -44,6 +45,8 @@ from orchestrator.architecture.modelo import Arquitectura
 from orchestrator.architecture.validacion import DecisionArquitectura, validar_arquitectura
 from orchestrator.documentos import DocumentoCargado, ErrorDocumento
 from orchestrator.fases import FASES
+from orchestrator.gates.ejecucion import CorrerGate
+from orchestrator.gates.revision import ResultadoGate1
 from orchestrator.generation.sistema import ResultadoSistema
 from orchestrator.generation.sistema import mensaje_breve as motivo_breve
 from orchestrator.ingest.requisito import ModeloRequisitos, Requisito
@@ -167,6 +170,7 @@ class Evento(BaseModel):
     resultado: ResumenFase1 | None = None
     arquitectura: ResumenFase2 | None = None
     servicios: ResultadoSistema | None = None
+    gate1: ResultadoGate1 | None = None
 
 
 class EstadoEjecucion(BaseModel):
@@ -201,6 +205,7 @@ class DetalleEjecucion(EstadoEjecucion):
     resultado: ResumenFase1 | None = None
     arquitectura: ResumenFase2 | None = None
     servicios: ResultadoSistema | None = None
+    gate1: ResultadoGate1 | None = None
 
 
 class EjecucionEnCurso(Exception):
@@ -307,6 +312,7 @@ class Ejecucion:
         resultado = next((e.resultado for e in reversed(eventos) if e.resultado), None)
         arquitectura = next((e.arquitectura for e in reversed(eventos) if e.arquitectura), None)
         servicios = next((e.servicios for e in reversed(eventos) if e.servicios), None)
+        gate1 = next((e.gate1 for e in reversed(eventos) if e.gate1), None)
         return DetalleEjecucion(
             **self.resumen().model_dump(),
             fases=estado_de_fases(eventos),
@@ -314,6 +320,7 @@ class Ejecucion:
             resultado=resultado,
             arquitectura=arquitectura,
             servicios=servicios,
+            gate1=gate1,
         )
 
 
@@ -1097,3 +1104,104 @@ def contexto_graphrag_en_neo4j(k: int = 3):  # noqa: ANN201
         return contexto_de_seguridad(servicio.etiquetas, consultor)
 
     return contexto_de, driver.close
+
+
+NOMBRE_FASE4 = "Security Gate 1: análisis estático"
+# Los pasos del script por servicio: «=== usuarios 3/7 Semgrep (...) ===».
+_PASO_GATE1 = re.compile(
+    r"^=== (?P<servicio>[\w-]+) (?P<n>\d)/(?P<de>\d) (?P<herramienta>.+?) ===$"
+)
+
+
+def trabajo_fase4(
+    documento: DocumentoCargado,
+    carpeta_servicios: Path,
+    correr: CorrerGate | None = None,
+    decidir: Callable[..., list] | None = None,
+    salida: Path | None = None,
+) -> Trabajo:
+    """Fase 4: el Gate 1 (análisis estático) sobre los servicios que generó la fase 3.
+
+    No usa el LLM: corre scripts/gate1-servicios.sh (tsc, ESLint, Semgrep, Gitleaks, Trivy y
+    Hadolint en Docker, unos 2 minutos por servicio) y pide a OPA la decisión de cada servicio.
+    Guarda el resultado en `<carpeta de los servicios>/gate1.json`, junto a lo que se analizó.
+    Que OPA rechace un servicio no es un fallo de la fase: es el resultado que se muestra.
+    """
+
+    def trabajo(ejecucion: Ejecucion) -> None:
+        import time
+
+        from orchestrator.config import obtener_configuracion
+        from orchestrator.gates.ejecucion import correr_gate1_servicios
+        from orchestrator.gates.revision import ARCHIVO_GATE1, revisar_servicios
+        from orchestrator.gates.servicios import decidir_servicios
+        from orchestrator.generation.sistema import ARCHIVO_RESUMEN
+
+        def avance(mensaje: str, progreso: float | None = None) -> None:
+            campos = {} if progreso is None else {"progreso": round(min(progreso, 1.0), 3)}
+            ejecucion.publicar("avance", mensaje, fase=4, **campos)
+
+        ejecucion.publicar("fase", NOMBRE_FASE4, fase=4, estado="en_curso", progreso=0.0)
+        destino = ultima_fase3(carpeta_servicios, documento.id)
+        if destino is None:
+            raise ErrorFase("Falta la fase 3: genera los microservicios antes de pasar el Gate 1")
+        try:
+            sistema = ResultadoSistema.model_validate_json((destino / ARCHIVO_RESUMEN).read_bytes())
+        except (OSError, ValueError) as error:
+            raise ErrorFase(
+                "El resumen de la fase 3 no se puede leer: vuelve a generarla"
+            ) from error
+        servicios = [s.servicio for s in sistema.servicios if (destino / s.servicio).is_dir()]
+        if not servicios:
+            raise ErrorFase("La fase 3 no dejó ningún servicio que analizar")
+        avance(f"Se analizan {len(servicios)} servicios de {destino.name}", 0.0)
+
+        carpeta_salida = salida or obtener_configuracion().directorio_salida
+        errores: list[str] = []
+
+        def al_linea(linea: str) -> None:
+            if linea.startswith("::error::"):
+                errores.append(linea.removeprefix("::error::"))
+                avance(errores[-1])
+            elif linea.startswith("::warning::"):
+                avance(linea.removeprefix("::warning::"))
+            elif linea.startswith("=== Preparación"):
+                avance("Preparando las herramientas (imágenes de Docker y ESLint del framework)")
+            elif (paso := _PASO_GATE1.match(linea)) and paso["servicio"] in servicios:
+                posicion = servicios.index(paso["servicio"]) + 1
+                hecho = (posicion - 1) + (int(paso["n"]) - 1) / int(paso["de"])
+                avance(
+                    f"{paso['servicio']} ({posicion}/{len(servicios)}): {paso['herramienta']}",
+                    0.9 * hecho / len(servicios),
+                )
+
+        inicio = time.perf_counter()
+        codigo = (correr or correr_gate1_servicios)(
+            destino, al_linea, ejecucion.comprobar_cancelacion
+        )
+        if codigo not in (0, 1):
+            # 1 es «hay hallazgos»; el script devuelve 2 si no pudo ni empezar.
+            motivo = errores[-1] if errores else f"el script terminó con el código {codigo}"
+            raise ErrorFase(f"El Gate 1 no pudo ejecutarse: {motivo}")
+        avance("Análisis terminado: OPA decide cada servicio", 0.92)
+
+        sarif = carpeta_salida / "security" / "sarif" / "servicios"
+        if not sarif.is_dir():
+            raise ErrorFase("El Gate 1 no dejó resultados: revisa que Docker esté en marcha")
+        try:
+            (decidir or decidir_servicios)(sarif, carpeta_salida)
+        except Exception as error:  # OPA no instalado, política inválida…
+            raise ErrorFase(f"No se pudo pedir la decisión a OPA: {error}") from error
+
+        resultado = ResultadoGate1(
+            documento=documento.nombre,
+            carpeta=destino.name,
+            servicios=revisar_servicios(servicios, sarif, carpeta_salida / "gates" / "servicios"),
+            segundos=round(time.perf_counter() - inicio, 1),
+        )
+        (destino / ARCHIVO_GATE1).write_text(resultado.model_dump_json(indent=2), encoding="utf-8")
+        mensaje = f"{resultado.aprobados} de {len(resultado.servicios)} servicios aprobados"
+        ejecucion.publicar("resultado", mensaje, fase=4, progreso=1.0, gate1=resultado)
+        ejecucion.publicar("fase", NOMBRE_FASE4, fase=4, estado="completada", progreso=1.0)
+
+    return trabajo

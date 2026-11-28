@@ -1,4 +1,5 @@
 import type { EstadoDocumento } from './api'
+import type { EstadoFase } from './progreso'
 
 /** La fase que sigue para el documento: lo que la persona tiene pendiente. */
 export function resumenDeEstado(estado: EstadoDocumento | undefined): {
@@ -16,7 +17,36 @@ export function resumenDeEstado(estado: EstadoDocumento | undefined): {
     }
   }
   const pendiente = estado.fases.find((f) => f.estado === 'pendiente')
-  if (!pendiente) return { texto: 'Las 3 fases hechas', clase: 'estado--ok' }
-  if (pendiente.fase === 1) return { texto: 'Sin procesar', clase: '' }
-  return { texto: `Falta la fase ${pendiente.fase}`, clase: 'estado--aviso' }
+  if (pendiente) {
+    if (pendiente.fase === 1) return { texto: 'Sin procesar', clase: '' }
+    if (pendiente.fase === 4) return { texto: 'Falta el Gate 1', clase: 'estado--aviso' }
+    return { texto: `Falta la fase ${pendiente.fase}`, clase: 'estado--aviso' }
+  }
+  const conHallazgos = estado.fases.find((f) => f.estado === 'con_hallazgos')
+  if (conHallazgos) {
+    return {
+      texto: `Gate 1: ${conHallazgos.detalle ?? 'con hallazgos'}`,
+      clase: 'estado--aviso',
+    }
+  }
+  return { texto: `Las ${estado.fases.length} fases hechas`, clase: 'estado--ok' }
+}
+
+/**
+ * Lo que dejó cada fase en disco para el documento, con la forma que usa la lista de fases del
+ * pipeline: así muestra las fases hechas aunque no se hayan ejecutado en esta sesión. Lo que
+ * llega por eventos en esta sesión tiene prioridad sobre esto.
+ */
+export function fasesDeDisco(estado: EstadoDocumento | undefined): Map<number, EstadoFase> {
+  const fases = new Map<number, EstadoFase>()
+  for (const fase of estado?.fases ?? []) {
+    if (
+      fase.estado === 'completada' ||
+      fase.estado === 'incompleta' ||
+      fase.estado === 'con_hallazgos'
+    ) {
+      fases.set(fase.fase, { estado: 'completada', mensaje: fase.detalle ?? '', progreso: 1 })
+    }
+  }
+  return fases
 }

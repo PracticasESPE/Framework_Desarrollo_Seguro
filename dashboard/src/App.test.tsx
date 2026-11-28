@@ -5,6 +5,7 @@ import App from './App'
 import type {
   DocumentoCargado,
   Ejecucion,
+  ResultadoGate1,
   ResumenFase1,
   ResumenFase2,
   ResumenFase3,
@@ -184,6 +185,8 @@ interface Simulacion {
   alIniciarFase3?: Response
   /** Lo que devuelve GET /ejecuciones al cargar la página, de la más reciente a la más antigua. */
   ejecuciones?: Ejecucion[]
+  /** Respuesta de POST /ejecuciones con `fase: 4`. */
+  alIniciarFase4?: Response
   /** Respuesta de POST /ejecuciones/{id}/cancelar. */
   alCancelar?: Response
   /** Lo que devuelve GET /documentos/{id}/estado (qué fases tiene el documento en disco). */
@@ -200,6 +203,11 @@ function esFase3(init: RequestInit | undefined): boolean {
   return typeof init?.body === 'string' && init.body.includes('"fase":3')
 }
 
+/** La petición de POST /ejecuciones que lanza la fase 4 (Gate 1). */
+function esFase4(init: RequestInit | undefined): boolean {
+  return typeof init?.body === 'string' && init.body.includes('"fase":4')
+}
+
 /** El EventSource se abre en un efecto de React: se espera a que existan antes de usarlos. */
 async function esperarFuentes(cantidad: number) {
   await waitFor(() => expect(EventSourceSimulado.instancias).toHaveLength(cantidad))
@@ -210,6 +218,7 @@ function simularApi({
   alIniciar,
   alIniciarFase2,
   alIniciarFase3,
+  alIniciarFase4,
   ejecuciones = [],
   alCancelar,
   estadoDocumento,
@@ -219,9 +228,13 @@ function simularApi({
     if (ruta === '/salud') return Promise.resolve(json({ estado: 'ok', version: '0.1.0' }))
     if (ruta === '/fases') return Promise.resolve(json(FASES))
     if (ruta === '/documentos') return Promise.resolve(json([DOCUMENTO]))
-    if (ruta === '/ejecuciones' && init?.method !== 'POST') return Promise.resolve(json(ejecuciones))
+    if (ruta === '/ejecuciones' && init?.method !== 'POST')
+      return Promise.resolve(json(ejecuciones))
     if (ruta === '/ejecuciones' && esFase2(init) && alIniciarFase2) {
       return Promise.resolve(alIniciarFase2)
+    }
+    if (ruta === '/ejecuciones' && esFase4(init) && alIniciarFase4) {
+      return Promise.resolve(alIniciarFase4)
     }
     if (ruta === '/ejecuciones' && esFase3(init) && alIniciarFase3) {
       return Promise.resolve(alIniciarFase3)
@@ -266,7 +279,10 @@ describe('App', () => {
 
     expect(fetchSimulado).toHaveBeenCalledWith(
       '/ejecuciones',
-      expect.objectContaining({ method: 'POST', body: JSON.stringify({ documento: DOCUMENTO.id }) }),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ documento: DOCUMENTO.id }),
+      }),
     )
     const fuente = EventSourceSimulado.instancias[0]
     expect(fuente?.url).toBe(`/ejecuciones/${EJECUCION.id}/eventos`)
@@ -274,14 +290,21 @@ describe('App', () => {
     fuente.abrir()
     fuente.emitir(evento({ tipo: 'fase', fase: 1, estado: 'en_curso', mensaje: 'Adquisición' }))
     fuente.emitir(
-      evento({ tipo: 'avance', fase: 1, mensaje: 'Clasificando «3. Cuenta» (5 unidades)', progreso: 0.5 }),
+      evento({
+        tipo: 'avance',
+        fase: 1,
+        mensaje: 'Clasificando «3. Cuenta» (5 unidades)',
+        progreso: 0.5,
+      }),
     )
 
     const fases = screen.getByRole('region', { name: 'Fases del pipeline' })
     const fase1 = within(fases).getAllByRole('listitem')[0]
     expect(fase1).toHaveTextContent('En curso')
     expect(fase1).toHaveTextContent('Clasificando «3. Cuenta» (5 unidades)')
-    expect(within(fases).getByRole('progressbar', { name: 'Progreso de la fase 1' })).toHaveValue(0.5)
+    expect(within(fases).getByRole('progressbar', { name: 'Progreso de la fase 1' })).toHaveValue(
+      0.5,
+    )
     expect(screen.getByRole('progressbar', { name: 'Progreso de la ejecución' })).toHaveValue(50)
     expect(screen.getByRole('log')).toHaveTextContent('Empieza la fase 1: Adquisición')
     expect(screen.getByRole('button', { name: 'Procesar tienda.docx' })).toBeDisabled()
@@ -329,7 +352,9 @@ describe('App', () => {
     simularApi({ ejecuciones: [EJECUCION] })
     render(<App />)
 
-    expect(await screen.findByRole('heading', { name: 'Progreso de la ejecución' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'Progreso de la ejecución' }),
+    ).toBeInTheDocument()
     await esperarFuentes(1)
     const fuente = EventSourceSimulado.instancias[0]
     expect(fuente?.url).toBe(`/ejecuciones/${EJECUCION.id}/eventos`)
@@ -626,7 +651,9 @@ describe('App: fase 2', () => {
     function emitirFase1Terminada(fuente: EventSourceSimulado | undefined) {
       fuente?.emitir(evento({ tipo: 'fase', fase: 1, estado: 'en_curso', mensaje: 'Adquisición' }))
       fuente?.emitir(evento({ tipo: 'resultado', fase: 1, progreso: 1, resultado: RESUMEN }))
-      fuente?.emitir(evento({ tipo: 'fase', fase: 1, estado: 'completada', mensaje: 'Adquisición' }))
+      fuente?.emitir(
+        evento({ tipo: 'fase', fase: 1, estado: 'completada', mensaje: 'Adquisición' }),
+      )
       fuente?.emitir(evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }))
     }
 
@@ -660,7 +687,9 @@ describe('App: fase 2', () => {
       fuente2?.emitir(evento({ tipo: 'fase', fase: 2, estado: 'en_curso', mensaje: 'Análisis' }))
       fuente2?.emitir(evento({ tipo: 'resultado', fase: 2, arquitectura: ARQUITECTURA }))
       fuente2?.emitir(evento({ tipo: 'fase', fase: 2, estado: 'completada', mensaje: 'Análisis' }))
-      fuente2?.emitir(evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }))
+      fuente2?.emitir(
+        evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }),
+      )
 
       expect(screen.getByRole('region', { name: 'Arquitectura propuesta' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /fase 2/ })).not.toBeInTheDocument()
@@ -698,7 +727,9 @@ describe('App: fase 2', () => {
       expect(EventSourceSimulado.instancias.map((f) => f.url)).toEqual([
         `/ejecuciones/${fase1Nueva.id}/eventos`,
       ])
-      expect(screen.queryByRole('region', { name: 'Progreso de la fase 2' })).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('region', { name: 'Progreso de la fase 2' }),
+      ).not.toBeInTheDocument()
     })
 
     it('sin ejecuciones recordadas no muestra nada', async () => {
@@ -920,7 +951,9 @@ describe('App: fase 3', () => {
     const fila = within(usuarios).getByRole('row', { name: /cliente/ })
     expect(fila).toHaveTextContent('/api/usuarios/cliente')
     expect(fila).toHaveTextContent('Aceptada (2 intentos)')
-    expect(fila).toHaveTextContent('Pendiente: Comprobar que el correo no esté en una lista de bloqueo')
+    expect(fila).toHaveTextContent(
+      'Pendiente: Comprobar que el correo no esté en una lista de bloqueo',
+    )
     expect(fila).toHaveTextContent('3 aceptadas, 1 descartadas')
     const pedidos = within(servicios).getByRole('article', { name: 'pedidos' })
     expect(pedidos).toHaveTextContent('Incompleto')
@@ -1006,7 +1039,9 @@ describe('App: fase 3', () => {
     const usuario = userEvent.setup()
     render(<App />)
     await usuario.click(await screen.findByRole('button', { name: 'tienda.docx' }))
-    expect(screen.queryByRole('region', { name: 'Microservicios generados' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: 'Microservicios generados' }),
+    ).not.toBeInTheDocument()
     await usuario.click(
       screen.getByRole('button', { name: 'Ver los servicios generados de tienda.docx' }),
     )
@@ -1017,7 +1052,10 @@ describe('App: fase 3', () => {
     simularApi({
       alIniciar: respuestaJson(EJECUCION, 201),
       alIniciarFase2: respuestaJson(EJECUCION_FASE2, 201),
-      alIniciarFase3: respuestaJson({ detail: 'Falta la fase 2: propón y aprueba la arquitectura' }, 409),
+      alIniciarFase3: respuestaJson(
+        { detail: 'Falta la fase 2: propón y aprueba la arquitectura' },
+        409,
+      ),
     })
     const usuario = userEvent.setup()
     render(<App />)
@@ -1064,5 +1102,276 @@ describe('App: fase 3', () => {
     expect(urls).toContain(`/ejecuciones/${EJECUCION_FASE3.id}/eventos`)
     expect(urls).toContain(`/ejecuciones/${FASE1.id}/eventos`)
     expect(screen.getByRole('button', { name: 'Procesar tienda.docx' })).toBeDisabled()
+  })
+})
+
+describe('App: fase 4 (Gate 1)', () => {
+  const EJECUCION_FASE4: Ejecucion = {
+    ...EJECUCION,
+    id: 'b'.repeat(32),
+    fase_actual: 4,
+    inicio: '2026-11-09T15:40:00Z',
+  }
+
+  const GATE1: ResultadoGate1 = {
+    documento: 'tienda.docx',
+    carpeta: `${DOCUMENTO.id}-20261124-170000`,
+    segundos: 245,
+    aprobados: 1,
+    servicios: [
+      {
+        servicio: 'usuarios',
+        aprobado: true,
+        justificacion: 'Gate 1 aprobado',
+        bloqueantes: [],
+        compila: true,
+        hallazgos: 0,
+        herramientas: {
+          eslint: [],
+          semgrep: [],
+          hadolint: 'sin resultado (la herramienta no terminó)',
+        },
+      },
+      {
+        servicio: 'pedidos',
+        aprobado: false,
+        justificacion: 'Gate 1 rechazado',
+        bloqueantes: ['ESLint: 1 error de @typescript-eslint/no-unused-vars'],
+        compila: true,
+        hallazgos: 2,
+        herramientas: {
+          eslint: [
+            {
+              regla: '@typescript-eslint/no-unused-vars',
+              severidad: 'alta',
+              archivo: 'salida/servicios/x/pedidos/src/pedido.service.ts',
+              linea: 153,
+              mensaje: "'actual' is defined but never used.",
+            },
+          ],
+          semgrep: [
+            {
+              regla: 'prisma-findmany-sin-limite',
+              severidad: 'baja',
+              archivo: null,
+              linea: null,
+              mensaje: 'findMany sin take',
+            },
+          ],
+        },
+      },
+    ],
+  }
+
+  const ESTADO_CON_FASE3 = {
+    documento: DOCUMENTO.id,
+    fases: [
+      { fase: 1, nombre: 'Requisitos', estado: 'completada', detalle: '5 requisitos' },
+      { fase: 2, nombre: 'Arquitectura', estado: 'completada', detalle: '2 servicios' },
+      { fase: 3, nombre: 'Microservicios', estado: 'completada', detalle: '2 de 2 servicios' },
+      { fase: 4, nombre: 'Gate 1', estado: 'pendiente', detalle: null },
+    ],
+    servicios: null,
+    gate1: null,
+  }
+
+  async function abrirDocumento(usuario: ReturnType<typeof userEvent.setup>) {
+    await usuario.click(await screen.findByRole('button', { name: 'tienda.docx' }))
+  }
+
+  it('desde la lista pasa el Gate 1 y muestra el avance y la decisión de cada servicio', async () => {
+    const fetchSimulado = simularApi({
+      alIniciarFase4: respuestaJson(EJECUCION_FASE4, 201),
+      estadoDocumento: ESTADO_CON_FASE3,
+    })
+    const usuario = userEvent.setup()
+    render(<App />)
+    await abrirDocumento(usuario)
+    await usuario.click(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' }))
+
+    expect(fetchSimulado.mock.calls.filter(([, init]) => esFase4(init)).at(-1)?.[1]).toEqual(
+      expect.objectContaining({ body: JSON.stringify({ documento: DOCUMENTO.id, fase: 4 }) }),
+    )
+    await esperarFuentes(1)
+    const fuente = EventSourceSimulado.instancias[0]
+    expect(fuente?.url).toBe(`/ejecuciones/${EJECUCION_FASE4.id}/eventos`)
+    fuente?.emitir(evento({ tipo: 'fase', fase: 4, estado: 'en_curso', mensaje: 'Gate 1' }))
+    fuente?.emitir(
+      evento({ tipo: 'avance', fase: 4, progreso: 0.45, mensaje: 'pedidos (2/2): Semgrep' }),
+    )
+
+    const progreso = screen.getByRole('region', { name: 'Progreso del Gate 1' })
+    expect(progreso).toHaveTextContent('pedidos (2/2): Semgrep')
+    expect(within(progreso).getByRole('button', { name: 'Cancelar' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' })).toBeDisabled()
+
+    fuente?.emitir(
+      evento({
+        tipo: 'resultado',
+        fase: 4,
+        progreso: 1,
+        mensaje: '1 de 2 servicios aprobados',
+        gate1: GATE1,
+      }),
+    )
+    fuente?.emitir(evento({ tipo: 'fase', fase: 4, estado: 'completada', mensaje: 'Gate 1' }))
+    fuente?.emitir(evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }))
+
+    const gate1 = screen.getByRole('region', { name: 'Gate 1: análisis estático' })
+    expect(gate1).toHaveTextContent('1 de 2 aprobados')
+    const usuarios = within(gate1).getByRole('article', { name: 'usuarios' })
+    expect(usuarios).toHaveTextContent('Aprobado')
+    expect(usuarios).toHaveTextContent('Hadolint: sin resultado (la herramienta no terminó)')
+    const pedidos = within(gate1).getByRole('article', { name: 'pedidos' })
+    expect(pedidos).toHaveTextContent('Rechazado')
+    expect(pedidos).toHaveTextContent('ESLint: 1 error de @typescript-eslint/no-unused-vars')
+    // Primero la más grave, y la ruta sin la carpeta de la máquina.
+    const lista = within(pedidos).getByRole('list', { name: 'Hallazgos de pedidos' })
+    const hallazgos = within(lista).getAllByRole('listitem')
+    expect(hallazgos[0]).toHaveTextContent('altaESLint@typescript-eslint/no-unused-vars')
+    expect(hallazgos[0]).toHaveTextContent('src/pedido.service.ts:153')
+    expect(hallazgos[0]).not.toHaveTextContent('salida/servicios')
+    expect(hallazgos[1]).toHaveTextContent('bajaSemgrep')
+    // Ya terminó: se puede volver a pasar.
+    expect(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' })).toBeEnabled()
+    const fases = screen.getByRole('region', { name: 'Fases del pipeline' })
+    expect(within(fases).getAllByRole('listitem')[3]).toHaveTextContent('Completada')
+  })
+
+  it('si el motor no puede lanzar el Gate 1, muestra el motivo aunque se lance desde la lista', async () => {
+    simularApi({
+      alIniciarFase4: respuestaJson({ detail: 'Falta la fase 3: genera los microservicios' }, 409),
+      estadoDocumento: ESTADO_CON_FASE3,
+    })
+    const usuario = userEvent.setup()
+    render(<App />)
+    await abrirDocumento(usuario)
+    await usuario.click(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falta la fase 3')
+    expect(EventSourceSimulado.instancias).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' })).toBeEnabled()
+  })
+
+  it('muestra el Gate 1 guardado en disco sin ejecutarlo otra vez', async () => {
+    const fetchSimulado = simularApi({
+      estadoDocumento: {
+        ...ESTADO_CON_FASE3,
+        fases: [
+          ...ESTADO_CON_FASE3.fases.slice(0, 3),
+          {
+            fase: 4,
+            nombre: 'Gate 1',
+            estado: 'con_hallazgos',
+            detalle: '1 de 2 servicios aprobados',
+          },
+        ],
+        gate1: GATE1,
+      },
+    })
+    const usuario = userEvent.setup()
+    render(<App />)
+    expect(await screen.findByText('Gate 1: 1 de 2 servicios aprobados')).toBeInTheDocument()
+    await abrirDocumento(usuario)
+    // Con el documento abierto, la lista de fases refleja lo que hay en disco.
+    const fases = screen.getByRole('region', { name: 'Fases del pipeline' })
+    expect(within(fases).getAllByRole('listitem')[0]).toHaveTextContent('Completada')
+    expect(
+      screen.queryByRole('region', { name: 'Gate 1: análisis estático' }),
+    ).not.toBeInTheDocument()
+
+    await usuario.click(
+      screen.getByRole('button', { name: 'Ver los hallazgos del Gate 1 de tienda.docx' }),
+    )
+
+    expect(screen.getByRole('region', { name: 'Gate 1: análisis estático' })).toHaveTextContent(
+      'pedidos',
+    )
+    expect(fetchSimulado.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+    expect(EventSourceSimulado.instancias).toHaveLength(0)
+  })
+
+  it('tras generar de nuevo los servicios, deja de mostrar el Gate 1 anterior', async () => {
+    simularApi({
+      alIniciarFase3: respuestaJson(
+        { ...EJECUCION_FASE4, id: 'a'.repeat(32), fase_actual: 3 },
+        201,
+      ),
+      estadoDocumento: {
+        ...ESTADO_CON_FASE3,
+        fases: [
+          ...ESTADO_CON_FASE3.fases.slice(0, 2),
+          { fase: 3, nombre: 'Microservicios', estado: 'incompleta', detalle: '1 de 2 servicios' },
+          {
+            fase: 4,
+            nombre: 'Gate 1',
+            estado: 'con_hallazgos',
+            detalle: '1 de 2 servicios aprobados',
+          },
+        ],
+        servicios: { documento: 'tienda.docx', carpeta: 'x', servicios: [], completos: 1 },
+        gate1: GATE1,
+      },
+    })
+    const usuario = userEvent.setup()
+    render(<App />)
+    await abrirDocumento(usuario)
+    await usuario.click(
+      screen.getByRole('button', { name: 'Ver los hallazgos del Gate 1 de tienda.docx' }),
+    )
+    expect(screen.getByRole('region', { name: 'Gate 1: análisis estático' })).toBeInTheDocument()
+
+    await usuario.click(
+      screen.getByRole('button', { name: 'Generar los servicios que faltan de tienda.docx' }),
+    )
+
+    expect(
+      screen.queryByRole('region', { name: 'Gate 1: análisis estático' }),
+    ).not.toBeInTheDocument()
+  })
+
+  describe('al recargar la página', () => {
+    const FASE3: Ejecucion = {
+      ...EJECUCION,
+      id: 'c'.repeat(32),
+      fase_actual: 3,
+      inicio: '2026-11-09T15:20:00Z',
+      estado: 'completada',
+      fin: '2026-11-09T15:30:00Z',
+    }
+    const FASE4_TERMINADA: Ejecucion = {
+      ...EJECUCION_FASE4,
+      estado: 'completada',
+      fin: '2026-11-09T15:50:00Z',
+    }
+
+    it('recupera el Gate 1 aunque la sesión no recuerde las fases anteriores', async () => {
+      simularApi({ ejecuciones: [FASE4_TERMINADA] })
+      render(<App />)
+
+      await screen.findByRole('region', { name: 'Progreso del Gate 1' })
+      await esperarFuentes(1)
+      expect(EventSourceSimulado.instancias[0]?.url).toBe(
+        `/ejecuciones/${FASE4_TERMINADA.id}/eventos`,
+      )
+      EventSourceSimulado.instancias[0]?.emitir(
+        evento({ tipo: 'resultado', fase: 4, progreso: 1, gate1: GATE1 }),
+      )
+      EventSourceSimulado.instancias[0]?.emitir(
+        evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }),
+      )
+      expect(screen.getByRole('region', { name: 'Gate 1: análisis estático' })).toBeInTheDocument()
+    })
+
+    it('ignora un Gate 1 anterior a la última generación de servicios', async () => {
+      const gateViejo: Ejecucion = { ...FASE4_TERMINADA, inicio: '2026-11-09T15:10:00Z' }
+      simularApi({ ejecuciones: [FASE3, gateViejo] })
+      render(<App />)
+
+      await screen.findByRole('region', { name: 'Progreso de la fase 3' })
+      await esperarFuentes(1)
+      expect(EventSourceSimulado.instancias[0]?.url).toBe(`/ejecuciones/${FASE3.id}/eventos`)
+      expect(screen.queryByRole('region', { name: 'Progreso del Gate 1' })).not.toBeInTheDocument()
+    })
   })
 })

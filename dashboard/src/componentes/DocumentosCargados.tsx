@@ -6,6 +6,7 @@ import type {
   EstadoDocumento,
   EstadoFaseDocumento,
   FaseDelDocumento,
+  ResultadoGate1,
   ResumenFase3,
 } from '../api'
 import { formatearTamano } from '../validacion'
@@ -15,6 +16,7 @@ const FECHA = new Intl.DateTimeFormat('es-EC', { dateStyle: 'short', timeStyle: 
 const ETIQUETA_ESTADO: Record<EstadoFaseDocumento, string> = {
   completada: 'Hecha',
   incompleta: 'Incompleta',
+  con_hallazgos: 'Con hallazgos',
   en_curso: 'En curso',
   pendiente: 'Pendiente',
 }
@@ -22,6 +24,7 @@ const ETIQUETA_ESTADO: Record<EstadoFaseDocumento, string> = {
 const CLASE_ESTADO: Record<EstadoFaseDocumento, string> = {
   completada: 'estado--ok',
   incompleta: 'estado--aviso',
+  con_hallazgos: 'estado--aviso',
   en_curso: 'estado--curso',
   pendiente: '',
 }
@@ -40,6 +43,12 @@ interface Props {
   onGenerar?: (documento: DocumentoCargado, reanudar: boolean) => void
   /** Muestra el resultado guardado de la fase 3, sin ejecutarla otra vez. */
   onVerServicios?: (documento: DocumentoCargado, resumen: ResumenFase3) => void
+  /** Fase 4: el Gate 1 sobre los servicios de la última generación; no usa el LLM. */
+  onGate1?: (documento: DocumentoCargado) => void
+  /** Muestra el resultado guardado del Gate 1, sin ejecutarlo otra vez. */
+  onVerGate1?: (documento: DocumentoCargado, resultado: ResultadoGate1) => void
+  /** Qué fases tiene el documento que está abierto, para la lista de fases del pipeline. */
+  onEstadoAbierto?: (estado: EstadoDocumento | undefined) => void
 }
 
 /**
@@ -55,8 +64,11 @@ export function DocumentosCargados({
   onProponer,
   onGenerar,
   onVerServicios,
+  onGate1,
+  onVerGate1,
+  onEstadoAbierto,
 }: Props) {
-  const [estados, setEstados] = useState<Record<string, EstadoDocumento>>({})
+  const [estados, setEstados] = useState<Map<string, EstadoDocumento>>(new Map())
   const [abierto, setAbierto] = useState<string | null>(null)
 
   useEffect(() => {
@@ -70,14 +82,17 @@ export function DocumentosCargados({
       ),
     ).then((resultados) => {
       if (!vigente) return
-      setEstados(
-        Object.fromEntries(resultados.filter((r): r is [string, EstadoDocumento] => r !== null)),
-      )
+      setEstados(new Map(resultados.filter((r): r is [string, EstadoDocumento] => r !== null)))
     })
     return () => {
       vigente = false
     }
   }, [documentos, version])
+
+  const estadoAbierto = abierto === null ? undefined : estados.get(abierto)
+  useEffect(() => {
+    onEstadoAbierto?.(estadoAbierto)
+  }, [estadoAbierto, onEstadoAbierto])
 
   const columnas = 5
   return (
@@ -107,7 +122,7 @@ export function DocumentosCargados({
               </thead>
               <tbody>
                 {documentos.map((documento) => {
-                  const estado = estados[documento.id]
+                  const estado = estados.get(documento.id)
                   const resumen = resumenDeEstado(estado)
                   const idDetalle = `detalle-${documento.id}`
                   const esta = abierto === documento.id
@@ -160,6 +175,8 @@ export function DocumentosCargados({
                             onProponer={onProponer}
                             onGenerar={onGenerar}
                             onVerServicios={onVerServicios}
+                            onGate1={onGate1}
+                            onVerGate1={onVerGate1}
                           />
                         </td>
                       </tr>
@@ -182,6 +199,8 @@ interface DetalleProps {
   onProponer?: Props['onProponer']
   onGenerar?: Props['onGenerar']
   onVerServicios?: Props['onVerServicios']
+  onGate1?: Props['onGate1']
+  onVerGate1?: Props['onVerGate1']
 }
 
 function DetalleDocumento({
@@ -191,12 +210,15 @@ function DetalleDocumento({
   onProponer,
   onGenerar,
   onVerServicios,
+  onGate1,
+  onVerGate1,
 }: DetalleProps) {
   if (!estado) {
     return <p className="vacio">No se pudo leer qué fases tiene este documento.</p>
   }
   const de = (fase: number) => estado.fases.find((f) => f.fase === fase)
-  const hecha = (fase: number) => de(fase)?.estado === 'completada' || de(fase)?.estado === 'incompleta'
+  const hecha = (fase: number) =>
+    ['completada', 'incompleta', 'con_hallazgos'].includes(de(fase)?.estado ?? '')
   const libre = (fase: FaseDelDocumento) => fase.estado !== 'en_curso' && !ocupado
 
   return (
@@ -268,6 +290,38 @@ function DetalleDocumento({
                   aria-label={`Ver los servicios generados de ${documento.nombre}`}
                 >
                   Ver los servicios
+                </button>
+              )}
+              {fase.fase === 4 && hecha(3) && fase.estado === 'pendiente' && onGate1 && (
+                <button
+                  type="button"
+                  className="boton"
+                  disabled={!libre(fase)}
+                  onClick={() => onGate1(documento)}
+                  aria-label={`Pasar el Gate 1 a ${documento.nombre}`}
+                >
+                  Pasar el Gate 1
+                </button>
+              )}
+              {fase.fase === 4 && hecha(4) && onGate1 && (
+                <button
+                  type="button"
+                  className="boton boton--secundario"
+                  disabled={!libre(fase)}
+                  onClick={() => onGate1(documento)}
+                  aria-label={`Volver a pasar el Gate 1 a ${documento.nombre}`}
+                >
+                  Volver a pasar el Gate 1
+                </button>
+              )}
+              {fase.fase === 4 && estado.gate1 && onVerGate1 && (
+                <button
+                  type="button"
+                  className="boton boton--secundario"
+                  onClick={() => estado.gate1 && onVerGate1(documento, estado.gate1)}
+                  aria-label={`Ver los hallazgos del Gate 1 de ${documento.nombre}`}
+                >
+                  Ver los hallazgos
                 </button>
               )}
             </div>

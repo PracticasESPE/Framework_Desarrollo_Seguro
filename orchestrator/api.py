@@ -52,9 +52,11 @@ from orchestrator.ejecuciones import (
     trabajo_fase1,
     trabajo_fase2,
     trabajo_fase3,
+    trabajo_fase4,
     ultima_fase3,
 )
 from orchestrator.fases import FASES, Fase
+from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
 from orchestrator.llm import ProveedorLLM, crear_proveedor
@@ -88,6 +90,9 @@ Flujo de las fases 1 y 2 desde el dashboard o desde cualquier cliente:
    de seguir: la fase 2 gasta llamadas al LLM y por eso no arranca sola.
 5. `POST /ejecuciones` con ese `id` y `"fase": 2` lanza la propuesta arquitectónica: el LLM propone,
    OPA valida, y si aprueba se generan los ADR y el diagrama C4.
+6. `POST /ejecuciones` con `"fase": 3` genera un microservicio por servicio de la arquitectura
+   aprobada, y con `"fase": 4` pasa el Gate 1 (análisis estático, sin LLM, con Docker) sobre ellos.
+7. `GET /documentos/{id}/estado` dice qué fases tiene hechas el documento (se lee del disco).
 
 La API escucha solo en `127.0.0.1` porque todavía no tiene autenticación.
 """
@@ -317,9 +322,9 @@ Registro = Annotated[RegistroEjecuciones, Depends(registro_ejecuciones)]
 
 
 class FaseDelDocumento(BaseModel):
-    fase: Literal[1, 2, 3]
+    fase: Literal[1, 2, 3, 4]
     nombre: str
-    estado: Literal["completada", "incompleta", "en_curso", "pendiente"]
+    estado: Literal["completada", "incompleta", "con_hallazgos", "en_curso", "pendiente"]
     detalle: str | None = Field(default=None, description="Qué dejó la fase, p. ej. «4 de 6»")
 
 
@@ -328,6 +333,9 @@ class EstadoDocumento(BaseModel):
     fases: list[FaseDelDocumento]
     servicios: ResultadoSistema | None = Field(
         default=None, description="Resumen de la última generación de la fase 3, si la hay"
+    )
+    gate1: ResultadoGate1 | None = Field(
+        default=None, description="Resultado del último Gate 1 sobre esos servicios, si se pasó"
     )
 
 
@@ -380,23 +388,39 @@ def ver_estado_del_documento(
                 incompleta=servicios.completos < total,
             )
         )
-    return EstadoDocumento(documento=id_documento, fases=fases, servicios=servicios)
+    gate1 = _gate1_guardado(destino_servicios, id_documento)
+    if gate1 is None:
+        fases.append(_fase_del_documento(4, NOMBRES_FASES[4], en_curso, None))
+    else:
+        fases.append(
+            _fase_del_documento(
+                4,
+                NOMBRES_FASES[4],
+                en_curso,
+                f"{gate1.aprobados} de {len(gate1.servicios)} servicios aprobados",
+                con_hallazgos=gate1.aprobados < len(gate1.servicios),
+            )
+        )
+    return EstadoDocumento(documento=id_documento, fases=fases, servicios=servicios, gate1=gate1)
 
 
-NOMBRES_FASES = {1: "Requisitos", 2: "Arquitectura", 3: "Microservicios"}
+NOMBRES_FASES = {1: "Requisitos", 2: "Arquitectura", 3: "Microservicios", 4: "Gate 1"}
 
 
 def _fase_del_documento(
-    fase: Literal[1, 2, 3],
+    fase: Literal[1, 2, 3, 4],
     nombre: str,
     en_curso: set[int | None],
     detalle: str | None,
     incompleta: bool = False,
+    con_hallazgos: bool = False,
 ) -> FaseDelDocumento:
     if fase in en_curso:
         estado = "en_curso"
     elif detalle is None:
         estado = "pendiente"
+    elif con_hallazgos:
+        estado = "con_hallazgos"
     else:
         estado = "incompleta" if incompleta else "completada"
     return FaseDelDocumento(fase=fase, nombre=nombre, estado=estado, detalle=detalle)
@@ -421,6 +445,17 @@ def _detalle_fase2(carpeta: Path, id_documento: str) -> str | None:
     except (OSError, ValidationError):
         return None
     return f"{len(arquitectura.servicios)} servicios"
+
+
+def _gate1_guardado(carpeta: Path, id_documento: str) -> ResultadoGate1 | None:
+    """El Gate 1 de la última generación: si se generó otra vez, el anterior ya no vale."""
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        return None
+    try:
+        return ResultadoGate1.model_validate_json((ultima / ARCHIVO_GATE1).read_bytes())
+    except (OSError, ValidationError):
+        return None
 
 
 def _servicios_guardados(carpeta: Path, id_documento: str) -> ResultadoSistema | None:
@@ -450,12 +485,13 @@ class SolicitudEjecucion(BaseModel):
     )
 
     documento: str = Field(pattern=ID_DOCUMENTO, description="Id de un documento cargado")
-    fase: Literal[1, 2, 3] = Field(
+    fase: Literal[1, 2, 3, 4] = Field(
         default=1,
         description="1: adquisición de requisitos. 2: propuesta arquitectónica, que parte del "
         "modelo de requisitos que dejó la fase 1 y gasta llamadas al LLM. 3: generación de los "
         "microservicios, que parte de la arquitectura aprobada en la fase 2 y gasta llamadas "
-        "al LLM",
+        "al LLM. 4: Security Gate 1 (análisis estático) sobre los servicios de la fase 3; no usa "
+        "el LLM pero necesita Docker y tarda unos 2 minutos por servicio",
     )
     reanudar: bool = Field(
         default=False,
@@ -515,7 +551,14 @@ def iniciar_ejecucion(
         )
     if solicitud.reanudar and solicitud.fase != 3:
         raise HTTPException(status_code=422, detail="«reanudar» solo vale para la fase 3")
-    if solicitud.fase == 3:
+    if solicitud.fase == 4:
+        if ultima_fase3(destino_servicios, documento.id) is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Falta la fase 3: genera los microservicios antes de pasar el Gate 1",
+            )
+        trabajo = trabajo_fase4(documento, destino_servicios)
+    elif solicitud.fase == 3:
         if not (destino_arquitectura / nombre_arquitectura(documento.id)).is_file():
             raise HTTPException(
                 status_code=409,
