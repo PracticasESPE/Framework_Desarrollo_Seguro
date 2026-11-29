@@ -34,9 +34,12 @@ def test_la_demostracion_completa_pasa_todos_los_pasos(tmp_path: Path):
     assert "Rechazado: nunca se llegaría a descargar." in salida
     assert "Resultado: 6 de 6 pasos correctos" in salida
     assert "NO se" not in salida
-    # Lo que falta también se dice, para que nadie crea que la fase 3 está completa.
+    # Lo que falta del plan también se dice, para que nadie crea que el framework está completo.
     assert "Todavía no está en el motor" in salida
-    assert "La fase 3 en la API y el dashboard" in salida
+    assert "El refinamiento a partir de los hallazgos del Gate 1" in salida
+    assert "fase 7" in salida
+    # Lo que ya está hecho no se anuncia como pendiente.
+    assert "La fase 3 en la API y el dashboard" not in salida
     assert "framework servicio logica" in salida
 
 
