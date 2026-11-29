@@ -335,6 +335,36 @@ export interface EstadoDocumento {
   gate1: ResultadoGate1 | null
 }
 
+/**
+ * Los requisitos que dejó la fase 1 en disco, con la forma del resultado de la fase 1. Del disco no
+ * salen las unidades que se descartaron ni si se registraron en Neo4j (`descartadas` queda en 0 y
+ * `ejecucion_neo4j` en null: quien lo muestra debe ocultar ambos).
+ */
+export async function obtenerRequisitosGuardados(idDocumento: string): Promise<ResumenFase1> {
+  const id = encodeURIComponent(idDocumento)
+  const modelo = await leer<{ requisitos: Requisito[] }>(await fetch(`/documentos/${id}/requisitos`))
+  const etiquetas = new Map<string, number>()
+  for (const requisito of modelo.requisitos) {
+    for (const etiqueta of requisito.etiquetas) etiquetas.set(etiqueta, (etiquetas.get(etiqueta) ?? 0) + 1)
+  }
+  return {
+    archivo: `${idDocumento}.modelo_requisitos.json`,
+    funcionales: modelo.requisitos.filter((r) => r.tipo === 'funcional').length,
+    no_funcionales: modelo.requisitos.filter((r) => r.tipo === 'no_funcional').length,
+    descartadas: 0,
+    etiquetas: Object.fromEntries([...etiquetas].sort((a, b) => b[1] - a[1])),
+    requisitos: modelo.requisitos,
+    ejecucion_neo4j: null,
+  }
+}
+
+/** La arquitectura que dejó la fase 2 en disco (intentos con OPA, servicios, decisiones, ADR, diagrama). */
+export async function obtenerArquitecturaGuardada(idDocumento: string): Promise<ResumenFase2> {
+  return leer<ResumenFase2>(
+    await fetch(`/documentos/${encodeURIComponent(idDocumento)}/arquitectura`),
+  )
+}
+
 /** Qué fases se completaron con el documento y cuáles faltan; sigue valiendo tras reiniciar la API. */
 export async function obtenerEstadoDocumento(idDocumento: string): Promise<EstadoDocumento> {
   return leer<EstadoDocumento>(

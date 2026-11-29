@@ -36,6 +36,15 @@ export function resumenDeEstado(estado: EstadoDocumento | undefined): {
   return { texto: `Las ${estado.fases.length} fases hechas`, clase: 'estado--ok' }
 }
 
+/** Si la fase dejó algo que mostrar: las fases 3 y 4 lo traen en el estado; las 1 y 2, del disco. */
+export function tieneDetalle(fase: number, estado: EstadoDocumento): boolean {
+  const de = estado.fases.find((f) => f.fase === fase)
+  if (!de || de.estado === 'pendiente') return false
+  if (fase === 3) return estado.servicios !== null
+  if (fase === 4) return estado.gate1 !== null
+  return true
+}
+
 /**
  * Lo que dejó cada fase en disco para el documento, con la forma que usa la lista de fases del
  * pipeline: así muestra las fases hechas aunque no se hayan ejecutado en esta sesión. Lo que

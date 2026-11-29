@@ -28,7 +28,7 @@ function fase(
 ): FaseDelDocumento {
   return {
     fase: numero,
-    nombre: ['Requisitos', 'Arquitectura', 'Microservicios'][numero - 1],
+    nombre: ['Requisitos', 'Arquitectura', 'Microservicios', 'Gate 1'][numero - 1],
     estado,
     detalle,
   }
@@ -288,5 +288,263 @@ describe('DocumentosCargados', () => {
         screen.getByText('No se pudo leer qué fases tiene este documento.'),
       ).toBeInTheDocument(),
     )
+  })
+})
+
+describe('DocumentosCargados: el detalle de cada fase', () => {
+  const REQUISITOS = {
+    requisitos: [
+      {
+        id: 'RF-01',
+        tipo: 'funcional',
+        texto: 'El cliente se registra con su correo',
+        ubicacion: '2.1',
+        actor: 'cliente',
+        accion: 'registrarse',
+        entidades: [],
+        servicio_sugerido: 'usuarios',
+        etiquetas: ['autenticacion', 'datos_personales'],
+      },
+      {
+        id: 'RNF-01',
+        tipo: 'no_funcional',
+        texto: 'Las contraseñas se guardan cifradas',
+        ubicacion: '3.1',
+        actor: 'sistema',
+        accion: 'cifrar',
+        entidades: [],
+        servicio_sugerido: 'usuarios',
+        etiquetas: ['autenticacion'],
+      },
+    ],
+  }
+
+  const ARQUITECTURA = {
+    aprobada: true,
+    justificacion: 'Cumple las políticas',
+    intentos: [
+      {
+        numero: 1,
+        origen: 'llm',
+        aprobado: true,
+        justificacion: 'OPA aprueba la propuesta',
+        bloqueantes: [],
+        advertencias: [],
+      },
+    ],
+    servicios: [
+      {
+        nombre: 'usuarios',
+        contexto: 'Identidad',
+        responsabilidad: 'Registra a los clientes',
+        base_datos: 'usuarios_db',
+        requisitos: ['RF-01'],
+        depende_de: [],
+        etiquetas: [],
+      },
+    ],
+    transversales: [],
+    etiquetas_transversales: [],
+    decisiones: [
+      {
+        id: 'D-01',
+        titulo: 'Separar usuarios',
+        decision: 'Un servicio propio para los clientes.',
+        justificacion: 'Cambia por motivos distintos.',
+        requisitos: ['RF-01'],
+      },
+    ],
+    patrones: [],
+    archivo_intentos: 'x.intentos.json',
+    archivo_arquitectura: 'x.arquitectura.json',
+    adr: [{ archivo: '0001-division.md', titulo: 'División en servicios', redactado_por: 'LLM' }],
+    carpeta_adr: 'x.adr',
+    archivo_diagrama: 'x.arquitectura.md',
+    diagrama: null,
+    ejecucion_neo4j: null,
+    decisiones_neo4j: null,
+  }
+
+  const SERVICIO = {
+    servicio: 'usuarios',
+    carpeta: 'usuarios',
+    puerto: 3001,
+    base_datos: 'usuarios_db',
+    prefijo: '/api/usuarios',
+    entidades: [],
+    archivos: 47,
+    estructura_valida: true,
+    problemas_estructura: [],
+    dependencias_permitidas: true,
+    problemas_dependencias: [],
+    dependencias_compartidas: true,
+    compila: true,
+    errores_tsc: [],
+    error: null,
+    completo: true,
+  }
+
+  const GENERADOS = {
+    documento: 'citas.docx',
+    carpeta: 'x-2026',
+    compilado: true,
+    servicios: [SERVICIO],
+    advertencias: [],
+    completos: 1,
+  } as unknown as ResumenFase3
+
+  /** El motor simulado: responde cada ruta con lo suyo; `rutas` guarda las que se pidieron. */
+  function simularMotor(respuestas: Record<string, unknown>) {
+    const rutas: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((entrada) => {
+      const ruta = typeof entrada === 'string' ? entrada : entrada instanceof URL ? entrada.href : entrada.url
+      rutas.push(ruta)
+      const respuesta = Object.entries(respuestas).find(([ruta_]) => ruta.endsWith(ruta_))
+      return Promise.resolve(
+        respuesta === undefined
+          ? new Response(JSON.stringify({ detail: 'No existe' }), { status: 404 })
+          : new Response(JSON.stringify(respuesta[1]), {
+              headers: { 'Content-Type': 'application/json' },
+            }),
+      )
+    })
+    return rutas
+  }
+
+  const HECHAS_TODAS = [
+    fase(1, 'completada', '2 requisitos'),
+    fase(2, 'completada', '1 servicios'),
+    fase(3, 'completada', '1 de 1 servicios'),
+    fase(4, 'completada', '1 de 1 servicios aprobados'),
+  ]
+
+  async function abrirDocumento() {
+    const usuario = userEvent.setup()
+    render(<DocumentosCargados documentos={[DOCUMENTO]} />)
+    await usuario.click(await screen.findByRole('button', { name: /citas\.docx/ }))
+    return usuario
+  }
+
+  it('al pulsar la fase 1 muestra todos sus requisitos, leídos del disco', async () => {
+    const rutas = simularMotor({
+      '/estado': estado(...HECHAS_TODAS),
+      '/requisitos': REQUISITOS,
+    })
+    const usuario = await abrirDocumento()
+    // Sin pulsar no se pide nada más: el detalle se lee solo cuando se quiere ver.
+    expect(rutas.some((r) => r.endsWith('/requisitos'))).toBe(false)
+
+    const fase1 = screen.getByRole('button', { name: /Fase 1 · Requisitos/ })
+    expect(fase1).toHaveAttribute('aria-expanded', 'false')
+    await usuario.click(fase1)
+
+    expect(fase1).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText(/El cliente se registra con su correo/)).toBeInTheDocument()
+    expect(screen.getByText(/Las contraseñas se guardan cifradas/)).toBeInTheDocument()
+    const region = screen.getByRole('region', { name: 'Requisitos identificados' })
+    // Del disco no se sabe cuántas unidades se descartaron ni si se registró en Neo4j.
+    expect(region).not.toHaveTextContent('Descartados')
+    expect(region).not.toHaveTextContent('Neo4j')
+    expect(region).toHaveTextContent('datos personales')
+
+    await usuario.click(fase1)
+    expect(fase1).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(/El cliente se registra con su correo/)).not.toBeInTheDocument()
+  })
+
+  it('al pulsar la fase 2 muestra la arquitectura completa: intentos, servicios, decisiones y ADR', async () => {
+    simularMotor({ '/estado': estado(...HECHAS_TODAS), '/arquitectura': ARQUITECTURA })
+    const usuario = await abrirDocumento()
+
+    await usuario.click(screen.getByRole('button', { name: /Fase 2 · Arquitectura/ }))
+
+    const region = await screen.findByRole('region', { name: 'Arquitectura propuesta' })
+    expect(region).toHaveTextContent('Aprobada por OPA')
+    expect(region).toHaveTextContent('OPA aprueba la propuesta')
+    expect(region).toHaveTextContent('Registra a los clientes')
+    expect(region).toHaveTextContent('Separar usuarios')
+    expect(region).toHaveTextContent('División en servicios')
+    expect(region).not.toHaveTextContent('Neo4j')
+  })
+
+  it('al pulsar las fases 3 y 4 muestra los servicios y el Gate 1 sin pedir nada más', async () => {
+    const gate1 = {
+      documento: 'citas.docx',
+      carpeta: 'x-2026',
+      servicios: [
+        {
+          servicio: 'usuarios',
+          aprobado: true,
+          justificacion: '',
+          bloqueantes: [],
+          compila: true,
+          herramientas: {},
+          hallazgos: 0,
+        },
+      ],
+      segundos: 30,
+      aprobados: 1,
+    }
+    const rutas = simularMotor({
+      '/estado': { ...estado(...HECHAS_TODAS), servicios: GENERADOS, gate1 },
+    })
+    const usuario = await abrirDocumento()
+
+    await usuario.click(screen.getByRole('button', { name: /Fase 3 · Microservicios/ }))
+    expect(screen.getByRole('region', { name: 'Microservicios generados' })).toHaveTextContent(
+      'Puerto 3001',
+    )
+    await usuario.click(screen.getByRole('button', { name: /Fase 4 · Gate 1/ }))
+    expect(screen.getByRole('region', { name: 'Gate 1: análisis estático' })).toHaveTextContent(
+      '1 de 1 aprobado',
+    )
+    // Lo de las fases 3 y 4 ya venía en el estado del documento.
+    expect(rutas.every((r) => r.endsWith('/estado'))).toBe(true)
+  })
+
+  it('cada fase se abre y se cierra por separado', async () => {
+    simularMotor({
+      '/estado': estado(...HECHAS_TODAS),
+      '/requisitos': REQUISITOS,
+      '/arquitectura': ARQUITECTURA,
+    })
+    const usuario = await abrirDocumento()
+    await usuario.click(screen.getByRole('button', { name: /Fase 1 · Requisitos/ }))
+    await usuario.click(screen.getByRole('button', { name: /Fase 2 · Arquitectura/ }))
+
+    expect(await screen.findByRole('region', { name: 'Requisitos identificados' })).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Arquitectura propuesta' })).toBeVisible()
+    await usuario.click(screen.getByRole('button', { name: /Fase 1 · Requisitos/ }))
+    expect(screen.queryByRole('region', { name: 'Requisitos identificados' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Arquitectura propuesta' })).toBeVisible()
+  })
+
+  it('una fase sin hacer no se puede desplegar', async () => {
+    simularMotor({
+      '/estado': estado(fase(1, 'completada', '2 requisitos'), fase(2, 'pendiente')),
+    })
+    await abrirDocumento()
+
+    expect(screen.getByRole('button', { name: /Fase 1 · Requisitos/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Fase 2 · Arquitectura/ })).toBeNull()
+    expect(screen.getByText(/Fase 2 · Arquitectura/)).toBeInTheDocument()
+  })
+
+  it('si el detalle no se puede leer, lo dice en vez de quedarse cargando', async () => {
+    simularMotor({ '/estado': estado(...HECHAS_TODAS) })
+    const usuario = await abrirDocumento()
+
+    await usuario.click(screen.getByRole('button', { name: /Fase 2 · Arquitectura/ }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No existe')
+  })
+
+  it('el detalle de la fase 3 no repite los ids de la tarjeta de abajo', async () => {
+    simularMotor({ '/estado': { ...estado(...HECHAS_TODAS), servicios: GENERADOS } })
+    const usuario = await abrirDocumento()
+    await usuario.click(screen.getByRole('button', { name: /Fase 3 · Microservicios/ }))
+
+    expect(document.getElementById('servicios-generados')).toBeNull()
+    expect(document.getElementById('titulo-servicios')).toBeNull()
   })
 })

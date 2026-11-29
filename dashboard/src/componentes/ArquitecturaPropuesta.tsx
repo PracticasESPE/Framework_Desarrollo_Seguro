@@ -1,21 +1,34 @@
 import type { ResumenFase2 } from '../api'
 import { DiagramaArquitectura } from './DiagramaArquitectura'
+import { TarjetaResultado } from './TarjetaResultado'
 
 /**
  * Resultado de la fase 2. Todo el texto lo escribió el LLM a partir de un documento del cliente:
  * React lo escapa al mostrarlo y el diagrama se muestra como código, nunca como HTML.
  */
-export function ArquitecturaPropuesta({ resumen }: { resumen: ResumenFase2 }) {
+export function ArquitecturaPropuesta({
+  resumen,
+  incrustado = false,
+  desdeDisco = false,
+}: {
+  resumen: ResumenFase2
+  incrustado?: boolean
+  /** Reconstruido del disco: no sabe si las decisiones se registraron en Neo4j. */
+  desdeDisco?: boolean
+}) {
   return (
-    <section className="tarjeta" aria-labelledby="titulo-arquitectura">
-      <div className="tarjeta__cabecera">
-        <h2 id="titulo-arquitectura">Arquitectura propuesta</h2>
-        {resumen.aprobada ? (
+    <TarjetaResultado
+      idTitulo="titulo-arquitectura"
+      titulo="Arquitectura propuesta"
+      incrustado={incrustado}
+      insignia={
+        resumen.aprobada ? (
           <span className="estado estado--ok">Aprobada por OPA</span>
         ) : (
           <span className="estado estado--error">Rechazada por OPA</span>
-        )}
-      </div>
+        )
+      }
+    >
 
       {!resumen.aprobada && (
         <p className="aviso aviso--error" role="alert">
@@ -178,7 +191,7 @@ export function ArquitecturaPropuesta({ resumen }: { resumen: ResumenFase2 }) {
           </li>
         )}
       </ul>
-      {resumen.ejecucion_neo4j ? (
+      {desdeDisco ? null : resumen.ejecucion_neo4j ? (
         <p className="vacio">
           {resumen.decisiones_neo4j} decisiones registradas en Neo4j en la ejecución{' '}
           <code>{resumen.ejecucion_neo4j}</code>
@@ -186,6 +199,6 @@ export function ArquitecturaPropuesta({ resumen }: { resumen: ResumenFase2 }) {
       ) : (
         <p className="vacio">Sin registrar en Neo4j: el motivo está en el registro de eventos.</p>
       )}
-    </section>
+    </TarjetaResultado>
   )
 }

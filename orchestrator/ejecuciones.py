@@ -877,6 +877,62 @@ def _resumen_fase2(resultado: ResultadoCiclo, archivo_intentos: str) -> ResumenF
     )
 
 
+def resumen_fase2_guardado(carpeta: Path, id_documento: str) -> ResumenFase2 | None:
+    """Lo que dejó la fase 2 en disco, para verlo sin ejecutarla otra vez.
+
+    Parte del registro de intentos (`<id>.intentos.json`), que existe aunque OPA rechazara todas las
+    propuestas, y le suma los ADR y el diagrama si la arquitectura se aprobó. No sabe si las
+    decisiones se registraron en Neo4j: eso solo lo dice el evento de la ejecución.
+    """
+    from pydantic import ValidationError
+
+    nombre_intentos = f"{id_documento}.intentos.json"
+    try:
+        resultado = ResultadoCiclo.model_validate_json((carpeta / nombre_intentos).read_bytes())
+    except (OSError, ValidationError):
+        return None
+    resumen = _resumen_fase2(resultado, nombre_intentos)
+    if not resultado.aprobada:
+        return resumen
+    if (carpeta / nombre_arquitectura(id_documento)).is_file():
+        resumen.archivo_arquitectura = nombre_arquitectura(id_documento)
+    carpeta_adr = carpeta / f"{id_documento}.adr"
+    resumen.adr = _adr_guardados(carpeta_adr)
+    if resumen.adr:
+        resumen.carpeta_adr = carpeta_adr.name
+    archivo_diagrama = carpeta / f"{id_documento}.arquitectura.md"
+    try:
+        resumen.diagrama = archivo_diagrama.read_text(encoding="utf-8")
+        resumen.archivo_diagrama = archivo_diagrama.name
+    except OSError:
+        pass
+    return resumen
+
+
+_ADR_TITULO = re.compile(r"^# ADR-\d+: (?P<titulo>.+)$", re.MULTILINE)
+_ADR_REDACCION = re.compile(r"^\| Redacción \| (?P<por>.+?) \|$", re.MULTILINE)
+
+
+def _adr_guardados(carpeta: Path) -> list[AdrResumen]:
+    """Título y autoría de cada ADR escrito, leídos de su encabezado."""
+    adrs = []
+    for archivo in sorted(carpeta.glob("[0-9][0-9][0-9][0-9]-*.md")):
+        try:
+            texto = archivo.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        titulo = _ADR_TITULO.search(texto)
+        redaccion = _ADR_REDACCION.search(texto)
+        adrs.append(
+            AdrResumen(
+                archivo=archivo.name,
+                titulo=titulo["titulo"] if titulo else archivo.stem,
+                redactado_por=redaccion["por"] if redaccion else "desconocido",
+            )
+        )
+    return adrs
+
+
 def _registrar_decisiones(
     ejecucion: Ejecucion,
     registrar: RegistrarDecisiones,
@@ -1000,6 +1056,7 @@ def trabajo_fase3(
         if crear_contexto is not None:
             try:
                 contexto_de, cerrar = crear_contexto()
+                contexto_de = _contexto_tolerante(contexto_de, avance)
                 avance("Contexto de seguridad: GraphRAG sobre Neo4j")
             except Exception as error:  # Neo4j o los embeddings no están disponibles
                 log.warning("Fase 3 sin contexto GraphRAG: %s", error)
@@ -1050,6 +1107,33 @@ def trabajo_fase3(
         ejecucion.publicar("fase", NOMBRE_FASE3, fase=3, estado="completada", progreso=1.0)
 
     return trabajo
+
+
+def _contexto_tolerante(contexto_de, avance):  # noqa: ANN001, ANN202
+    """La consulta a Neo4j ocurre al generar cada servicio, no al crear el contexto.
+
+    Si falla (falta el índice vectorial, Neo4j se cae, no cargan los embeddings), ese servicio va
+    sin contexto de seguridad y se avisa una sola vez; no se aborta la fase con un error interno.
+    """
+    from orchestrator.llm.prompts import contexto_vacio
+
+    avisado = False
+
+    def tolerante(servicio):  # noqa: ANN001, ANN202
+        nonlocal avisado
+        try:
+            return contexto_de(servicio)
+        except Exception as error:
+            log.warning("Fase 3: GraphRAG falló en %s: %s", servicio.nombre, error, exc_info=True)
+            if not avisado:
+                avisado = True
+                avance(
+                    f"Sin contexto GraphRAG ({motivo_breve(error)}): los prompts van sin él. "
+                    "Carga el conocimiento con «conocimiento embeddings»"
+                )
+            return contexto_vacio()
+
+    return tolerante
 
 
 def ultima_fase3(carpeta_servicios: Path, id_documento: str) -> Path | None:

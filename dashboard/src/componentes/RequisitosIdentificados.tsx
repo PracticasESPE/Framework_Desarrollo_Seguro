@@ -1,11 +1,22 @@
 import type { ResumenFase1 } from '../api'
+import { TarjetaResultado } from './TarjetaResultado'
+
+interface Props {
+  resumen: ResumenFase1
+  incrustado?: boolean
+  /** Reconstruido del disco: no sabe cuántas unidades se descartaron ni si se registró en Neo4j. */
+  desdeDisco?: boolean
+}
 
 /** Resultado de la fase 1. El texto viene del documento del cliente: React lo escapa al mostrarlo. */
-export function RequisitosIdentificados({ resumen }: { resumen: ResumenFase1 }) {
+export function RequisitosIdentificados({ resumen, incrustado = false, desdeDisco = false }: Props) {
   const etiquetas = Object.entries(resumen.etiquetas)
   return (
-    <section className="tarjeta" aria-labelledby="titulo-requisitos">
-      <h2 id="titulo-requisitos">Requisitos identificados</h2>
+    <TarjetaResultado
+      idTitulo="titulo-requisitos"
+      titulo="Requisitos identificados"
+      incrustado={incrustado}
+    >
       <dl className="cifras">
         <div>
           <dt>Total</dt>
@@ -19,10 +30,12 @@ export function RequisitosIdentificados({ resumen }: { resumen: ResumenFase1 }) 
           <dt>No funcionales</dt>
           <dd>{resumen.no_funcionales}</dd>
         </div>
-        <div>
-          <dt>Descartados</dt>
-          <dd>{resumen.descartadas}</dd>
-        </div>
+        {!desdeDisco && (
+          <div>
+            <dt>Descartados</dt>
+            <dd>{resumen.descartadas}</dd>
+          </div>
+        )}
       </dl>
 
       {etiquetas.length > 0 && (
@@ -65,7 +78,7 @@ export function RequisitosIdentificados({ resumen }: { resumen: ResumenFase1 }) 
       <p className="vacio">
         Guardado en <code>salida/requisitos/{resumen.archivo}</code>
       </p>
-      {resumen.ejecucion_neo4j ? (
+      {desdeDisco ? null : resumen.ejecucion_neo4j ? (
         <p className="vacio">
           Registrados en Neo4j en la ejecución <code>{resumen.ejecucion_neo4j}</code>
         </p>
@@ -74,7 +87,7 @@ export function RequisitosIdentificados({ resumen }: { resumen: ResumenFase1 }) 
           Sin registrar en Neo4j: el motivo está en el registro de eventos.
         </p>
       )}
-    </section>
+    </TarjetaResultado>
   )
 }
 

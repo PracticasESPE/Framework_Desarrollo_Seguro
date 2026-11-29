@@ -1,4 +1,5 @@
 import type { HallazgoGate1, ResultadoGate1, ServicioRevisado } from '../api'
+import { TarjetaResultado } from './TarjetaResultado'
 
 /** Cuántos hallazgos de cada servicio se muestran; el resto queda en los SARIF del servicio. */
 const MAXIMO_HALLAZGOS = 10
@@ -31,20 +32,30 @@ function duracion(segundos: number): string {
  * cada herramienta. Las reglas, rutas y mensajes de los hallazgos son texto de las herramientas
  * (React lo escapa); el código analizado no se muestra aquí.
  */
-export function Gate1Servicios({ resultado }: { resultado: ResultadoGate1 }) {
+export function Gate1Servicios({
+  resultado,
+  incrustado = false,
+}: {
+  resultado: ResultadoGate1
+  incrustado?: boolean
+}) {
   const total = resultado.servicios.length
   const rechazados = resultado.servicios.filter((s) => s.aprobado === false).length
   const hallazgos = resultado.servicios.reduce((suma, s) => suma + s.hallazgos, 0)
   const todos = resultado.aprobados === total
 
   return (
-    <section id="gate1-servicios" className="tarjeta" aria-labelledby="titulo-gate1">
-      <div className="tarjeta__cabecera">
-        <h2 id="titulo-gate1">Gate 1: análisis estático</h2>
+    <TarjetaResultado
+      id="gate1-servicios"
+      idTitulo="titulo-gate1"
+      titulo="Gate 1: análisis estático"
+      incrustado={incrustado}
+      insignia={
         <span className={`estado ${todos ? 'estado--ok' : 'estado--aviso'}`}>
           {resultado.aprobados} de {total} {total === 1 ? 'aprobado' : 'aprobados'}
         </span>
-      </div>
+      }
+    >
       <p className="tarjeta__intro">
         De <strong>{resultado.documento}</strong>, sobre{' '}
         <code>salida/servicios/{resultado.carpeta}</code>. OPA decide cada servicio con la política
@@ -74,7 +85,7 @@ export function Gate1Servicios({ resultado }: { resultado: ResultadoGate1 }) {
       {resultado.servicios.map((servicio) => (
         <ServicioGate1 key={servicio.servicio} servicio={servicio} />
       ))}
-    </section>
+    </TarjetaResultado>
   )
 }
 

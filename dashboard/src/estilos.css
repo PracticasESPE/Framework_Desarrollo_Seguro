@@ -1083,7 +1083,7 @@ progress::-moz-progress-bar {
   border-bottom-color: transparent;
 }
 
-.tabla .tabla__detalle td {
+.tabla .tabla__detalle > td {
   white-space: normal;
   padding: 4px 10px 16px;
 }
@@ -1108,6 +1108,7 @@ progress::-moz-progress-bar {
 .fases-documento__fase {
   display: grid;
   gap: 6px;
+  min-width: 0;
   padding-left: 12px;
   border-left: 2px solid var(--borde);
 }
@@ -1133,6 +1134,23 @@ progress::-moz-progress-bar {
   gap: 8px;
 }
 
+/* El resultado completo de una fase, desplegado bajo su título dentro de la lista de documentos. */
+.detalle-fase {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background: var(--superficie);
+  min-width: 0;
+}
+
+.detalle-fase__insignia {
+  display: flex;
+  gap: 8px;
+}
+
 .detalle-documento__huella {
   margin: 0;
   color: var(--texto-suave);
@@ -1141,7 +1159,7 @@ progress::-moz-progress-bar {
 
 /* En pantallas estrechas, cada documento pasa a ser un bloque: nada queda fuera de la vista. */
 @media (max-width: 640px) {
-  .tabla--documentos thead {
+  .tabla--documentos > thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1150,32 +1168,31 @@ progress::-moz-progress-bar {
   }
 
   .tabla--documentos,
-  .tabla--documentos tbody,
-  .tabla--documentos tr,
-  .tabla--documentos td {
+  .tabla--documentos > tbody,
+  .tabla--documentos > tbody > tr,
+  .tabla--documentos > tbody > tr > td {
     display: block;
     width: 100%;
   }
 
-  .tabla--documentos tr {
+  .tabla--documentos > tbody > tr {
     padding: 10px 0 6px;
     border-bottom: 1px solid var(--borde);
   }
 
-  .tabla--documentos td,
-  .tabla .tabla__detalle td {
+  .tabla--documentos > tbody > tr > td {
     padding: 3px 0;
     border: 0;
     white-space: normal;
     max-width: none;
   }
 
-  .tabla--documentos tr.tabla__detalle {
+  .tabla--documentos > tbody > tr.tabla__detalle {
     padding: 4px 0 12px;
     border-bottom: 0;
   }
 
-  .tabla--documentos td .boton {
+  .tabla--documentos > tbody > tr > td > .boton {
     margin-top: 4px;
   }
 }
