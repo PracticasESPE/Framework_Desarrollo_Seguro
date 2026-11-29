@@ -46,10 +46,8 @@ MARCA = ".demostracion-del-framework"
 
 # Lo que la fase 3 todavía no hace en el motor, para que la demostración lo diga con claridad.
 PENDIENTE = (
-    "Generar de una vez todos los servicios de la arquitectura (hoy se genera uno por uno).",
-    "El Security Gate 1 sobre los servicios generados.",
-    "La trazabilidad requisito -> servicio -> archivo en Neo4j.",
-    "La fase 3 en la API y el dashboard (hoy POST /ejecuciones solo acepta las fases 1 y 2).",
+    "El refinamiento a partir de los hallazgos del Gate 1 (fases 5 y 6).",
+    "La integración de los servicios: Docker Compose con Traefik, RabbitMQ y Keycloak (fase 7).",
 )
 
 
