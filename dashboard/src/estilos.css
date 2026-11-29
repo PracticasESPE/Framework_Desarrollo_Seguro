@@ -341,6 +341,10 @@ code {
   font-weight: 600;
 }
 
+.aviso--error .aviso__titulo {
+  color: var(--error);
+}
+
 .ficha {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -1017,6 +1021,8 @@ progress::-moz-progress-bar {
   padding: 2px 10px;
   font-size: 0.8rem;
   white-space: normal;
+  /* Si el texto salta de línea, una píldora completa se ve alargada. */
+  border-radius: 12px;
 }
 
 /* En la lista de documentos, el estado puede ocupar dos líneas en vez de empujar el botón fuera. */

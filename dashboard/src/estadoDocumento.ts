@@ -19,13 +19,17 @@ export function resumenDeEstado(estado: EstadoDocumento | undefined): {
   const pendiente = estado.fases.find((f) => f.estado === 'pendiente')
   if (pendiente) {
     if (pendiente.fase === 1) return { texto: 'Sin procesar', clase: '' }
-    if (pendiente.fase === 4) return { texto: 'Falta el Gate 1', clase: 'estado--aviso' }
-    return { texto: `Falta la fase ${pendiente.fase}`, clase: 'estado--aviso' }
+    // El siguiente paso no es un problema: solo lo que salió mal o quedó a medias se destaca.
+    if (pendiente.fase === 4) return { texto: 'Falta el Gate 1', clase: '' }
+    return { texto: `Falta la fase ${pendiente.fase}`, clase: '' }
   }
   const conHallazgos = estado.fases.find((f) => f.estado === 'con_hallazgos')
   if (conHallazgos) {
+    const gate1 = estado.gate1
     return {
-      texto: `Gate 1: ${conHallazgos.detalle ?? 'con hallazgos'}`,
+      texto: gate1
+        ? `Gate 1: ${gate1.aprobados} de ${gate1.servicios.length} aprobados`
+        : `Gate 1: ${conHallazgos.detalle ?? 'con hallazgos'}`,
       clase: 'estado--aviso',
     }
   }

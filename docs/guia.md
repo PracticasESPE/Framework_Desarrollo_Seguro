@@ -766,7 +766,7 @@ La tabla **«Documentos cargados»**, justo debajo de la carga, dice en la colum
 | `Falta la fase 2` o `Falta la fase 3` | La anterior está hecha y esta no                                |
 | `Fase 3 incompleta (4 de 6 servicios)` | La cuota cortó la generación: se puede reanudar                |
 | `Falta el Gate 1`                     | Hay servicios generados y no se les pasó el análisis            |
-| `Gate 1: 4 de 6 servicios aprobados`  | El Gate 1 se pasó y algún servicio quedó rechazado              |
+| `Gate 1: 4 de 6 aprobados`  | El Gate 1 se pasó y algún servicio quedó rechazado              |
 | `Las 4 fases hechas`                  | Todo hecho y todos los servicios aprobados                      |
 
 Abre un documento con un clic en su nombre. Aparecen **sus 4 fases**, cada una «Hecha», «Pendiente», «Incompleta», «Con hallazgos» o «En curso», con su detalle («5 requisitos», «6 servicios», «4 de 6 servicios aprobados») y el botón que toca:
@@ -806,7 +806,7 @@ Al terminar, enseña el panel **«Gate 1: análisis estático»**:
 
 - **Las cifras:** servicios, aprobados, rechazados y hallazgos.
 - **Por servicio:** «Aprobado» o «Rechazado» (o «Sin decisión» si OPA no respondió), la justificación, si compila y, si lo rechazó, **«Lo que bloquea el servicio»**.
-- **Por herramienta:** cuántos hallazgos tuvo cada una, o el motivo si no terminó.
+- **Por herramienta:** primero las que encontraron algo (con su cuenta), después las que no terminaron (con el motivo) y, en una sola línea, las que no encontraron nada.
 - **Cada hallazgo:** severidad, herramienta, regla, archivo y línea, y el mensaje; de más a menos grave, hasta 10 por servicio.
 
 Queda guardado: `gate1.json` junto a los servicios que analizó, la decisión de cada servicio en `salida\gates\servicios\<servicio>\gate1.json` y sus SARIF en `salida\security\sarif\servicios\<servicio>\`. **«Ver los hallazgos»** (en la tabla de documentos) lo vuelve a mostrar sin ejecutar nada. Si se generan de nuevo los servicios, ese Gate 1 deja de valer y vuelve a decir «Falta el Gate 1».

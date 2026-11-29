@@ -17,9 +17,10 @@ function documento(...fases: FaseDelDocumento[]): EstadoDocumento {
 describe('resumenDeEstado con la fase 4', () => {
   it('dice qué falta del Gate 1 y cómo terminó', () => {
     const hechas = [fase(1, 'completada'), fase(2, 'completada'), fase(3, 'completada')]
+    // Lo que falta no se destaca: solo lo que salió mal o quedó a medias.
     expect(resumenDeEstado(documento(...hechas, fase(4, 'pendiente')))).toEqual({
       texto: 'Falta el Gate 1',
-      clase: 'estado--aviso',
+      clase: '',
     })
     expect(
       resumenDeEstado(documento(...hechas, fase(4, 'con_hallazgos', '4 de 6 servicios aprobados'))),

@@ -21,10 +21,6 @@ function claseSeveridad(severidad: string): string {
   return ''
 }
 
-function plural(n: number, uno: string, varios: string): string {
-  return `${n} ${n === 1 ? uno : varios}`
-}
-
 function duracion(segundos: number): string {
   if (segundos < 90) return `${Math.round(segundos)} s`
   return `${Math.round(segundos / 60)} min`
@@ -82,6 +78,43 @@ export function Gate1Servicios({ resultado }: { resultado: ResultadoGate1 }) {
   )
 }
 
+/** «A», «A y B», «A, B y C». */
+function unir(lista: string[]): string {
+  if (lista.length < 2) return lista.join('')
+  return `${lista.slice(0, -1).join(', ')} y ${lista[lista.length - 1]}`
+}
+
+/**
+ * Qué dijo cada herramienta, con lo que importa primero: las que encontraron algo, las que no
+ * terminaron y, en una sola línea, las que no encontraron nada (casi siempre la mayoría).
+ */
+function ResumenHerramientas({ servicio }: { servicio: ServicioRevisado }) {
+  const entradas = Object.entries(servicio.herramientas)
+  const nombre = (herramienta: string) => NOMBRE_HERRAMIENTA.get(herramienta) ?? herramienta
+  const conHallazgos = entradas.flatMap(([herramienta, resultado]) =>
+    typeof resultado !== 'string' && resultado.length > 0
+      ? [`${nombre(herramienta)} (${resultado.length})`]
+      : [],
+  )
+  const sinResultado = entradas.flatMap(([herramienta, resultado]) =>
+    typeof resultado === 'string' ? [{ herramienta: nombre(herramienta), motivo: resultado }] : [],
+  )
+  const limpias = entradas.flatMap(([herramienta, resultado]) =>
+    typeof resultado !== 'string' && resultado.length === 0 ? [nombre(herramienta)] : [],
+  )
+  return (
+    <ul className="pasos" aria-label={`Herramientas sobre ${servicio.servicio}`}>
+      {conHallazgos.length > 0 && <li>Con hallazgos: {unir(conHallazgos)}.</li>}
+      {sinResultado.map(({ herramienta, motivo }) => (
+        <li key={herramienta}>
+          {herramienta}: {motivo}
+        </li>
+      ))}
+      {limpias.length > 0 && <li>Sin hallazgos: {unir(limpias)}.</li>}
+    </ul>
+  )
+}
+
 function etiquetaDecision(aprobado: boolean | null): {
   texto: string
   clase: string
@@ -116,18 +149,7 @@ function ServicioGate1({ servicio }: { servicio: ServicioRevisado }) {
         </div>
       )}
 
-      <ul className="pasos" aria-label={`Herramientas sobre ${servicio.servicio}`}>
-        {Object.entries(servicio.herramientas).map(([herramienta, resultado]) => (
-          <li key={herramienta}>
-            {NOMBRE_HERRAMIENTA.get(herramienta) ?? herramienta}:{' '}
-            {typeof resultado === 'string'
-              ? resultado
-              : resultado.length === 0
-                ? 'sin hallazgos'
-                : plural(resultado.length, 'hallazgo', 'hallazgos')}
-          </li>
-        ))}
-      </ul>
+      <ResumenHerramientas servicio={servicio} />
 
       {lista.length > 0 && (
         <ul className="hallazgos" aria-label={`Hallazgos de ${servicio.servicio}`}>

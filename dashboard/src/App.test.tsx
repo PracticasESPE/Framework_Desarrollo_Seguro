@@ -1222,8 +1222,12 @@ describe('App: fase 4 (Gate 1)', () => {
     const usuarios = within(gate1).getByRole('article', { name: 'usuarios' })
     expect(usuarios).toHaveTextContent('Aprobado')
     expect(usuarios).toHaveTextContent('Hadolint: sin resultado (la herramienta no terminó)')
+    // Lo limpio va en una sola línea, no una viñeta por herramienta.
+    expect(usuarios).toHaveTextContent('Sin hallazgos: ESLint y Semgrep.')
+    expect(usuarios).not.toHaveTextContent('ESLint: sin hallazgos')
     const pedidos = within(gate1).getByRole('article', { name: 'pedidos' })
     expect(pedidos).toHaveTextContent('Rechazado')
+    expect(pedidos).toHaveTextContent('Con hallazgos: ESLint (1) y Semgrep (1).')
     expect(pedidos).toHaveTextContent('ESLint: 1 error de @typescript-eslint/no-unused-vars')
     // Primero la más grave, y la ruta sin la carpeta de la máquina.
     const lista = within(pedidos).getByRole('list', { name: 'Hallazgos de pedidos' })
@@ -1271,7 +1275,7 @@ describe('App: fase 4 (Gate 1)', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
-    expect(await screen.findByText('Gate 1: 1 de 2 servicios aprobados')).toBeInTheDocument()
+    expect(await screen.findByText('Gate 1: 1 de 2 aprobados')).toBeInTheDocument()
     await abrirDocumento(usuario)
     // Con el documento abierto, la lista de fases refleja lo que hay en disco.
     const fases = screen.getByRole('region', { name: 'Fases del pipeline' })
@@ -1361,6 +1365,45 @@ describe('App: fase 4 (Gate 1)', () => {
         evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }),
       )
       expect(screen.getByRole('region', { name: 'Gate 1: análisis estático' })).toBeInTheDocument()
+    })
+
+    it('ignora una fase 3 anterior si el documento se volvió a procesar después', async () => {
+      const fase1Nueva: Ejecucion = {
+        ...EJECUCION,
+        id: 'a'.repeat(32),
+        estado: 'completada',
+        fase_actual: 1,
+        inicio: '2026-11-09T16:00:00Z',
+        fin: '2026-11-09T16:05:00Z',
+      }
+      simularApi({ ejecuciones: [fase1Nueva, FASE3] })
+      render(<App />)
+
+      await screen.findByRole('region', { name: 'Progreso de la ejecución' })
+      await esperarFuentes(1)
+      expect(EventSourceSimulado.instancias.map((f) => f.url)).toEqual([
+        `/ejecuciones/${fase1Nueva.id}/eventos`,
+      ])
+      expect(
+        screen.queryByRole('region', { name: 'Progreso de la fase 3' }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('ignora un Gate 1 anterior a un procesamiento nuevo, aunque no recuerde la fase 3', async () => {
+      const fase1Nueva: Ejecucion = {
+        ...EJECUCION,
+        id: 'a'.repeat(32),
+        estado: 'completada',
+        fase_actual: 1,
+        inicio: '2026-11-09T16:00:00Z',
+        fin: '2026-11-09T16:05:00Z',
+      }
+      simularApi({ ejecuciones: [fase1Nueva, FASE4_TERMINADA] })
+      render(<App />)
+
+      await screen.findByRole('region', { name: 'Progreso de la ejecución' })
+      await esperarFuentes(1)
+      expect(screen.queryByRole('region', { name: 'Progreso del Gate 1' })).not.toBeInTheDocument()
     })
 
     it('ignora un Gate 1 anterior a la última generación de servicios', async () => {

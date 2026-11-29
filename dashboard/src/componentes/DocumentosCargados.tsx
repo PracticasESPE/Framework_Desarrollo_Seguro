@@ -133,7 +133,7 @@ export function DocumentosCargados({
                           type="button"
                           className="desplegable"
                           aria-expanded={esta}
-                          aria-controls={idDetalle}
+                          aria-controls={esta ? idDetalle : undefined}
                           onClick={() => setAbierto(esta ? null : documento.id)}
                         >
                           <span className="desplegable__flecha" aria-hidden="true" />
