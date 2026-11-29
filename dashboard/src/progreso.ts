@@ -100,14 +100,16 @@ export function recuperarSesion(ejecuciones: Ejecucion[]): {
   // Cada fase se recupera si la anterior se recuperó o si el motor no recuerda ninguna anterior
   // (p. ej. se lanzó desde la lista de documentos): una fase vieja de otro procesamiento se ignora.
   const hubo = (fase: number) => delDocumento.some((e) => e.fase_actual === fase)
+  // Cada una debe ser posterior a la última que se recuperó, aunque no sea la inmediata anterior.
   const fase3 =
     fase2 === null && hubo(2)
       ? null
-      : (delDocumento.find((e) => e.fase_actual === 3 && despuesDe(fase2)(e)) ?? null)
+      : (delDocumento.find((e) => e.fase_actual === 3 && despuesDe(fase2 ?? fase1)(e)) ?? null)
   const fase4 =
     fase3 === null && hubo(3)
       ? null
-      : (delDocumento.find((e) => e.fase_actual === 4 && despuesDe(fase3)(e)) ?? null)
+      : (delDocumento.find((e) => e.fase_actual === 4 && despuesDe(fase3 ?? fase2 ?? fase1)(e)) ??
+        null)
   return {
     fase1: recordar(fase1),
     fase2: recordar(fase2),

@@ -125,7 +125,15 @@ describe('DocumentosCargados: fase 4', () => {
     const resultado = {
       documento: 'citas.docx',
       carpeta: 'x',
-      servicios: [],
+      servicios: Array.from({ length: 6 }, (_, posicion) => ({
+        servicio: `servicio-${posicion}`,
+        aprobado: posicion < 4,
+        justificacion: '',
+        bloqueantes: [],
+        compila: true,
+        herramientas: {},
+        hallazgos: 0,
+      })),
       segundos: 1,
       aprobados: 4,
     }
@@ -139,7 +147,7 @@ describe('DocumentosCargados: fase 4', () => {
     const { rerender } = render(
       <DocumentosCargados documentos={[DOCUMENTO]} onGate1={alGate1} onVerGate1={alVer} />,
     )
-    expect(await screen.findByText('Gate 1: 4 de 6 servicios aprobados')).toBeInTheDocument()
+    expect(await screen.findByText('Gate 1: 4 de 6 aprobados')).toBeInTheDocument()
     await usuario.click(screen.getByRole('button', { name: /citas\.docx/ }))
     await usuario.click(
       screen.getByRole('button', { name: 'Ver los hallazgos del Gate 1 de citas.docx' }),
