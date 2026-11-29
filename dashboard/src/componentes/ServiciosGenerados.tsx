@@ -1,4 +1,5 @@
 import type { EntidadGenerada, EstadoLogica, ResumenFase3, ServicioGenerado } from '../api'
+import { TarjetaResultado } from './TarjetaResultado'
 
 const LOGICA: Record<EstadoLogica, string> = {
   aceptada: 'Aceptada',
@@ -15,7 +16,13 @@ const MAXIMO_PROBLEMAS = 5
  * mensajes de error y lo que el LLM dejó pendiente se muestran como texto (React lo escapa); el
  * código generado no se muestra aquí, queda en la carpeta del servicio para revisarlo.
  */
-export function ServiciosGenerados({ resumen }: { resumen: ResumenFase3 }) {
+export function ServiciosGenerados({
+  resumen,
+  incrustado = false,
+}: {
+  resumen: ResumenFase3
+  incrustado?: boolean
+}) {
   const total = resumen.servicios.length
   const entidades = resumen.servicios.flatMap((s) => s.entidades)
   const conLogica = entidades.filter((e) => e.logica === 'aceptada').length
@@ -26,13 +33,17 @@ export function ServiciosGenerados({ resumen }: { resumen: ResumenFase3 }) {
   const llamadas = usos.reduce((suma, u) => suma + u.llamadas, 0)
 
   return (
-    <section id="servicios-generados" className="tarjeta" aria-labelledby="titulo-servicios">
-      <div className="tarjeta__cabecera">
-        <h2 id="titulo-servicios">Microservicios generados</h2>
+    <TarjetaResultado
+      id="servicios-generados"
+      idTitulo="titulo-servicios"
+      titulo="Microservicios generados"
+      incrustado={incrustado}
+      insignia={
         <span className={`estado ${todos ? 'estado--ok' : 'estado--error'}`}>
           {resumen.completos} de {total} completos
         </span>
-      </div>
+      }
+    >
       <p className="tarjeta__intro">
         De <strong>{resumen.documento}</strong>, en <code>salida/servicios/{resumen.carpeta}</code>,
         con un resumen de cada uno en <code>sistema.json</code>.
@@ -84,7 +95,7 @@ export function ServiciosGenerados({ resumen }: { resumen: ResumenFase3 }) {
       {resumen.servicios.map((servicio) => (
         <Servicio key={servicio.servicio} servicio={servicio} />
       ))}
-    </section>
+    </TarjetaResultado>
   )
 }
 

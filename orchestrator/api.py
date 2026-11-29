@@ -44,11 +44,13 @@ from orchestrator.ejecuciones import (
     RegistrarDecisiones,
     RegistrarEnNeo4j,
     RegistroEjecuciones,
+    ResumenFase2,
     contexto_graphrag_en_neo4j,
     nombre_arquitectura,
     nombre_modelo_requisitos,
     registrar_decisiones_en_neo4j,
     registrar_en_neo4j,
+    resumen_fase2_guardado,
     trabajo_fase1,
     trabajo_fase2,
     trabajo_fase3,
@@ -286,6 +288,30 @@ def ver_requisitos(
         raise HTTPException(
             status_code=500, detail="El modelo de requisitos guardado no es válido"
         ) from error
+
+
+@app.get(
+    "/documentos/{id_documento}/arquitectura",
+    tags=["documentos"],
+    summary="Arquitectura de la fase 2: intentos con OPA, servicios, decisiones, ADR y diagrama",
+    responses={404: _error("El documento no existe o la fase 2 todavía no se ejecutó")},
+)
+def ver_arquitectura(
+    id_documento: IdDocumento, carpeta: Carpeta, destino: CarpetaArquitectura
+) -> ResumenFase2:
+    """Lo mismo que muestra el dashboard al terminar la fase 2, leído del disco.
+
+    Sigue disponible después de reiniciar la API. Si OPA rechazó todas las propuestas, se devuelve
+    la última, sin ADR ni diagrama.
+    """
+    try:
+        obtener_documento(carpeta, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    resumen = resumen_fase2_guardado(destino, id_documento)
+    if resumen is None:
+        raise HTTPException(status_code=404, detail="La arquitectura todavía no se ha propuesto")
+    return resumen
 
 
 # --- Ejecuciones -----------------------------------------------------------------------------

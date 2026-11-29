@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { obtenerEstadoDocumento } from '../api'
-import { resumenDeEstado } from '../estadoDocumento'
+import { resumenDeEstado, tieneDetalle } from '../estadoDocumento'
 import type {
   DocumentoCargado,
   EstadoDocumento,
@@ -10,6 +10,7 @@ import type {
   ResumenFase3,
 } from '../api'
 import { formatearTamano } from '../validacion'
+import { DetalleFase } from './DetalleFase'
 
 const FECHA = new Intl.DateTimeFormat('es-EC', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -213,9 +214,17 @@ function DetalleDocumento({
   onGate1,
   onVerGate1,
 }: DetalleProps) {
+  // Las fases cuyo detalle está desplegado; cada una se abre y cierra por separado.
+  const [desplegadas, setDesplegadas] = useState<Set<number>>(new Set())
   if (!estado) {
     return <p className="vacio">No se pudo leer qué fases tiene este documento.</p>
   }
+  const alternar = (fase: number) =>
+    setDesplegadas((previas) => {
+      const nuevas = new Set(previas)
+      if (!nuevas.delete(fase)) nuevas.add(fase)
+      return nuevas
+    })
   const de = (fase: number) => estado.fases.find((f) => f.fase === fase)
   const hecha = (fase: number) =>
     ['completada', 'incompleta', 'con_hallazgos'].includes(de(fase)?.estado ?? '')
@@ -227,16 +236,42 @@ function DetalleDocumento({
         {estado.fases.map((fase) => (
           <li key={fase.fase} className="fases-documento__fase">
             <div className="fases-documento__titulo">
-              <span className="fases-documento__nombre">
-                Fase {fase.fase} · {fase.nombre}
-              </span>
+              {tieneDetalle(fase.fase, estado) ? (
+                <button
+                  type="button"
+                  className="desplegable fases-documento__nombre"
+                  aria-expanded={desplegadas.has(fase.fase)}
+                  aria-controls={`detalle-fase-${documento.id}-${fase.fase}`}
+                  onClick={() => alternar(fase.fase)}
+                >
+                  <span className="desplegable__flecha" aria-hidden="true" />
+                  Fase {fase.fase} · {fase.nombre}
+                </button>
+              ) : (
+                <span className="fases-documento__nombre">
+                  Fase {fase.fase} · {fase.nombre}
+                </span>
+              )}
               <span className={`estado estado--fila ${CLASE_ESTADO[fase.estado]}`}>
                 {ETIQUETA_ESTADO[fase.estado]}
               </span>
             </div>
             <p className="fases-documento__detalle">
               {fase.detalle ?? textoSinHacer(fase.fase, hecha(fase.fase - 1))}
+              {tieneDetalle(fase.fase, estado) && !desplegadas.has(fase.fase) && (
+                <span className="fases-documento__ayuda"> · Haz clic en la fase para ver todo el detalle.</span>
+              )}
             </p>
+            {desplegadas.has(fase.fase) && (
+              <div id={`detalle-fase-${documento.id}-${fase.fase}`}>
+                <DetalleFase
+                  key={`${fase.estado}|${fase.detalle}`}
+                  documento={documento}
+                  fase={fase.fase}
+                  estado={estado}
+                />
+              </div>
+            )}
             <div className="acciones">
               {fase.fase === 2 && hecha(1) && fase.estado !== 'completada' && onProponer && (
                 <button

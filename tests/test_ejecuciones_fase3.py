@@ -187,6 +187,27 @@ def test_sin_neo4j_sigue_sin_contexto(entorno):
     assert any("Sin contexto GraphRAG" in e["mensaje"] for e in lista)
 
 
+def test_si_la_consulta_a_graphrag_falla_la_fase_sigue_y_avisa_una_vez(entorno):
+    # Neo4j conecta, pero falta el índice vectorial: el error llega al consultar, no al crear.
+    _fase_1_y_2(entorno)
+    cerrado = []
+
+    def crear():
+        def contexto_de(servicio):
+            raise RuntimeError("There is no such vector schema index: fragmento_embedding")
+
+        return contexto_de, lambda: cerrado.append(True)
+
+    entorno["estado"]["contexto"] = crear
+    _, lista = _lanzar(entorno)
+
+    assert lista[-1]["estado"] == "completada"
+    assert _servicios(lista)["completos"] == 3
+    avisos = [e["mensaje"] for e in lista if "Sin contexto GraphRAG" in e["mensaje"]]
+    assert len(avisos) == 1 and "fragmento_embedding" in avisos[0]
+    assert cerrado == [True]
+
+
 # --- Reanudar (#75: el límite de uso del LLM dejó servicios sin generar) -----------------------
 
 
