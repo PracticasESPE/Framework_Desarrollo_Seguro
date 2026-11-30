@@ -71,6 +71,8 @@ export default function App() {
   const [guardados, setGuardados] = useState<ResumenFase3 | null>(null)
   // Lo mismo con el Gate 1 de la fase 4.
   const [guardadosGate1, setGuardadosGate1] = useState<ResultadoGate1 | null>(null)
+  // La lista de documentos empieza oculta: se despliega con el botón de arriba.
+  const [verDocumentos, setVerDocumentos] = useState(false)
   const { eventos, conexion: conexionEventos } = useEventosEjecucion(seguida?.id ?? null)
   const { eventos: eventos2, conexion: conexionEventos2 } = useEventosEjecucion(
     seguida2?.id ?? null,
@@ -305,11 +307,27 @@ export default function App() {
 
       <main className="rejilla">
         <div className="columna">
+          <div className="documentos-acceso">
+            <button
+              type="button"
+              className="boton boton--secundario"
+              aria-expanded={verDocumentos}
+              aria-controls="documentos-cargados"
+              onClick={() => {
+                setVerDocumentos((previo) => !previo)
+              }}
+            >
+              {verDocumentos
+                ? 'Ocultar documentos cargados'
+                : `Ver documentos cargados (${documentos.length})`}
+            </button>
+          </div>
           <CargaDocumento
             onCargado={(documento) => setDocumentos((previos) => [documento, ...previos])}
             onProcesar={(documento) => void procesar(documento)}
             ocupado={ocupado}
           />
+          <div id="documentos-cargados" hidden={!verDocumentos}>
           <DocumentosCargados
             documentos={documentos}
             ocupado={ocupado}
@@ -322,6 +340,7 @@ export default function App() {
             onVerGate1={(_documento, resultado) => verGate1Guardado(resultado)}
             onEstadoAbierto={setEstadoAbierto}
           />
+          </div>
           {inicio.tipo === 'error' && (
             <p className="aviso aviso--error" role="alert">
               {inicio.mensaje}

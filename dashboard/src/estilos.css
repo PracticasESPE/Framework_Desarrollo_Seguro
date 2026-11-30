@@ -372,7 +372,7 @@ code {
 
 .fase {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
@@ -1120,6 +1120,50 @@ progress::-moz-progress-bar {
   gap: 8px 12px;
 }
 
+/* El título de cada fase es un botón que despliega o recoge su detalle. */
+.fases-documento__alternar {
+  width: 100%;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+.fases-documento__flecha::before,
+.fase__flecha::before {
+  content: '▸';
+}
+
+.fases-documento__alternar[aria-expanded='true'] .fases-documento__flecha::before,
+.fase__flecha[aria-expanded='true']::before {
+  content: '▾';
+}
+
+.fases-documento__flecha,
+.fase__flecha {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--texto-suave);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.fase > div {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: 6px;
+}
+
+/* Sin esto, display: grid de arriba anularía el atributo hidden de la fase recogida. */
+.fase > div[hidden] {
+  display: none;
+}
+
 .fases-documento__nombre {
   font-weight: 600;
 }
@@ -1235,4 +1279,29 @@ progress::-moz-progress-bar {
 .hallazgo__donde {
   color: var(--texto-suave);
   font-size: 0.85rem;
+}
+
+
+/* Botón para mostrar u ocultar la lista de documentos cargados, arriba de la columna. */
+.documentos-acceso {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Flecha para recoger o desplegar el registro de eventos de la ejecución. */
+.tarjeta__alternar {
+  background: none;
+  border: none;
+  color: var(--texto-suave);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.tarjeta__alternar::before {
+  content: '▾';
+}
+
+.tarjeta__alternar[aria-expanded='false']::before {
+  content: '▸';
 }

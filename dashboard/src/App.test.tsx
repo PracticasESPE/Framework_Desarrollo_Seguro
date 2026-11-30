@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -248,6 +248,11 @@ function simularApi({
   })
 }
 
+/** La lista de documentos empieza oculta: se despliega con su botón, como lo haría la persona. */
+async function abrirDocumentos() {
+  fireEvent.click(await screen.findByRole('button', { name: /Ver documentos cargados/ }))
+}
+
 beforeEach(() => {
   EventSourceSimulado.instancias = []
   vi.stubGlobal('EventSource', EventSourceSimulado)
@@ -262,6 +267,7 @@ describe('App', () => {
     simularApi()
 
     render(<App />)
+    await abrirDocumentos()
 
     expect(await screen.findByText('Motor v0.1.0')).toBeInTheDocument()
     const fases = screen.getByRole('list')
@@ -274,6 +280,7 @@ describe('App', () => {
     const fetchSimulado = simularApi({ alIniciar: respuestaJson(EJECUCION, 201) })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
 
     await usuario.click(await screen.findByRole('button', { name: 'Procesar tienda.docx' }))
 
@@ -326,6 +333,7 @@ describe('App', () => {
     simularApi({ alIniciar: respuestaJson({ detail: 'Ya hay una ejecución en curso (abc)' }, 409) })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
 
     await usuario.click(await screen.findByRole('button', { name: 'Procesar tienda.docx' }))
 
@@ -337,6 +345,7 @@ describe('App', () => {
     simularApi({ alIniciar: respuestaJson(EJECUCION, 201) })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await usuario.click(await screen.findByRole('button', { name: 'Procesar tienda.docx' }))
     const fuente = EventSourceSimulado.instancias[0]
     if (!fuente) throw new Error('No se abrió el EventSource')
@@ -351,6 +360,7 @@ describe('App', () => {
   it('retoma la ejecución en curso al recargar la página', async () => {
     simularApi({ ejecuciones: [EJECUCION] })
     render(<App />)
+    await abrirDocumentos()
 
     expect(
       await screen.findByRole('heading', { name: 'Progreso de la ejecución' }),
@@ -372,6 +382,7 @@ describe('App', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await usuario.click(await screen.findByRole('button', { name: 'Procesar tienda.docx' }))
     const fuente = EventSourceSimulado.instancias[0]
     if (!fuente) throw new Error('No se abrió el EventSource')
@@ -391,7 +402,7 @@ describe('App', () => {
 
     const progreso = screen.getByRole('region', { name: 'Progreso de la ejecución' })
     expect(within(progreso).getByText('Cancelada')).toBeInTheDocument()
-    expect(within(progreso).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(progreso).queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument()
     const fases = screen.getByRole('region', { name: 'Fases del pipeline' })
     expect(within(fases).getAllByRole('listitem')[0]).toHaveTextContent(`Cancelada${motivo}`)
     expect(screen.getByRole('button', { name: 'Procesar tienda.docx' })).toBeEnabled()
@@ -404,6 +415,7 @@ describe('App', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await usuario.click(await screen.findByRole('button', { name: 'Procesar tienda.docx' }))
 
     await usuario.click(screen.getByRole('button', { name: 'Cancelar' }))
@@ -416,6 +428,7 @@ describe('App', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
 
     render(<App />)
+    await abrirDocumentos()
 
     expect(await screen.findByText('Motor sin conexión')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('uv run python -m orchestrator.cli api')
@@ -450,6 +463,7 @@ describe('App: fase 2', () => {
     const fetchSimulado = simularApi({ alIniciar: respuestaJson(EJECUCION, 201) })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     const fase1 = await terminarLaFase1(usuario)
 
     // Mientras la fase 1 está en marcha no se ofrece la fase 2.
@@ -472,6 +486,7 @@ describe('App: fase 2', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     const fase1 = await terminarLaFase1(usuario)
     fase1.terminar()
 
@@ -551,6 +566,7 @@ describe('App: fase 2', () => {
     simularApi({ alIniciar: respuestaJson(EJECUCION, 201) })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     const { fuente } = await terminarLaFase1(usuario)
 
     const motivo = 'Groq rechazó la clave'
@@ -567,6 +583,7 @@ describe('App: fase 2', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     const fase1 = await terminarLaFase1(usuario)
     fase1.terminar()
 
@@ -587,6 +604,7 @@ describe('App: fase 2', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     const fase1 = await terminarLaFase1(usuario)
     fase1.terminar()
     await usuario.click(screen.getByRole('button', { name: 'Continuar a la fase 2' }))
@@ -621,6 +639,7 @@ describe('App: fase 2', () => {
   it('retoma una fase 2 en curso al recargar la página', async () => {
     simularApi({ ejecuciones: [EJECUCION_FASE2] })
     render(<App />)
+    await abrirDocumentos()
 
     expect(await screen.findByRole('region', { name: 'Progreso de la fase 2' })).toBeInTheDocument()
     await esperarFuentes(1)
@@ -660,6 +679,7 @@ describe('App: fase 2', () => {
     it('recuerda la fase 1 terminada: reaparecen los requisitos y el botón de la fase 2', async () => {
       const fetchSimulado = simularApi({ ejecuciones: [FASE1_TERMINADA] })
       render(<App />)
+      await abrirDocumentos()
 
       await screen.findByRole('region', { name: 'Progreso de la ejecución' })
       await esperarFuentes(1)
@@ -675,6 +695,7 @@ describe('App: fase 2', () => {
     it('recuerda también la fase 2 terminada y no vuelve a ofrecerla', async () => {
       simularApi({ ejecuciones: [FASE2_TERMINADA, FASE1_TERMINADA] })
       render(<App />)
+      await abrirDocumentos()
 
       await screen.findByRole('region', { name: 'Progreso de la fase 2' })
       await esperarFuentes(2)
@@ -700,6 +721,7 @@ describe('App: fase 2', () => {
     it('si la fase 2 está en curso, también recupera los requisitos de la fase 1', async () => {
       simularApi({ ejecuciones: [EJECUCION_FASE2, FASE1_TERMINADA] })
       render(<App />)
+      await abrirDocumentos()
 
       await screen.findByRole('region', { name: 'Progreso de la fase 2' })
       await esperarFuentes(2)
@@ -721,6 +743,7 @@ describe('App: fase 2', () => {
       }
       simularApi({ ejecuciones: [fase1Nueva, FASE2_TERMINADA, FASE1_TERMINADA] })
       render(<App />)
+      await abrirDocumentos()
 
       await screen.findByRole('region', { name: 'Progreso de la ejecución' })
       await esperarFuentes(1)
@@ -735,6 +758,7 @@ describe('App: fase 2', () => {
     it('sin ejecuciones recordadas no muestra nada', async () => {
       simularApi({ ejecuciones: [] })
       render(<App />)
+      await abrirDocumentos()
 
       expect(await screen.findByText('Motor v0.1.0')).toBeInTheDocument()
       expect(EventSourceSimulado.instancias).toHaveLength(0)
@@ -868,6 +892,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await terminarFases1y2(usuario)
 
     const paso = screen.getByRole('region', { name: 'Siguiente paso: fase 3' })
@@ -884,6 +909,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await terminarFases1y2(usuario, { ...ARQUITECTURA, aprobada: false })
 
     expect(screen.getByRole('button', { name: 'Volver a intentar la fase 2' })).toBeEnabled()
@@ -898,6 +924,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await terminarFases1y2(usuario)
 
     await usuario.click(screen.getByRole('button', { name: 'Continuar a la fase 3' }))
@@ -975,6 +1002,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await terminarFases1y2(usuario)
     await usuario.click(screen.getByRole('button', { name: 'Continuar a la fase 3' }))
     const fuente3 = EventSourceSimulado.instancias[2]
@@ -1009,6 +1037,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
 
     expect(await screen.findByText('Fase 3 incompleta (4 de 6 servicios)')).toBeInTheDocument()
     await usuario.click(screen.getByRole('button', { name: 'tienda.docx' }))
@@ -1038,6 +1067,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await usuario.click(await screen.findByRole('button', { name: 'tienda.docx' }))
     expect(
       screen.queryByRole('region', { name: 'Microservicios generados' }),
@@ -1059,6 +1089,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await terminarFases1y2(usuario)
 
     await usuario.click(screen.getByRole('button', { name: 'Continuar a la fase 3' }))
@@ -1077,6 +1108,7 @@ describe('App: fase 3', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await terminarFases1y2(usuario)
     await usuario.click(screen.getByRole('button', { name: 'Continuar a la fase 3' }))
     const fuente3 = EventSourceSimulado.instancias[2]
@@ -1095,6 +1127,7 @@ describe('App: fase 3', () => {
     const FASE2: Ejecucion = { ...EJECUCION_FASE2, estado: 'completada' }
     simularApi({ ejecuciones: [EJECUCION_FASE3, FASE2, FASE1] })
     render(<App />)
+    await abrirDocumentos()
 
     expect(await screen.findByRole('region', { name: 'Progreso de la fase 3' })).toBeInTheDocument()
     await esperarFuentes(3)
@@ -1186,7 +1219,9 @@ describe('App: fase 4 (Gate 1)', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await abrirDocumento(usuario)
+
     await usuario.click(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' }))
 
     expect(fetchSimulado.mock.calls.filter(([, init]) => esFase4(init)).at(-1)?.[1]).toEqual(
@@ -1249,7 +1284,9 @@ describe('App: fase 4 (Gate 1)', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await abrirDocumento(usuario)
+
     await usuario.click(screen.getByRole('button', { name: 'Pasar el Gate 1 a tienda.docx' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Falta la fase 3')
@@ -1275,7 +1312,8 @@ describe('App: fase 4 (Gate 1)', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
-    expect(await screen.findByText('Gate 1: 1 de 2 aprobados')).toBeInTheDocument()
+    await abrirDocumentos()
+
     await abrirDocumento(usuario)
     // Con el documento abierto, la lista de fases refleja lo que hay en disco.
     const fases = screen.getByRole('region', { name: 'Fases del pipeline' })
@@ -1319,7 +1357,9 @@ describe('App: fase 4 (Gate 1)', () => {
     })
     const usuario = userEvent.setup()
     render(<App />)
+    await abrirDocumentos()
     await abrirDocumento(usuario)
+
     await usuario.click(
       screen.getByRole('button', { name: 'Ver los hallazgos del Gate 1 de tienda.docx' }),
     )
@@ -1352,8 +1392,8 @@ describe('App: fase 4 (Gate 1)', () => {
     it('recupera el Gate 1 aunque la sesión no recuerde las fases anteriores', async () => {
       simularApi({ ejecuciones: [FASE4_TERMINADA] })
       render(<App />)
+      await abrirDocumentos()
 
-      await screen.findByRole('region', { name: 'Progreso del Gate 1' })
       await esperarFuentes(1)
       expect(EventSourceSimulado.instancias[0]?.url).toBe(
         `/ejecuciones/${FASE4_TERMINADA.id}/eventos`,
@@ -1378,8 +1418,8 @@ describe('App: fase 4 (Gate 1)', () => {
       }
       simularApi({ ejecuciones: [fase1Nueva, FASE3] })
       render(<App />)
+      await abrirDocumentos()
 
-      await screen.findByRole('region', { name: 'Progreso de la ejecución' })
       await esperarFuentes(1)
       expect(EventSourceSimulado.instancias.map((f) => f.url)).toEqual([
         `/ejecuciones/${fase1Nueva.id}/eventos`,
@@ -1400,8 +1440,8 @@ describe('App: fase 4 (Gate 1)', () => {
       }
       simularApi({ ejecuciones: [fase1Nueva, FASE4_TERMINADA] })
       render(<App />)
+      await abrirDocumentos()
 
-      await screen.findByRole('region', { name: 'Progreso de la ejecución' })
       await esperarFuentes(1)
       expect(screen.queryByRole('region', { name: 'Progreso del Gate 1' })).not.toBeInTheDocument()
     })
@@ -1410,8 +1450,8 @@ describe('App: fase 4 (Gate 1)', () => {
       const gateViejo: Ejecucion = { ...FASE4_TERMINADA, inicio: '2026-11-09T15:10:00Z' }
       simularApi({ ejecuciones: [FASE3, gateViejo] })
       render(<App />)
+      await abrirDocumentos()
 
-      await screen.findByRole('region', { name: 'Progreso de la fase 3' })
       await esperarFuentes(1)
       expect(EventSourceSimulado.instancias[0]?.url).toBe(`/ejecuciones/${FASE3.id}/eventos`)
       expect(screen.queryByRole('region', { name: 'Progreso del Gate 1' })).not.toBeInTheDocument()

@@ -60,6 +60,9 @@ export function ProgresoEjecucion({
           : TEXTOS_FASE1
   const [antes, despues] = textos.intro.split('%')
   const idTitulo = useId()
+  const idRegistro = useId()
+  // El registro de eventos puede recogerse para no tener que bajar por la página.
+  const [recogido, setRecogido] = useState(false)
   const fin = finDe(eventos)
   const progreso = eventos.findLast((evento) => evento.progreso !== null)?.progreso ?? 0
   const estado = fin?.estado ?? 'en_curso'
@@ -90,6 +93,14 @@ export function ProgresoEjecucion({
       <div className="tarjeta__cabecera">
         <h2 id={idTitulo}>{textos.titulo}</h2>
         <Insignia estado={estado} conexion={conexion} />
+        <button
+          type="button"
+          className="tarjeta__alternar"
+          aria-expanded={!recogido}
+          aria-controls={idRegistro}
+          aria-label={recogido ? 'Desplegar el registro de eventos' : 'Recoger el registro de eventos'}
+          onClick={() => setRecogido((previo) => !previo)}
+        />
       </div>
       <p className="tarjeta__intro">
         {antes}
@@ -143,6 +154,7 @@ export function ProgresoEjecucion({
         </p>
       )}
 
+      <div id={idRegistro} hidden={recogido}>
       <ol className="eventos" role="log" aria-label="Eventos de la ejecución" ref={registro}>
         {eventos.map((evento) => (
           <li
@@ -157,6 +169,7 @@ export function ProgresoEjecucion({
         ))}
         {eventos.length === 0 && <li className="evento vacio">Esperando al motor…</li>}
       </ol>
+      </div>
     </section>
   )
 }

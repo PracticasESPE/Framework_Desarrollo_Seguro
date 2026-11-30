@@ -14,6 +14,7 @@ export function RequisitosIdentificados({ resumen, incrustado = false, desdeDisc
   return (
     <TarjetaResultado
       idTitulo="titulo-requisitos"
+      plegable
       titulo="Requisitos identificados"
       incrustado={incrustado}
     >

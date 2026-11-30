@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 interface Props {
   /** Id de la tarjeta, para llevar la vista hasta ella. */
@@ -12,6 +12,8 @@ interface Props {
    * sin ids, para que el mismo resultado pueda estar también abajo sin repetirlos.
    */
   incrustado?: boolean
+  /** Con flecha para recoger o desplegar el contenido. Por defecto, desplegado. */
+  plegable?: boolean
   children: ReactNode
 }
 
@@ -22,8 +24,12 @@ export function TarjetaResultado({
   titulo,
   insignia,
   incrustado = false,
+  plegable = false,
   children,
 }: Props) {
+  const idCuerpo = useId()
+  const [recogida, setRecogida] = useState(false)
+
   if (incrustado) {
     return (
       <div className="detalle-fase" role="region" aria-label={titulo}>
@@ -37,8 +43,26 @@ export function TarjetaResultado({
       <div className="tarjeta__cabecera">
         <h2 id={idTitulo}>{titulo}</h2>
         {insignia}
+        {plegable && (
+          <button
+            type="button"
+            className="tarjeta__alternar"
+            aria-expanded={!recogida}
+            aria-controls={idCuerpo}
+            aria-label={
+              recogida ? `Desplegar ${titulo.toLowerCase()}` : `Recoger ${titulo.toLowerCase()}`
+            }
+            onClick={() => setRecogida((previa) => !previa)}
+          />
+        )}
       </div>
-      {children}
+      {plegable ? (
+        <div id={idCuerpo} hidden={recogida}>
+          {children}
+        </div>
+      ) : (
+        children
+      )}
     </section>
   )
 }

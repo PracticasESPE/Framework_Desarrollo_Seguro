@@ -290,3 +290,27 @@ def test_el_prompt_no_incluye_la_referencia():
     raiz = Path(clasificacion.__file__).resolve().parent.parent
     for fuente in raiz.rglob("*.py"):
         assert "referencia.yaml" not in fuente.read_text(encoding="utf-8"), fuente
+
+
+# --- Reparto en lotes ---------------------------------------------------------------------------
+
+
+def test_lotes_de_como_maximo_doce_unidades_en_orden():
+    from orchestrator.ingest.clasificacion import _lotes
+
+    lotes = _lotes(list(range(30)), 12)
+
+    assert [len(lote) for lote in lotes] == [12, 12, 6]
+    assert [x for lote in lotes for x in lote] == list(range(30))
+
+
+def test_una_seccion_larga_se_clasifica_en_varias_peticiones():
+    texto = "\n\n".join(f"Cliente: requisito número {i}." for i in range(30))
+    llm = LLMSimulado()
+    pares = clasificar_unidades(segmentar(texto), llm)
+
+    assert len(pares) == 30
+    assert [u.ubicacion for u, _ in pares] == [u.ubicacion for u in segmentar(texto)]
+    assert len(llm.llamadas) == 3
+    for llamada in llm.llamadas:
+        assert len(re.findall(r"<unidad-[0-9a-f]{8} ", llamada["prompt"])) <= 12

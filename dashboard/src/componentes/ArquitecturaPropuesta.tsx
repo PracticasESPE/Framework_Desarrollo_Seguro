@@ -19,6 +19,7 @@ export function ArquitecturaPropuesta({
   return (
     <TarjetaResultado
       idTitulo="titulo-arquitectura"
+      plegable
       titulo="Arquitectura propuesta"
       incrustado={incrustado}
       insignia={
