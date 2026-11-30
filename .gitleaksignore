@@ -5,3 +5,9 @@
 b7e1fcc45b92c1ec2fe0516a892cc4117473a144:services/usuarios/README.md:generic-api-key:5
 0a9f514b6da153a442bafa9d2d07566de322a328:services/usuarios/README.md:generic-api-key:5
 efcbb40c922947b2cdefb44efc843693dbb465f5:.gitleaksignore:generic-api-key:2
+# Falso positivo revisado: la línea 87 de orchestrator/config.py (el resumen de la configuración)
+# solo indica si la segunda variable de Groq está definida; no contiene ninguna clave. La regla
+# confunde el nombre del campo con un valor. Está en estos dos commits del historial.
+# No copiar aquí la línea: Gitleaks también escanea este archivo.
+c2da570a541edfb9d3c4429b656456a7b4e99d98:orchestrator/config.py:generic-api-key:87
+31a8afa75002f21d0f35cff28fbee9358836710c:orchestrator/config.py:generic-api-key:87
