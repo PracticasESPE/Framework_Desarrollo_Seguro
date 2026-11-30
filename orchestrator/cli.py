@@ -2525,5 +2525,40 @@ def servicio_trazabilidad(
         )
 
 
+integracion_app = typer.Typer(help="Fase 7: integración de los servicios.", no_args_is_help=True)
+app.add_typer(integracion_app, name="integracion")
+
+DASHBOARD_TRAEFIK = "http://127.0.0.1:8090"
+
+
+@integracion_app.command("compose")
+def integracion_compose(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta de los servicios de la fase 3 (la que tiene sistema.json)."),
+    ],
+) -> None:
+    """Genera el docker-compose.yml con Traefik y una base PostgreSQL por servicio."""
+    from orchestrator.integration.compose import ErrorIntegracion, escribir_integracion
+
+    try:
+        resultado = escribir_integracion(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    typer.echo(f"Servicios integrados: {', '.join(resultado.servicios)}")
+    for archivo in resultado.archivos:
+        typer.echo(f"  escrito: {archivo}")
+    if not resultado.env_creado:
+        typer.echo(
+            "  .env ya existía: se conservan sus contraseñas (las bases ya creadas las usan)."
+        )
+    for variable in resultado.variables_nuevas:
+        typer.echo(f"  .env: se añadió {variable}, que le faltaba.")
+    typer.echo(f"Para levantarlo: cd {carpeta}; docker compose up --build -d")
+    typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
+
+
 if __name__ == "__main__":
     app()
