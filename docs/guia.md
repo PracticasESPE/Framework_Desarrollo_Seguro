@@ -1,6 +1,6 @@
 # **Guía del dashboard: fases 1 a 4 del framework**
 
-> Estado (29/11): el dashboard hace las fases 1 a 4 de principio a fin: requisitos, arquitectura, microservicios y Security Gate 1. Incluye la lista «Documentos cargados» con su estado por fase, la recuperación de la sesión al recargar y el **detalle completo de cada fase al pulsar su título**. Esta guía solo cubre el dashboard: la terminal aparece únicamente para instalar, comprobar y apagar (Partes 0, 1 y 3). La guía anterior, con los comandos del CLI, sigue en el historial de git.
+> Estado (29/11): el dashboard hace las fases 1 a 4 de principio a fin: requisitos, arquitectura, microservicios y Security Gate 1. Incluye la lista «Documentos cargados» con su estado por fase, la recuperación de la sesión al recargar y el **detalle completo de cada fase al pulsar su título**. Esta guía solo cubre el dashboard: la terminal aparece únicamente para instalar, comprobar y apagar (Partes 0, 1 y 3). La guía anterior, con los comandos del CLI, sigue en el historial de git. **Novedad (30/11):** la instalación prepara también las herramientas del Gate 1 (imágenes de Docker, base de datos de Trivy y ESLint), porque descargarlas durante la demo dejaba el Gate 1 «en 0 %» más de 20 minutos.
 
 ## **La idea general (para abrir y para cerrar)**
 
@@ -128,6 +128,22 @@ python -m uv run python -m orchestrator.cli llm probar
 
 La fase 3 gasta mucho más que las anteriores. Si Groq agota su cuota del día, el motor pasa solo al siguiente respaldo (OpenRouter con modelos `:free` tiene sus propios límites: 20 peticiones por minuto y 50 al día).
 
+**8. Prepara las herramientas del Gate 1 (la primera vez, con buena conexión).** Si lo dejas para el momento de la demo, el Gate 1 descarga todo en silencio y parece detenido: en una conexión lenta tardó **24 minutos** en pasar del 0 %.
+
+```powershell
+docker pull semgrep/semgrep:1.172.0
+docker pull ghcr.io/gitleaks/gitleaks:v8.30.1
+docker pull aquasec/trivy:0.71.1
+docker pull hadolint/hadolint:v2.15.1
+docker run --rm -v "${PWD}\.trivy-cache:/root/.cache/trivy" aquasec/trivy:0.71.1 image --download-db-only --db-repository public.ecr.aws/aquasecurity/trivy-db:2 --timeout 30m
+npm ci --ignore-scripts --no-audit --no-fund --prefix eslint
+```
+
+- Las cuatro imágenes suman unos **1,9 GB** (Semgrep es la mayor, 1,5 GB). Se descargan una sola vez.
+- Los dos últimos comandos bajan la **base de vulnerabilidades de Trivy** (140 MB; ocupa unos 1,8 GB descomprimida) a `.trivy-cache`, y el **ESLint del framework** a `eslint\node_modules`.
+- La base de Trivy se baja de `public.ecr.aws` y no del origen por defecto (`mirror.gcr.io`): en la misma red, el primero bajó más de 160 MB en un minuto y el segundo unos 5 MB. La base caduca a las 24 horas: el Gate 1 la vuelve a bajar solo, del mismo origen. Si tu red bloquea `public.ecr.aws`, define la variable de entorno `DB_TRIVY` (por ejemplo `mirror.gcr.io/aquasec/trivy-db:2`) antes de levantar la API.
+- Si te saltas este paso, el Gate 1 hace lo mismo por su cuenta y lo dice en el registro («Descargando… primera vez en esta máquina»), pero tarda lo que tarde tu conexión.
+
 ### **0.3 Comprobación final: todo debe coincidir**
 
 Estos comandos solo leen, no cambian nada:
@@ -141,6 +157,9 @@ docker compose -f docker-compose.dev.yml ps
 python -m uv run python -m orchestrator.cli grafo estado
 python -m uv run python -m orchestrator.cli grafo resumen
 python -m uv run python -m orchestrator.cli llm estado
+docker images --format "{{.Repository}}:{{.Tag}}" | Select-String "semgrep|gitleaks|trivy|hadolint"
+Test-Path .trivy-cache\db\trivy.db
+Test-Path eslint\node_modules\eslint\bin\eslint.js
 ```
 
 | Comando           | Qué debe salir                                                                                                          | Si no sale                                                                      |
@@ -153,6 +172,8 @@ python -m uv run python -m orchestrator.cli llm estado
 | `grafo estado`    | La línea **`fragmento_embedding: VECTOR ['Fragmento'] ['embedding'] ONLINE`**                                           | `conocimiento embeddings` (paso 6). Si dice `POPULATING`, espera un momento     |
 | `grafo resumen`   | `Control`, `CWE` y **`Fragmento` con números mayores que 0** (hoy: 27, 49 y 98)                                         | `conocimiento embeddings` (paso 6)                                              |
 | `llm estado`      | `Proveedor principal: groq`, los respaldos y «clave definida» en cada uno                                               | Revisa las claves del `.env`                                                    |
+| `docker images`   | Las cuatro: `semgrep`, `gitleaks`, `trivy` y `hadolint`                                                                 | Paso 8                                                                          |
+| `Test-Path` (los dos) | `True` y `True`                                                                                                     | Paso 8 (la base de Trivy o el ESLint del framework faltan)                      |
 
 Si `grafo estado` o `grafo resumen` dicen **«Neo4j rechazó el usuario o la contraseña»**, mira el Plan B.
 
@@ -162,7 +183,7 @@ Haz una vez todo el recorrido de la Parte 2 con un documento pequeño (el docume
 
 - se llena la caché del LLM: la fase 2 gasta una llamada de razonamiento por propuesta y una rápida por cada ADR, y en la demo responde en segundos y sin gastar cuota;
 - **la fase 3 genera de verdad**: con un documento mediano tarda desde minutos hasta más de una hora y puede agotar la cuota diaria. **No la lances en vivo con un documento grande**: ensáyala antes y enseña lo ya generado desde «Documentos cargados» (queda guardado en disco);
-- **el Gate 1 tarda unos 2 minutos por servicio**, y la primera vez Docker descarga las imágenes de Semgrep, Gitleaks, Trivy y Hadolint. Ensáyalo para que ya estén descargadas y enseña su resultado guardado;
+- **el Gate 1 tarda unos 2 minutos por servicio** (con 2 servicios, 172 segundos en total). La primera vez, sin el paso 8 de la instalación, descarga además las imágenes, la base de Trivy y ESLint, y puede tardar más de 20 minutos con la barra en 0 %. Ensáyalo para que ya estén descargadas y enseña su resultado guardado;
 - compruebas que el enlace «Abrir en Mermaid Live» carga el diagrama (necesita internet);
 - compruebas cómo sale la prueba de inyección (sección 2.5).
 
@@ -396,7 +417,9 @@ Al terminar, enseña la tarjeta **«Microservicios generados»**:
 - **Las cifras:** servicios, entidades, entidades con lógica del LLM, pruebas aceptadas y **tokens del LLM**.
 - **Por servicio:** «Completo» o «Incompleto», el puerto, la base de datos, el prefijo de rutas, los archivos y tres comprobaciones: la estructura coincide con la plantilla, las dependencias están en la lista permitida y la compilación (`tsc`).
 - **Por entidad:** su ruta, si la lógica quedó «Aceptada», «Sin lógica (para revisión)», con error o no generada, los requisitos que implementa y sus pruebas.
-- **Dónde queda:** `salida\servicios\<id del documento>-<fecha>\`, con un `sistema.json` y las especificaciones de cada servicio. Las dependencias de Node se instalan una sola vez en `.dependencias\` y las comparten todos los servicios.
+- **Qué es «Pendiente»:** debajo de la lógica de cada entidad pueden salir líneas «Pendiente: RF-0X…». No son errores: es lo que el LLM **no pudo implementar dentro de ese método** y dejó anotado, también como comentario `// Pendiente: …` en el código. Suele ser una regla que necesita datos que ese método no tiene (por ejemplo, el id del usuario autenticado para auditar una aprobación), o que corresponde a otra capa (validar el archivo de un comprobante pertenece al endpoint de carga). La entidad sale «Aceptada» porque lo implementado compila y pasa sus pruebas, pero **lo pendiente no se prueba**: completarlo es trabajo del refinamiento (sprint 5) o de una persona.
+- **Dónde queda:** `salida\servicios\<id del documento>-<fecha>\`, con un `sistema.json` y las especificaciones de cada servicio, y dentro de cada servicio su `README.md` (entidades y rutas), `src\*.service.ts` (el código) y `logica\<entidad>.json` (intentos y errores de cada entidad). Las dependencias de Node se instalan una sola vez en `.dependencias\` (unos 540 MB) y las comparten todos los servicios: **la primera vez de todas tarda de 5 a 10 minutos** (777 paquetes); después, los servicios y las ejecuciones siguientes casi no esperan.
+- **Para buscar todos los pendientes de un servicio:** `Select-String -Path salida\servicios\*\finanzas\src\*.ts -Pattern "Pendiente:"`.
 
 > 💬 «Hay tres defensas en la fase 3. La seguridad del servicio no la escribe el LLM: viene en la plantilla, así que ningún servicio sale sin ella. Si falta un archivo de seguridad, el servicio se borra en lugar de dejarse a medias. Y ninguna dependencia de npm entra si no está en una lista permitida, que defiende contra paquetes inventados por el LLM (el *slopsquatting*).»
 
@@ -413,6 +436,8 @@ Al terminar, enseña la tarjeta **«Microservicios generados»**:
 
 **Si un servicio sale «Incompleto» o una entidad «Sin lógica (para revisión)»:** no es un fallo de la demo. El LLM no logró código que compile en 3 intentos y esa entidad queda con la plantilla, sin reglas, para revisión humana. Es el diseño: el motor no se fía del LLM.
 
+**«no se completó» en el registro:** el servicio se detuvo antes de terminar, por ejemplo porque el LLM devolvió campos que no cumplían el esquema (le faltaba una entidad de la arquitectura). Los demás servicios siguen. Pulsa **«Generar los N servicios que faltan»**: conserva los completos y repite solo esos. Es lo que pasó con `usuarios` y `finanzas` en el documento «requisitos-escritos» (4 servicios, 17 entidades): Groq devolvió campos que no cumplían el esquema.
+
 ### **6. Fase 4: el Security Gate 1 (8 minutos; el análisis tarda, enseña el resultado guardado) · Abner**
 
 El LLM escribió parte del código de cada servicio. El Gate 1 lo analiza con las **mismas herramientas** que se usan con código de una persona, servicio por servicio, y **OPA decide** si pasa.
@@ -420,6 +445,18 @@ El LLM escribió parte del código de cada servicio. El Gate 1 lo analiza con la
 > 💬 «No confiamos en el código que escribe el LLM más de lo que confiaríamos en el de una persona: se analiza igual. Y la decisión no la toma el LLM ni la herramienta que más ruido hace: la toma OPA, con una política escrita de antemano.»
 
 Con los servicios generados aparece **«Siguiente paso: fase 4»** (o, desde «Documentos cargados», el botón **«Pasar el Gate 1»**). No usa el LLM, así que no gasta cuota, pero **necesita Docker** y tarda **unos 2 minutos por servicio**. Pulsa **«Pasar el Gate 1»**: aparece **«Progreso del Gate 1»**, que dice el servicio y la herramienta en curso, y se puede **cancelar**.
+
+**Antes del análisis hay un paso de preparación**, y es lo primero que ves en el registro:
+
+| Línea del registro                                                                 | Qué significa                                                                                       |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `Preparando las herramientas (imágenes de Docker y ESLint del framework)`          | Empieza la preparación; la barra sigue en 0 % hasta que termina                                     |
+| `Descargando <imagen> (primera vez en esta máquina…)` y `Descargada <imagen>`      | Docker baja esa herramienta. Solo ocurre la primera vez                                             |
+| `Herramienta ya descargada: <imagen>`                                              | Ya la tenías: no se descarga nada                                                                   |
+| `Descargando la base de datos de vulnerabilidades de Trivy…` / `…ya descargada`    | La base de Trivy (140 MB). Se baja una vez, con 30 minutos de margen, **antes** de analizar          |
+| `Instalando el ESLint del framework…`                                              | `npm ci` de la carpeta `eslint\` (solo la primera vez)                                              |
+
+Si hiciste el paso 8 de la instalación, todo sale como «ya descargada» y esta parte dura segundos. Si no, la barra puede quedarse en 0 % mucho rato, pero el registro dice qué se está descargando. La base de Trivy se descarga **antes** del análisis a propósito: bajada durante el análisis, el límite de 5 minutos de Trivy la cortaba y cada reintento empezaba de cero (el síntoma era «Trivy fs falló por un error de la herramienta (código 1)» repetido).
 
 Lo que se hace con cada servicio, en este orden:
 
@@ -456,6 +493,18 @@ Queda guardado junto a los servicios que analizó. Si se generan de nuevo los se
 | gestion     | Aprobado  | 0         |                                                                                                                                     |
 
 > 💬 «Es justo para lo que sirve el gate: encontró un problema real que el LLM introdujo sin querer, un espacio que ESLint rechaza, y lo corregimos en el generador para que no vuelva a pasar. Y también separamos lo real de lo que puede ser un falso positivo, que una persona decide.»
+
+**Qué encontró con el documento «requisitos-escritos»** (29/11; probado de punta a punta con las 6 herramientas):
+
+| Servicio | Decisión  | Hallazgos | Qué es                                                                                                                                                                                        |
+| -------- | --------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| reservas | Aprobado  | 0         | Las 6 herramientas dejaron su resultado sin hallazgos y compila                                                                                                                               |
+| visitas  | Aprobado  | 0         | Igual que `reservas`                                                                                                                                                                          |
+| finanzas | Rechazado | 1 alta    | ESLint `no-unused-vars` en `src/aprobacion.service.ts:143`: `reglasAlEliminar(actual)` siempre lanza «no se puede eliminar un registro de auditoría» y nunca usa el parámetro. Semgrep, Gitleaks, Trivy y Hadolint, sin hallazgos |
+
+> 💬 «El rechazo de finanzas no es una vulnerabilidad: la regla de negocio es correcta, no se pueden borrar las aprobaciones de pago porque son auditoría. Es un parámetro sin usar que el LLM dejó, y el framework lo trata como alto. Es el caso para el que está planificado el refinamiento del sprint 5: tomar este hallazgo, dárselo al LLM con el archivo y regenerar el método.»
+
+Trivy config se comprobó aparte: analiza el `Dockerfile` de cada servicio y, sin hallazgos, devuelve 0 configuraciones erróneas (no es un resultado vacío por un fallo).
 
 ### **7. Documentos cargados: estado, detalle de cada fase y seguir donde quedó (6 minutos) · Abner**
 
@@ -569,8 +618,11 @@ En http://127.0.0.1:8000/docs está la documentación interactiva de esa API (gr
 | «Pasar el Gate 1» dice «Docker no responde»                                     | Abre Docker Desktop, espera «Engine running» y pulsa «Volver a intentar el Gate 1». Sin Docker no corren Semgrep, Gitleaks, Trivy ni Hadolint                                             |
 | El Gate 1 falla al arrancar el script                                           | Hace falta Git Bash (`C:\Program Files\Git\bin\bash.exe`): el `bash` de PowerShell es el de WSL y no sirve. Instala Git for Windows                                                      |
 | El Gate 1 dice «No se pudo pedir la decisión a OPA»                             | `opa version`; si no se reconoce, instálalo, abre otra terminal y **reinicia la API**                                                                                                     |
-| El Gate 1 tarda o parece detenido                                               | Son unos 2 minutos por servicio, y la primera vez descarga las imágenes de Docker. El registro dice el servicio y la herramienta en curso y se puede «Cancelar». En la demo, enseña «Ver los hallazgos» |
-| Un servicio sale «Rechazado»                                                    | Es el gate funcionando: abre «Lo que bloquea el servicio» y la lista de hallazgos. Si es `no-unused-vars` o un espacio irregular, lo dejó el LLM; si es un probable falso positivo, lo decide una persona |
+| El Gate 1 tarda o parece detenido                                               | Son unos 2 minutos por servicio. Si la barra sigue en 0 % tras «Preparando las herramientas», está descargando (imágenes de Docker, base de Trivy o ESLint) y el registro dice cuál. Mira el avance con `docker images` en otra terminal: deben ir apareciendo `gitleaks`, `trivy` y `hadolint` (Semgrep es la que más pesa, 1,5 GB). Se puede «Cancelar». En la demo, enseña «Ver los hallazgos» |
+| El Gate 1 dice «Trivy fs falló por un error de la herramienta (código 1)», repetido, y cada reintento tarda unos 5 minutos | No pudo bajar la base de vulnerabilidades dentro del límite de Trivy. Con la versión actual del script se baja antes, con 30 minutos de margen. Comprueba que exista `.trivy-cache\db\trivy.db`; si tu red es muy lenta, descárgala tú (paso 8 de la instalación). Si `public.ecr.aws` está bloqueado, define `DB_TRIVY` y **reinicia la API** |
+| Actualizaste el código (`git pull`) o cambiaste `scripts\gate1-servicios.sh` y el dashboard no muestra los avisos nuevos | **Cancela** el Gate 1 en curso (editar el script mientras corre puede romperlo), **reinicia la API** y vuelve a pulsar «Pasar el Gate 1» |
+| Un servicio sale «Rechazado»                                                    | Es el gate funcionando: abre «Lo que bloquea el servicio» y la lista de hallazgos. Si es `no-unused-vars` o un espacio irregular, lo dejó el LLM; si es un probable falso positivo, lo decide una persona. Hoy el hallazgo no se corrige solo: es el refinamiento del sprint 5. Editar el archivo a mano sirve, pero el propio archivo avisa que se regenera, y hay que repetir el Gate 1 |
+| En la fase 3 aparece «Pendiente: RF-0X…» en una entidad                          | No es un fallo: es lo que el LLM no pudo implementar en ese método. La entidad compila y pasa sus pruebas; lo pendiente no se prueba (sección 5) |
 | «Ver los servicios» o «Ver los hallazgos» no aparecen                           | No hay nada guardado para ese documento: la fase no se hizo, o se generaron de nuevo los servicios (el Gate 1 anterior deja de valer)                                                     |
 | El enlace «Abrir en Mermaid Live» no carga el diagrama                          | Copia el código del desplegable y pégalo en https://mermaid.live a mano. Esto debió salir en el ensayo                                                                                    |
 | Neo4j muestra una ejecución rara con 4 requisitos y un documento «requisitos.md» | Es una ejecución de prueba que dejó `pytest`. Se reconoce porque su `documento_sha256` empieza por `000000000000`                                                                         |
@@ -612,6 +664,7 @@ docker ps        # no debe aparecer fw-neo4j
 | 28/11      | #232        | Fase 4 en la API y el dashboard: «Pasar el Gate 1», avance por herramienta, cancelación, panel de resultados y `gate1.json`                                                              | El Gate 1 solo se podía correr por terminal; ahora se ve, se cancela y se vuelve a ver sin ejecutarlo de nuevo                                                                                                                       |
 | 28/11      | #234        | Al recargar solo se recupera la fase 3 y la 4 vigentes, y se pulió el panel del Gate 1                                                                                                   | Una fase vieja de otro procesamiento se mostraba como si fuera la actual                                                                                                                                                             |
 | 29/11      | (sin PR)    | Detalle completo de cada fase al pulsar su título en «Documentos cargados» (`GET /documentos/{id}/arquitectura`); la fase 3 sigue sin contexto GraphRAG y avisa si falla la consulta a Neo4j; la instalación carga el conocimiento (`conocimiento embeddings`) | La lista solo decía cuántos requisitos o servicios había, sin dejar verlos; y una consulta a Neo4j sin el índice vectorial detenía la fase 3 con un «Error interno del motor» sin explicación                                        |
+| 29–30/11   | (sin PR)    | El Gate 1 prepara sus herramientas con avisos en el registro («Descargando… primera vez»), baja la base de Trivy antes de analizar con 30 min de margen y desde `public.ecr.aws` (variable `DB_TRIVY`); `::notice::` llega al dashboard | Con una conexión lenta, Trivy no lograba bajar su base en el límite de 5 minutos (`mirror.gcr.io` iba a unos 40 KB/s) y la barra del Gate 1 quedó en 0 % más de 20 minutos sin explicación                                         |
 
 **Pendiente:** el documento 2 con las fases 1 a 4, y completar los resultados del documento 3 con el Gate 1. **Sprint 5 (desde el 30/11):** la fase 7 (Docker Compose generado con Traefik), el motor de refinamiento a partir de los hallazgos del Gate 1, la integración con Traefik, RabbitMQ y Keycloak, y elegir el control desde Neo4j con GraphRAG.
 
