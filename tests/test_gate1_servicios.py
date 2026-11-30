@@ -247,6 +247,21 @@ def test_el_script_analiza_el_codigo_generado_aunque_no_este_en_git():
     assert "--config '$RAIZ_NODE/eslint/eslint.config.mjs'" in script
 
 
+def test_la_base_de_trivy_se_baja_antes_de_analizar_y_la_descarga_se_avisa():
+    script = (RAIZ / "scripts" / "gate1-servicios.sh").read_text(encoding="utf-8")
+    # Bajarla dentro del análisis la cortaba el límite de 5 min de Trivy, y cada reintento
+    # empezaba de cero.
+    assert "--download-db-only" in script and "TIEMPO_TRIVY=30m" in script
+    assert script.index("--download-db-only") < script.index('echo "=== $svc 1/7')
+    assert '"$orden" --timeout "$TIEMPO_TRIVY"' in script
+    # El origen rápido de la base, el mismo en la descarga previa y en los análisis.
+    assert "DB_TRIVY=${DB_TRIVY:-public.ecr.aws/" in script
+    assert script.count('TRIVY_DB_REPOSITORY="$DB_TRIVY"') == 2
+    # La descarga de la primera vez se ve en el log del dashboard.
+    for aviso in ("Descargando $img", "Descargando la base de datos", "Instalando el ESLint"):
+        assert f"::notice::{aviso}" in script
+
+
 def test_eslint_del_framework_con_versiones_exactas_y_las_reglas_de_seguridad():
     paquete = json.loads((RAIZ / "eslint" / "package.json").read_text(encoding="utf-8"))
     for nombre, version in paquete["devDependencies"].items():

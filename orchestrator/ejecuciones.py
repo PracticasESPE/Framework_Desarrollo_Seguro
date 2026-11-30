@@ -1249,6 +1249,8 @@ def trabajo_fase4(
                 avance(errores[-1])
             elif linea.startswith("::warning::"):
                 avance(linea.removeprefix("::warning::"))
+            elif linea.startswith("::notice::"):
+                avance(linea.removeprefix("::notice::"))
             elif linea.startswith("=== Preparación"):
                 avance("Preparando las herramientas (imágenes de Docker y ESLint del framework)")
             elif (paso := _PASO_GATE1.match(linea)) and paso["servicio"] in servicios:

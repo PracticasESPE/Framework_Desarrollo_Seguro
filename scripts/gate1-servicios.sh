@@ -103,20 +103,53 @@ ejecutar() {
 # su configuración y la carpeta donde deja el SARIF. Montar el repositorio entero hacía cada
 # herramienta muchas veces más lenta en Windows. Las rutas relativas que dejan así las corrige
 # después sarif_servicio.py.
+TIEMPO_TRIVY=30m  # incluye bajar la base de datos de vulnerabilidades (140 MB), no solo analizar
+# De dónde baja Trivy su base de datos. El origen por defecto (mirror.gcr.io) llegó a ir a unos
+# 40 KB/s; public.ecr.aws, medido en la misma red, fue unas 30 veces más rápido. Se puede cambiar
+# con la variable de entorno DB_TRIVY (p. ej. mirror.gcr.io/aquasec/trivy-db:2).
+DB_TRIVY=${DB_TRIVY:-public.ecr.aws/aquasecurity/trivy-db:2}
 trivy_servicio() {
-  docker run --rm -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/$out:/salida" \
-    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" "$@"
+  local orden=$1
+  shift
+  docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
+    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/$out:/salida" \
+    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" "$orden" --timeout "$TIEMPO_TRIVY" "$@"
 }
 
 echo "=== Preparación: imágenes de las herramientas y ESLint del framework ==="
 for img in "$SEMGREP" "$GITLEAKS" "$TRIVY_IMG" "$HADOLINT"; do
-  if ! reintentar docker pull --quiet "$img" >/dev/null; then
+  # La primera vez la descarga puede tardar minutos y `--quiet` no muestra avance: se avisa aquí.
+  if docker image inspect "$img" >/dev/null 2>&1; then
+    echo "::notice::Herramienta ya descargada: $img"
+    continue
+  fi
+  echo "::notice::Descargando $img (primera vez en esta máquina: puede tardar varios minutos)"
+  if reintentar docker pull --quiet "$img" >/dev/null; then
+    echo "::notice::Descargada $img"
+  else
     echo "::error::No se pudo descargar $img"
     FALLOS=$((FALLOS+1))
     FILAS+=("| (todos) | descarga de $img | ERROR DE LA HERRAMIENTA | 3 |")
   fi
 done
+# La base de datos de Trivy se baja una vez aquí, con tiempo de sobra: si se bajara durante el
+# análisis, el límite de Trivy (5 min por defecto) la cortaría y cada reintento empezaría de cero.
+if [ -f "$CACHE/db/trivy.db" ]; then
+  echo "::notice::Base de datos de vulnerabilidades de Trivy ya descargada"
+else
+  echo "::notice::Descargando la base de datos de vulnerabilidades de Trivy (primera vez: unos 140 MB, puede tardar varios minutos)"
+  if reintentar docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
+    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" image \
+    --quiet --download-db-only --timeout "$TIEMPO_TRIVY" >/dev/null; then
+    echo "::notice::Base de datos de Trivy descargada"
+  else
+    echo "::error::No se pudo descargar la base de datos de vulnerabilidades de Trivy"
+    FALLOS=$((FALLOS+1))
+    FILAS+=("| (todos) | base de datos de Trivy | ERROR DE LA HERRAMIENTA | 3 |")
+  fi
+fi
 if [ ! -f "$ESLINT_JS" ]; then
+  echo "::notice::Instalando el ESLint del framework (primera vez: puede tardar un par de minutos)"
   reintentar npm ci --ignore-scripts --no-audit --no-fund --prefix eslint >/dev/null
 fi
 # Sin ESLint, node terminaría con código 1, el mismo que «hay hallazgos»: se marca como caída.

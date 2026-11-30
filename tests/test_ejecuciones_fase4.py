@@ -33,6 +33,7 @@ def _simular_gate1(entorno, monkeypatch, codigo: int = 1, lento: bool = False):
     def correr(carpeta, al_linea, comprobar):
         llamadas.append(carpeta)
         al_linea("=== Preparación: imágenes de las herramientas y ESLint del framework ===")
+        al_linea("::notice::Descargando semgrep (primera vez en esta máquina)")
         al_linea("::warning::Reintento 1 de 2 para: docker pull semgrep")
         for servicio in SERVICIOS:
             al_linea(f"################ {servicio} ({carpeta.as_posix()}/{servicio}) ###########")
@@ -106,6 +107,7 @@ def test_el_gate_1_publica_el_avance_y_el_resultado_por_servicio(entorno, monkey
     avances = [e["mensaje"] for e in lista if e["tipo"] == "avance"]
     assert avances[0].startswith("Se analizan 3 servicios de ")
     assert "Preparando las herramientas (imágenes de Docker y ESLint del framework)" in avances
+    assert "Descargando semgrep (primera vez en esta máquina)" in avances
     assert "Reintento 1 de 2 para: docker pull semgrep" in avances
     assert "pedidos (2/3): tsc --noEmit" in avances
     progresos = [e["progreso"] for e in lista if e.get("progreso") is not None]
