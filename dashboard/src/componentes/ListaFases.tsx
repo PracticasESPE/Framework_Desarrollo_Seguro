@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import type { EstadoEjecucion, Fase } from '../api'
 import type { EstadoFase } from '../progreso'
 
@@ -23,6 +25,12 @@ interface Props {
 }
 
 export function ListaFases({ fases, estados = new Map() }: Props) {
+  // Cada fase se despliega o se recoge con su flecha; por defecto, todas van desplegadas.
+  const [recogidas, setRecogidas] = useState<Record<number, boolean>>({})
+  const abierta = (numero: number) => !recogidas[numero]
+  const alternar = (numero: number) =>
+    setRecogidas((previas) => ({ ...previas, [numero]: !previas[numero] }))
+
   return (
     <section className="tarjeta" aria-labelledby="titulo-fases">
       <h2 id="titulo-fases">Fases del pipeline</h2>
@@ -42,17 +50,27 @@ export function ListaFases({ fases, estados = new Map() }: Props) {
                 <span className="fase__numero">{fase.numero}</span>
                 <span className="fase__nombre">{fase.nombre}</span>
                 <span className={`fase__estado fase__estado--${clave}`}>{etiqueta(clave)}</span>
-                {estado && clave !== 'completada' && (
-                  <span className="fase__detalle">{estado.mensaje}</span>
-                )}
-                {estado?.progreso != null && clave === 'en_curso' && (
-                  <progress
-                    className="fase__barra"
-                    max={1}
-                    value={estado.progreso}
-                    aria-label={`Progreso de la fase ${fase.numero}`}
-                  />
-                )}
+                <button
+                  type="button"
+                  className="fase__flecha"
+                  aria-expanded={abierta(fase.numero)}
+                  aria-controls={`fase-detalle-${fase.numero}`}
+                  aria-label={`${abierta(fase.numero) ? 'Recoger' : 'Desplegar'} detalle del paso ${fase.numero}`}
+                  onClick={() => alternar(fase.numero)}
+                />
+                <div id={`fase-detalle-${fase.numero}`} hidden={!abierta(fase.numero)}>
+                  {estado && clave !== 'completada' && (
+                    <span className="fase__detalle">{estado.mensaje}</span>
+                  )}
+                  {estado?.progreso != null && clave === 'en_curso' && (
+                    <progress
+                      className="fase__barra"
+                      max={1}
+                      value={estado.progreso}
+                      aria-label={`Progreso de la fase ${fase.numero}`}
+                    />
+                  )}
+                </div>
               </li>
             )
           })}

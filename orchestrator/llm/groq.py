@@ -1,5 +1,6 @@
 """Adaptador de Groq (modelos abiertos en la nube) sobre su API compatible con OpenAI."""
 
+import os
 from typing import Any, Literal
 
 import openai
@@ -16,6 +17,8 @@ MODELOS_POR_DEFECTO: dict[Nivel, str] = {
 # Los modelos gpt-oss razonan antes de responder y ese razonamiento cuenta como salida. Con el
 # límite por defecto de Groq, una sección de unas 15 unidades se cortaba a mitad del JSON.
 MAX_TOKENS_SALIDA = 16384
+# Se puede bajar con LLM_MAX_SALIDA_GROQ si una petición supera el límite de tokens por minuto.
+VARIABLE_MAX_SALIDA = "LLM_MAX_SALIDA_GROQ"
 # Solo los modelos que razonan aceptan `reasoning_effort` (low, medium o high).
 _PREFIJOS_CON_RAZONAMIENTO = ("openai/gpt-oss",)
 EsfuerzoRazonamiento = Literal["low", "medium", "high"]
@@ -40,6 +43,7 @@ class ProveedorGroq(ProveedorBase):
         super().__init__(modelos or dict(MODELOS_POR_DEFECTO), max_intentos)
         self.temperatura = temperatura
         self.esfuerzo_razonamiento = esfuerzo_razonamiento
+        self.max_salida = int(os.environ.get(VARIABLE_MAX_SALIDA, MAX_TOKENS_SALIDA))
         self._cliente = cliente or openai.OpenAI(api_key=api_key, base_url=url_base)
 
     def _invocar(self, prompt: str, esquema: type[T], modelo: str, sistema: str | None) -> T | str:
@@ -57,7 +61,7 @@ class ProveedorGroq(ProveedorBase):
                 model=modelo,
                 messages=mensajes,
                 temperature=self.temperatura,
-                max_completion_tokens=MAX_TOKENS_SALIDA,
+                max_completion_tokens=self.max_salida,
                 response_format={
                     "type": "json_schema",
                     "json_schema": {

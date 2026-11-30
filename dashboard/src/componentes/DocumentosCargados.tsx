@@ -95,6 +95,7 @@ export function DocumentosCargados({
     onEstadoAbierto?.(estadoAbierto)
   }, [estadoAbierto, onEstadoAbierto])
 
+
   const columnas = 5
   return (
     <section className="tarjeta" aria-labelledby="titulo-documentos">
