@@ -31,10 +31,31 @@ class ErrorClaveFaltante(ErrorLLM):
     """El proveedor elegido no tiene su clave en el entorno ni en .env."""
 
 
-def _clave(valor: SecretStr | None, variable: str) -> str:
-    if valor is None:
+# Campos de la configuración con las claves de cada proveedor, en el orden en que se prueban.
+# La variable de la primera es la que se nombra cuando falta.
+_CAMPOS_CLAVE: dict[str, tuple[str, ...]] = {
+    "groq": ("groq_api_key", "groq_api_key_2"),
+    "gemini": ("gemini_api_key", "gemini_api_key_2"),
+    "openrouter": ("openrouter_api_key", "openrouter_api_key_2"),
+    "deepseek": ("deepseek_api_key", "deepseek_api_key_2"),
+    "claude": ("anthropic_api_key",),
+}
+
+
+def claves_de(config: Configuracion, proveedor: str) -> list[str]:
+    """Las claves definidas de un proveedor, en orden. La segunda hace de primera si falta ella."""
+    valores: list[SecretStr | None] = [
+        getattr(config, campo) for campo in _CAMPOS_CLAVE.get(proveedor, ())
+    ]
+    return [v.get_secret_value() for v in valores if v is not None]
+
+
+def _clave(config: Configuracion, proveedor: str, indice: int) -> str:
+    claves = claves_de(config, proveedor)
+    if indice >= len(claves):
+        variable = _CAMPOS_CLAVE[proveedor][0].upper()
         raise ErrorClaveFaltante(f"Falta la variable {variable} en el entorno o en .env")
-    return valor.get_secret_value()
+    return claves[indice]
 
 
 def _modelos(rapido: str | None, razonamiento: str | None) -> dict[Nivel, str] | None:
@@ -60,7 +81,8 @@ def nombres_de_respaldo(config: Configuracion, principal: str) -> list[str]:
             raise ErrorLLM(
                 "LLM_RESPALDO solo admite nombres de proveedor separados por comas "
                 f"({', '.join(PROVEEDORES)}) y tiene otro valor. Las claves van en "
-                "GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY u OPENROUTER_API_KEY."
+                "GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY o "
+                "DEEPSEEK_API_KEY (y las terminadas en _2 para una segunda clave)."
             )
         nombres.append(nombre)
     return nombres
@@ -76,26 +98,38 @@ def crear_proveedor(
 
     proveedores: list[ProveedorLLM] = []
     for elegido in nombres:
-        # Los modelos de LLM_MODELO_* son del principal: los de respaldo usan los suyos.
-        try:
-            proveedor = crear_adaptador(elegido, config, modelos_configurados=elegido == principal)
-        except ErrorClaveFaltante:
-            if elegido == principal:
-                raise
-            # Un respaldo sin clave no entra en la cadena: así LLM_RESPALDO puede nombrar uno de
-            # pago (claude) que solo se usa en las máquinas que tienen su clave.
-            log.info("Respaldo %s sin clave: no entra en la cadena", elegido)
-            continue
-        if config.llm_cache:
-            proveedor = ProveedorConCache(proveedor, config.llm_cache_dir)
-        proveedores.append(proveedor)
+        # Un proveedor con dos claves entra dos veces seguidas: si la primera agota su cuota, se
+        # prueba la segunda antes de pasar al proveedor siguiente.
+        claves = max(len(claves_de(config, elegido)), 1)
+        for indice in range(claves):
+            # Los modelos de LLM_MODELO_* son del principal: los de respaldo usan los suyos.
+            try:
+                proveedor = crear_adaptador(
+                    elegido,
+                    config,
+                    modelos_configurados=elegido == principal,
+                    indice_clave=indice,
+                )
+            except ErrorClaveFaltante:
+                if elegido == principal:
+                    raise
+                # Un respaldo sin clave no entra en la cadena: así LLM_RESPALDO puede nombrar uno
+                # de pago (claude) que solo se usa en las máquinas que tienen su clave.
+                log.info("Respaldo %s sin clave: no entra en la cadena", elegido)
+                continue
+            if config.llm_cache:
+                proveedor = ProveedorConCache(proveedor, config.llm_cache_dir)
+            if claves > 1:
+                proveedor.etiqueta = f"{elegido} (clave {indice + 1})"  # type: ignore[attr-defined]
+            proveedores.append(proveedor)
     return proveedores[0] if len(proveedores) == 1 else ProveedorEnCadena(proveedores)
 
 
 def crear_adaptador(
-    nombre: str, config: Configuracion, modelos_configurados: bool = True
+    nombre: str, config: Configuracion, modelos_configurados: bool = True, indice_clave: int = 0
 ) -> ProveedorLLM:
-    """El adaptador de un proveedor, sin caché ni respaldo."""
+    """El adaptador de un proveedor, sin caché ni respaldo. `indice_clave` elige cuál de sus
+    claves usa (0 es la primera, 1 la segunda)."""
     elegido = nombre.lower()
     modelos = (
         _modelos(config.llm_modelo_rapido, config.llm_modelo_razonamiento)
@@ -109,7 +143,7 @@ def crear_adaptador(
         from orchestrator.llm.gemini import ProveedorGemini
 
         return ProveedorGemini(
-            api_key=_clave(config.gemini_api_key, "GEMINI_API_KEY"),
+            api_key=_clave(config, "gemini", indice_clave),
             modelos=modelos,
             max_intentos=intentos,
         )
@@ -117,7 +151,7 @@ def crear_adaptador(
         from orchestrator.llm.groq import ProveedorGroq
 
         return ProveedorGroq(
-            api_key=_clave(config.groq_api_key, "GROQ_API_KEY"),
+            api_key=_clave(config, "groq", indice_clave),
             modelos=modelos,
             max_intentos=intentos,
             esfuerzo_razonamiento=config.llm_esfuerzo_razonamiento,
@@ -133,15 +167,23 @@ def crear_adaptador(
             else None
         )
         return ProveedorOpenRouter(
-            api_key=_clave(config.openrouter_api_key, "OPENROUTER_API_KEY"),
+            api_key=_clave(config, "openrouter", indice_clave),
             modelos=modelos or propios,
+            max_intentos=intentos,
+        )
+    if elegido == "deepseek":
+        from orchestrator.llm.deepseek import ProveedorDeepSeek
+
+        return ProveedorDeepSeek(
+            api_key=_clave(config, "deepseek", indice_clave),
+            modelos=modelos,
             max_intentos=intentos,
         )
     if elegido == "claude":
         from orchestrator.llm.claude import ProveedorClaude
 
         return ProveedorClaude(
-            api_key=_clave(config.anthropic_api_key, "ANTHROPIC_API_KEY"),
+            api_key=_clave(config, "claude", indice_clave),
             modelos=modelos,
             max_intentos=intentos,
         )

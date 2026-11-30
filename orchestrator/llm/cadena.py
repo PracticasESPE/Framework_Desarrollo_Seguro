@@ -58,7 +58,11 @@ class ProveedorEnCadena:
         if not proveedores:
             raise ValueError("La cadena necesita al menos un proveedor")
         self.proveedores = list(proveedores)
-        self.nombres = [getattr(p, "nombre", type(p).__name__) for p in self.proveedores]
+        # La etiqueta distingue dos claves del mismo proveedor («groq (clave 2)»); si no, el nombre.
+        self.nombres = [
+            getattr(p, "etiqueta", None) or getattr(p, "nombre", type(p).__name__)
+            for p in self.proveedores
+        ]
         self.nombre = self.nombres[0]
         self.respuestas_por_proveedor: Counter[str] = Counter()
         # Se avisa al pasar de un proveedor al siguiente: (de, a, motivo).

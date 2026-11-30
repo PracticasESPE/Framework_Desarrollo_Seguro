@@ -37,6 +37,7 @@ from orchestrator.llm import (
 from orchestrator.llm.base import error_de_limite
 from orchestrator.llm.cache import estadisticas, normalizar_prompt, vaciar
 from orchestrator.llm.claude import ProveedorClaude
+from orchestrator.llm.fabrica import claves_de
 from orchestrator.llm.gemini import ProveedorGemini
 from orchestrator.llm.groq import ProveedorGroq
 from orchestrator.llm.ollama import ProveedorOllama
@@ -837,3 +838,109 @@ def test_openrouter_en_la_fabrica_con_sus_modelos_aunque_sea_respaldo(monkeypatc
     # Sin su clave, el respaldo no entra en la cadena.
     sin_clave = _config(llm_provider="ollama", llm_respaldo="openrouter", llm_cache=False)
     assert isinstance(crear_proveedor(configuracion=sin_clave), ProveedorOllama)
+
+
+# --- Una segunda clave por proveedor ------------------------------------------------------------
+
+
+def _config_con_dos_claves(**extra) -> Configuracion:
+    return _config(
+        llm_provider="groq",
+        llm_respaldo="gemini,openrouter",
+        groq_api_key="groq-1",
+        groq_api_key_2="groq-2",
+        gemini_api_key="gemini-1",
+        gemini_api_key_2="gemini-2",
+        openrouter_api_key="openrouter-1",
+        openrouter_api_key_2="openrouter-2",
+        llm_cache=False,
+        **extra,
+    )
+
+
+def test_con_dos_claves_cada_proveedor_prueba_las_dos_antes_de_pasar_al_siguiente(monkeypatch):
+    for variable in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    cadena = crear_proveedor(configuracion=_config_con_dos_claves())
+    assert isinstance(cadena, ProveedorEnCadena)
+    assert cadena.nombres == [
+        "groq (clave 1)",
+        "groq (clave 2)",
+        "gemini (clave 1)",
+        "gemini (clave 2)",
+        "openrouter (clave 1)",
+        "openrouter (clave 2)",
+    ]
+    # Cada adaptador lleva su clave: la primera es la de .env y la segunda, la adicional.
+    claves_groq = [p._cliente.api_key for p in cadena.proveedores[:2]]
+    assert claves_groq == ["groq-1", "groq-2"]
+
+
+def test_claves_de_un_proveedor_en_el_orden_de_las_variables():
+    config = _config_con_dos_claves()
+    assert claves_de(config, "groq") == ["groq-1", "groq-2"]
+    assert claves_de(config, "openrouter") == ["openrouter-1", "openrouter-2"]
+    assert claves_de(_config(groq_api_key="solo"), "groq") == ["solo"]
+    assert claves_de(_config(), "groq") == []
+    assert claves_de(_config(), "ollama") == []
+
+
+def test_la_segunda_clave_sola_hace_de_primera():
+    config = _config(llm_provider="groq", groq_api_key_2="unica", llm_cache=False)
+    proveedor = crear_proveedor(configuracion=config)
+    assert isinstance(proveedor, ProveedorGroq) and proveedor._cliente.api_key == "unica"
+
+
+def test_una_sola_clave_no_cambia_los_nombres(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    config = _config(
+        llm_provider="groq",
+        groq_api_key="k",
+        gemini_api_key="g",
+        llm_respaldo="gemini",
+        llm_cache=False,
+    )
+    assert crear_proveedor(configuracion=config).nombres == ["groq", "gemini"]
+
+
+def test_si_la_primera_clave_agota_su_cuota_se_usa_la_segunda_del_mismo_proveedor():
+    limite = ErrorLimiteLLM("groq: cuota diaria agotada", 60, diario=True)
+    primera = Simulado("groq", limite, etiqueta="groq (clave 1)")
+    segunda = Simulado("groq", etiqueta="groq (clave 2)")
+    gemini = Simulado("gemini")
+    cadena = ProveedorEnCadena([primera, segunda, gemini])
+    cambios: list[tuple[str, str]] = []
+    cadena.al_cambiar = lambda de, a, motivo: cambios.append((de, a))
+
+    assert cadena.generar_estructurado("p", Requisito) == ESPERADO
+    assert cambios == [("groq (clave 1)", "groq (clave 2)")]
+    assert cadena.respuestas_por_proveedor == {"groq (clave 2)": 1}
+    assert gemini.prompts == []  # no llegó a Gemini
+    # La primera queda apartada: la siguiente petición va directo a la segunda.
+    cadena.generar_estructurado("q", Requisito)
+    assert len(primera.prompts) == 1 and len(segunda.prompts) == 2
+
+
+def test_el_uso_de_las_dos_claves_se_suma_bajo_el_nombre_del_proveedor():
+    primera, segunda = Simulado("groq"), Simulado("groq")
+    primera.generar_estructurado("a", Requisito)
+    segunda.generar_estructurado("b", Requisito)
+    uso = uso_por_proveedor(ProveedorEnCadena([primera, segunda]))
+    assert list(uso) == ["groq"] and uso["groq"].llamadas == 2
+
+
+def test_llm_estado_cuenta_las_claves_sin_mostrarlas(monkeypatch, tmp_path: Path):
+    config = _config_con_dos_claves(llm_cache_dir=tmp_path)
+    monkeypatch.setattr("orchestrator.cli.obtener_configuracion", lambda: config)
+    resultado = runner.invoke(app, ["llm", "estado"])
+    assert resultado.exit_code == 0, resultado.output
+    assert "groq: clave definida (2 claves" in resultado.output
+    assert "openrouter: clave definida (2 claves" in resultado.output
+    assert not any(c in resultado.output for c in ("groq-1", "groq-2", "gemini-2"))
+
+
+def test_el_resumen_indica_si_hay_segunda_clave_sin_revelarla():
+    resumen = _config_con_dos_claves().resumen()
+    assert resumen["groq_api_key_2_definida"] is True
+    assert _config(groq_api_key="k").resumen()["groq_api_key_2_definida"] is False
+    assert "groq-2" not in json.dumps(resumen)

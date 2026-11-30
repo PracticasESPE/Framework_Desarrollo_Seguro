@@ -1148,7 +1148,7 @@ def llm_estado() -> None:
     """Muestra el proveedor principal, el respaldo, las claves definidas y la caché."""
     from orchestrator.llm import ErrorLLM
     from orchestrator.llm.cache import estadisticas
-    from orchestrator.llm.fabrica import nombres_de_respaldo
+    from orchestrator.llm.fabrica import claves_de, nombres_de_respaldo
 
     config = obtener_configuracion()
     principal = _proveedor_principal(config)
@@ -1157,21 +1157,17 @@ def llm_estado() -> None:
     except ErrorLLM as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    claves = {
-        "groq": config.groq_api_key,
-        "gemini": config.gemini_api_key,
-        "claude": config.anthropic_api_key,
-        "openrouter": config.openrouter_api_key,
-    }
     typer.echo(f"Proveedor principal: {principal}")
     typer.echo(f"Respaldo: {', '.join(respaldo) or 'ninguno (LLM_RESPALDO vacío)'}")
     for nombre in [principal, *respaldo]:
         if nombre == "ollama":
             typer.echo(f"  {nombre}: servidor local en {config.ollama_host}")
         else:
-            definida = claves.get(nombre) is not None
-            estado = "definida" if definida else "NO definida"
-            if not definida and nombre != principal:
+            cuantas = len(claves_de(config, nombre))
+            estado = "definida" if cuantas else "NO definida"
+            if cuantas > 1:
+                estado += f" ({cuantas} claves: se prueban en orden)"
+            if not cuantas and nombre != principal:
                 estado += " (no entra en la cadena)"
             typer.echo(f"  {nombre}: clave {estado}")
     typer.echo(
@@ -1196,7 +1192,7 @@ def llm_probar() -> None:
     from pydantic import BaseModel
 
     from orchestrator.llm import ErrorLimiteLLM, ErrorLLM, crear_adaptador, describir_uso
-    from orchestrator.llm.fabrica import nombres_de_respaldo
+    from orchestrator.llm.fabrica import claves_de, nombres_de_respaldo
 
     class Saludo(BaseModel):
         respuesta: str
@@ -1209,20 +1205,31 @@ def llm_probar() -> None:
     except ErrorLLM as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    for nombre in [principal, *respaldo]:
-        try:
-            proveedor = crear_adaptador(nombre, config, modelos_configurados=nombre == principal)
-            proveedor.generar_estructurado(
-                'Responde con el JSON {"respuesta": "ok"}.', Saludo, nivel="rapido"
+    # Cada clave se prueba por separado: así se ve cuál de las dos falla.
+    for proveedor_probado in [principal, *respaldo]:
+        claves = max(len(claves_de(config, proveedor_probado)), 1)
+        for indice in range(claves):
+            nombre = (
+                proveedor_probado if claves == 1 else f"{proveedor_probado} (clave {indice + 1})"
             )
-        except ErrorLimiteLLM as error:
-            fallos += 1
-            typer.echo(f"  {nombre}: sin cuota ahora mismo ({error})")
-        except ErrorLLM as error:
-            fallos += 1
-            typer.echo(f"  {nombre}: no responde ({error})")
-        else:
-            typer.echo(f"  {nombre}: responde ({describir_uso(proveedor)})")
+            try:
+                proveedor = crear_adaptador(
+                    proveedor_probado,
+                    config,
+                    modelos_configurados=proveedor_probado == principal,
+                    indice_clave=indice,
+                )
+                proveedor.generar_estructurado(
+                    'Responde con el JSON {"respuesta": "ok"}.', Saludo, nivel="rapido"
+                )
+            except ErrorLimiteLLM as error:
+                fallos += 1
+                typer.echo(f"  {nombre}: sin cuota ahora mismo ({error})")
+            except ErrorLLM as error:
+                fallos += 1
+                typer.echo(f"  {nombre}: no responde ({error})")
+            else:
+                typer.echo(f"  {nombre}: responde ({describir_uso(proveedor)})")
     if fallos:
         raise typer.Exit(1)
 

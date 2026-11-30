@@ -636,12 +636,18 @@ jobs:
       LLM_PROVIDER: groq
       # OpenRouter (modelos :free) y Claude (de pago) entran en la cadena solo si el repositorio
       # tiene su secreto: un respaldo sin clave se omite (orchestrator/llm/fabrica.py).
-      LLM_RESPALDO: gemini,openrouter,claude
+      LLM_RESPALDO: gemini,openrouter,deepseek,claude
       LLM_NIVEL_PRUEBAS: ${{ inputs.nivel_pruebas }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      # Segundas claves, opcionales: si el secreto no existe queda vacío y no se usa.
+      GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+      GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+      OPENROUTER_API_KEY_2: ${{ secrets.OPENROUTER_API_KEY_2 }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      DEEPSEEK_API_KEY_2: ${{ secrets.DEEPSEEK_API_KEY_2 }}
     steps:
       - name: Descargar el repositorio
         uses: actions/checkout@v6

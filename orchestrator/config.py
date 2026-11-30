@@ -7,7 +7,14 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PROVEEDORES_LLM: tuple[str, ...] = ("gemini", "groq", "claude", "openrouter", "ollama")
+PROVEEDORES_LLM: tuple[str, ...] = (
+    "gemini",
+    "groq",
+    "claude",
+    "openrouter",
+    "deepseek",
+    "ollama",
+)
 
 
 class Configuracion(BaseSettings):
@@ -23,6 +30,14 @@ class Configuracion(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    # Una segunda clave por proveedor (p. ej. de otra cuenta): se prueba justo después de la
+    # primera, antes de pasar al proveedor siguiente, así que duplica la cuota diaria disponible.
+    gemini_api_key_2: SecretStr | None = None
+    groq_api_key_2: SecretStr | None = None
+    openrouter_api_key_2: SecretStr | None = None
+    # DeepSeek (de pago, sin cuota gratuita): su clave y una segunda opcional.
+    deepseek_api_key: SecretStr | None = None
+    deepseek_api_key_2: SecretStr | None = None
     # Modelos de OpenRouter (los gratuitos terminan en «:free» y cambian a menudo). Vacíos: los
     # del adaptador (orchestrator/llm/openrouter.py). Se usan también cuando es de respaldo.
     openrouter_modelo_rapido: str | None = None
@@ -68,6 +83,11 @@ class Configuracion(BaseSettings):
             "anthropic_api_key_definida": self.anthropic_api_key is not None,
             "groq_api_key_definida": self.groq_api_key is not None,
             "openrouter_api_key_definida": self.openrouter_api_key is not None,
+            "gemini_api_key_2_definida": self.gemini_api_key_2 is not None,
+            "groq_api_key_2_definida": self.groq_api_key_2 is not None,
+            "openrouter_api_key_2_definida": self.openrouter_api_key_2 is not None,
+            "deepseek_api_key_definida": self.deepseek_api_key is not None,
+            "deepseek_api_key_2_definida": self.deepseek_api_key_2 is not None,
             "ollama_host": self.ollama_host,
             # Solo los nombres reconocidos: el valor crudo podría ser una clave pegada por error.
             "llm_respaldo": [

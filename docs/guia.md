@@ -86,6 +86,8 @@ Y rellena como mínimo:
 | `GROQ_API_KEY`            | La clave del proveedor principal (`LLM_PROVIDER=groq`)                                                                                                             |
 | `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | Opcionales, pero muy recomendables: son los respaldos cuando Groq agota su cuota diaria                                                               |
 | `LLM_RESPALDO`            | El orden de los respaldos, por ejemplo `gemini,openrouter,claude`. Un respaldo sin su clave se omite solo                                                          |
+| `GROQ_API_KEY_2`, `GEMINI_API_KEY_2`, `OPENROUTER_API_KEY_2`, `DEEPSEEK_API_KEY_2` | Opcionales: una segunda clave por proveedor (por ejemplo, la de un compañero). Se prueba justo después de la primera y antes de pasar al proveedor siguiente: groq, groq 2, gemini, gemini 2, openrouter, openrouter 2, deepseek, deepseek 2 |
+| `DEEPSEEK_API_KEY` | Opcional, y **de pago**: sin saldo la API responde 402 y se omite sola. Va al final de `LLM_RESPALDO` (`gemini,openrouter,deepseek`) |
 
 **4. Compila el dashboard. Es obligatorio y hay que repetirlo después de cada `git pull`.**
 
@@ -126,7 +128,9 @@ python -m uv run python -m orchestrator.cli llm estado
 python -m uv run python -m orchestrator.cli llm probar
 ```
 
-La fase 3 gasta mucho más que las anteriores. Si Groq agota su cuota del día, el motor pasa solo al siguiente respaldo (OpenRouter con modelos `:free` tiene sus propios límites: 20 peticiones por minuto y 50 al día).
+`llm estado` dice cuántas claves tiene cada proveedor y `llm probar` prueba **cada clave por separado** («groq (clave 1)», «groq (clave 2)»…), así ves cuál falla. Gasta unos cientos de tokens por clave.
+
+La fase 3 gasta mucho más que las anteriores. Si Groq agota su cuota del día, el motor pasa solo a su segunda clave (si la hay) y luego al siguiente respaldo (OpenRouter con modelos `:free` tiene sus propios límites: 20 peticiones por minuto y 50 al día).
 
 **8. Prepara las herramientas del Gate 1 (la primera vez, con buena conexión).** Si lo dejas para el momento de la demo, el Gate 1 descarga todo en silencio y parece detenido: en una conexión lenta tardó **24 minutos** en pasar del 0 %.
 
@@ -674,7 +678,7 @@ docker ps        # no debe aparecer fw-neo4j
 
 | Término                    | En pocas palabras                                                                                                                                       |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LLM**                    | Modelo de lenguaje (Groq, Gemini, OpenRouter, Claude). Lee el texto y propone; nunca decide solo                                                        |
+| **LLM**                    | Modelo de lenguaje (Groq, Gemini, OpenRouter, DeepSeek, Claude). Lee el texto y propone; nunca decide solo                                                        |
 | **RF / RNF**               | Requisito funcional (qué hace el sistema) / no funcional (cómo debe ser: seguro, rápido, disponible)                                                    |
 | **Etiqueta de seguridad**  | Marca que indica qué riesgo toca un requisito (autorización, validación de entrada, límite de peticiones…), aunque el texto no lo nombre                |
 | **Punto de control**       | Parada entre fases: una persona revisa y pulsa «Continuar a la fase 2», «Continuar a la fase 3» o «Pasar el Gate 1». Hasta entonces no se gasta cuota ni tiempo |
