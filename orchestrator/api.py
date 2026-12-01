@@ -607,11 +607,13 @@ def iniciar_ejecucion(
     else:
         trabajo = trabajo_fase1(documento, ruta, destino, crear_llm, registrar)
     try:
-        ejecucion = registro.iniciar(documento.id, trabajo, nombre_documento=documento.nombre)
+        ejecucion, al_crear = registro.iniciar(
+            documento.id, trabajo, nombre_documento=documento.nombre
+        )
     except EjecucionEnCurso as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     respuesta.headers["Location"] = f"/ejecuciones/{ejecucion.id}"
-    return ejecucion.resumen()
+    return al_crear
 
 
 @app.get(

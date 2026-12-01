@@ -391,5 +391,5 @@ def test_jest_comprueba_los_tipos(tmp_path: Path):
     )
     paquete = json.loads((carpeta / "package.json").read_text(encoding="utf-8"))
     assert paquete["jest"]["transform"] == {
-        "^.+\.(t|j)s$": ["ts-jest", {"tsconfig": {"isolatedModules": False}}]
+        r"^.+\.(t|j)s$": ["ts-jest", {"tsconfig": {"isolatedModules": False}}]
     }
