@@ -13,6 +13,7 @@ from orchestrator.cli import app
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, ServicioGenerado
 from orchestrator.integration.compose import (
     IMAGEN_POSTGRES,
+    IMAGEN_VALIDADOR_JWT,
     ErrorIntegracion,
     construir_compose,
     construir_dinamico,
@@ -54,6 +55,7 @@ def compose() -> dict:
 def test_solo_los_servicios_completos_entran(compose):
     assert set(compose["services"]) == {
         "traefik",
+        "gateway-auth",
         "usuarios",
         "usuarios-db",
         "finanzas",
@@ -129,13 +131,19 @@ def test_un_router_por_servicio_con_sus_middlewares():
 
     assert router["rule"] == "PathPrefix(`/api/usuarios`)"
     assert router["entryPoints"] == ["websecure"]
-    assert router["middlewares"] == ["limite", "cabeceras"]
+    # Las cabeceras van primero: así también salen en los 429 y en los 401.
+    assert router["middlewares"] == ["cabeceras", "limite", "autenticacion"]
     assert router["service"] == "usuarios"
     assert router["tls"] == {}
     assert http["services"]["usuarios"]["loadBalancer"]["servers"] == [
         {"url": "http://usuarios:3001"}
     ]
-    assert http["middlewares"]["limite"]["rateLimit"] == {"average": 50, "burst": 100}
+    # RNF-06: no más de 100 peticiones por minuto desde una misma IP.
+    assert http["middlewares"]["limite"]["rateLimit"] == {
+        "average": 100,
+        "period": "1m",
+        "burst": 20,
+    }
     cabeceras = http["middlewares"]["cabeceras"]["headers"]
     assert cabeceras["stsSeconds"] == 31536000
     assert cabeceras["contentTypeNosniff"] is True
@@ -239,7 +247,10 @@ def test_escribir_crea_los_cuatro_archivos(sistema):
 
 def test_una_segunda_ejecucion_no_pisa_el_env(sistema):
     escribir_integracion(sistema)
-    propio = "USUARIOS_DB_PASSWORD=la-que-puse-yo\nFINANZAS_DB_PASSWORD=otra-mia\n"
+    propio = (
+        "USUARIOS_DB_PASSWORD=la-que-puse-yo\nFINANZAS_DB_PASSWORD=otra-mia\n"
+        "GATEWAY_COOKIE_SECRET=cookie-mia\nGATEWAY_CLIENT_SECRET=cliente-mio\n"
+    )
     (sistema / ".env").write_text(propio, encoding="utf-8")
 
     resultado = escribir_integracion(sistema)
@@ -307,7 +318,11 @@ def test_un_env_incompleto_recibe_solo_las_variables_que_faltan(sistema):
     nuevas = [linea for linea in lineas if linea.startswith("FINANZAS_DB_PASSWORD=")]
     assert len(nuevas) == 1
     assert len(nuevas[0].split("=", 1)[1]) >= 32
-    assert resultado.variables_nuevas == ["FINANZAS_DB_PASSWORD"]
+    assert resultado.variables_nuevas == [
+        "FINANZAS_DB_PASSWORD",
+        "GATEWAY_COOKIE_SECRET",
+        "GATEWAY_CLIENT_SECRET",
+    ]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows ignora los permisos de archivo")
@@ -322,3 +337,61 @@ def test_un_fallo_al_escribir_se_explica(sistema):
 
     with pytest.raises(ErrorIntegracion, match="no se puede escribir"):
         escribir_integracion(sistema)
+
+
+def test_el_gateway_valida_el_jwt_con_oauth2_proxy(compose):
+    auth = compose["services"]["gateway-auth"]
+    comando = auth["command"]
+
+    assert auth["image"] == IMAGEN_VALIDADOR_JWT
+    assert not auth["image"].endswith(":latest")
+    assert "ports" not in auth
+    assert "volumes" not in auth
+    assert "--skip-jwt-bearer-tokens=true" in comando
+    assert "--skip-oidc-discovery=true" in comando  # arranca aunque Keycloak aún no esté
+    assert "--oidc-extra-audience=usuarios-api,finanzas-api" in comando
+    assert any(c.startswith("--oidc-issuer-url=${KEYCLOAK_ISSUER:-") for c in comando)
+    assert auth["security_opt"] == ["no-new-privileges:true"]
+    assert auth["cap_drop"] == ["ALL"]
+    assert "healthcheck" in auth
+
+
+def test_los_secretos_del_gateway_vienen_de_variables(compose):
+    entorno = compose["services"]["gateway-auth"]["environment"]
+
+    assert entorno["OAUTH2_PROXY_COOKIE_SECRET"] == (
+        "${GATEWAY_COOKIE_SECRET:?Falta GATEWAY_COOKIE_SECRET en .env}"
+    )
+    assert entorno["OAUTH2_PROXY_CLIENT_SECRET"] == (
+        "${GATEWAY_CLIENT_SECRET:?Falta GATEWAY_CLIENT_SECRET en .env}"
+    )
+
+
+def test_traefik_no_espera_al_validador_y_falla_cerrado(compose):
+    assert "depends_on" not in compose["services"]["traefik"]
+
+
+def test_el_middleware_de_autenticacion_consulta_al_validador():
+    dinamico = construir_dinamico([_servicio("usuarios", 3001, "usuarios_db")])
+    autenticacion = dinamico["http"]["middlewares"]["autenticacion"]["forwardAuth"]
+
+    assert autenticacion["address"] == "http://gateway-auth:4180/oauth2/auth"
+    assert autenticacion["authRequestHeaders"] == ["Authorization"]
+    assert autenticacion["trustForwardHeader"] is False
+
+
+def test_el_env_lleva_los_secretos_del_gateway():
+    servicios = [_servicio("usuarios", 3001, "usuarios_db")]
+    real = dict(
+        linea.split("=", 1)
+        for linea in construir_env(servicios, con_secretos=True).splitlines()
+        if linea.startswith("GATEWAY_") and linea.split("=", 1)[0].endswith("_SECRET")
+    )
+    ejemplo = construir_env(servicios, con_secretos=False).splitlines()
+
+    assert set(real) == {"GATEWAY_COOKIE_SECRET", "GATEWAY_CLIENT_SECRET"}
+    # oauth2-proxy exige un secreto de cookie de 16, 24 o 32 bytes
+    assert len(real["GATEWAY_COOKIE_SECRET"]) == 32
+    assert re.fullmatch(r"[A-Za-z0-9_-]{32,}", real["GATEWAY_CLIENT_SECRET"])
+    assert "GATEWAY_COOKIE_SECRET=" in ejemplo
+    assert "GATEWAY_CLIENT_SECRET=" in ejemplo

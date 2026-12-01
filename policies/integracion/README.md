@@ -57,5 +57,5 @@ versión fija y secretos solo como `${VAR}`. Se comprueba con la misma política
 docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test salida/servicios/<carpeta>/docker-compose.yml --policy policies/integracion --namespace integracion.compose
 ```
 
-Resultado esperado: 0 fallos. Quedan solo los avisos de «imagen sin digest», porque las imágenes de
+Resultado esperado: 0 fallos (incluye el validador de tokens `gateway-auth`). Quedan solo los avisos de «imagen sin digest», porque las imágenes de
 los servicios se construyen en el equipo y no tienen digest hasta publicarse.
