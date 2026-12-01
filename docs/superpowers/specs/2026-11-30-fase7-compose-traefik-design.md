@@ -23,7 +23,7 @@ del dashboard de Traefik con los servicios.
 ## No objetivos (siguen siendo de otras actividades)
 
 - Separar redes por servicio (4/12, «Database per Service en Compose»): hoy hay una red común.
-- JWT validado en el gateway (`forwardAuth`): los servicios ya validan el token por su cuenta.
+- JWT validado en el gateway: se añadió el 01/12 (`2026-12-01-fase7-gateway-auth-ratelimit.md`).
 - Keycloak propio por sistema (realm por sistema, 3/12): el emisor se configura por variable.
 - Migraciones de Prisma: las bases arrancan vacías; los servicios arrancan pero sin tablas.
 - Botón en el dashboard y endpoint de la API para la fase 7.

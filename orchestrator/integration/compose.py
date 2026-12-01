@@ -18,18 +18,29 @@ from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, S
 
 IMAGEN_TRAEFIK = "traefik:v3.8.0"
 IMAGEN_POSTGRES = "postgres:16-alpine"
+# Constantes separadas: la imagen completa en una sola línea la marca Gitleaks como falso positivo.
+REPOSITORIO_VALIDADOR_JWT = "quay.io/oauth2-proxy/oauth2-proxy"
+VERSION_VALIDADOR_JWT = "v7.15.6-alpine"
+IMAGEN_VALIDADOR_JWT = f"{REPOSITORIO_VALIDADOR_JWT}:{VERSION_VALIDADOR_JWT}"
 
 RED = "red"
 ARCHIVO_DINAMICO = "/etc/traefik/dynamic.yml"
 EMISOR_POR_DEFECTO = "http://host.docker.internal:8080/realms/framework"
 PUERTO_POSTGRES = 5432
 
+# Validador de tokens del gateway: Traefik le consulta cada petición (forwardAuth).
+SERVICIO_AUTH = "gateway-auth"
+PUERTO_AUTH = 4180
+CLIENTE_GATEWAY = "gateway"
+VARIABLES_GATEWAY = ("GATEWAY_COOKIE_SECRET", "GATEWAY_CLIENT_SECRET")
+
 # Entradas de Traefik dentro del contenedor: puertos altos, así que no necesita capacidades.
 PUERTO_HTTP = 8000
 PUERTO_HTTPS = 8443
 PUERTO_DASHBOARD = 8080
 
-LIMITE_PETICIONES = {"average": 50, "burst": 100}
+# RNF-06: no más de 100 peticiones por minuto desde una misma IP (ráfaga corta para una página).
+LIMITE_PETICIONES = {"average": 100, "period": "1m", "burst": 20}  # contador por router (servicio)
 HSTS_SEGUNDOS = 31536000
 
 ARCHIVO_COMPOSE = "docker-compose.yml"
@@ -87,6 +98,55 @@ def _traefik() -> dict[str, Any]:
     }
 
 
+def _gateway_auth(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
+    """oauth2-proxy solo para validar el JWT (firma, emisor, vigencia y audiencia).
+
+    Sin descubrimiento OIDC: arranca aunque Keycloak aún no esté y, si no responde, Traefik rechaza
+    las peticiones (falla cerrado). Las audiencias admitidas son las de los servicios; cada
+    servicio sigue exigiendo la suya.
+    """
+    emisor = f"${{KEYCLOAK_ISSUER:-{EMISOR_POR_DEFECTO}}}"
+    audiencias = ",".join(f"{s.servicio}-api" for s in servicios)
+    return {
+        "image": IMAGEN_VALIDADOR_JWT,
+        "command": [
+            "--provider=oidc",
+            f"--client-id={CLIENTE_GATEWAY}",
+            f"--oidc-issuer-url={emisor}",
+            "--skip-oidc-discovery=true",
+            f"--oidc-jwks-url={emisor}/protocol/openid-connect/certs",
+            f"--login-url={emisor}/protocol/openid-connect/auth",
+            f"--redeem-url={emisor}/protocol/openid-connect/token",
+            f"--oidc-extra-audience={audiencias}",
+            "--oidc-email-claim=sub",
+            "--skip-jwt-bearer-tokens=true",
+            "--email-domain=*",
+            "--upstream=static://202",
+            f"--http-address=0.0.0.0:{PUERTO_AUTH}",
+            "--skip-provider-button=true",
+        ],
+        "environment": {
+            "OAUTH2_PROXY_COOKIE_SECRET": _exigida("GATEWAY_COOKIE_SECRET"),
+            "OAUTH2_PROXY_CLIENT_SECRET": _exigida("GATEWAY_CLIENT_SECRET"),
+        },
+        "extra_hosts": ["host.docker.internal:host-gateway"],
+        "healthcheck": {
+            "test": ["CMD", "wget", "-q", "--spider", f"http://127.0.0.1:{PUERTO_AUTH}/ping"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+        },
+        "security_opt": list(_SIN_PRIVILEGIOS),
+        "cap_drop": ["ALL"],
+        "restart": _REINICIO,
+        "networks": [RED],
+    }
+
+
+def _exigida(variable: str) -> str:
+    return f"${{{variable}:?Falta {variable} en .env}}"
+
+
 def _prueba_de_puerto(puerto: int) -> list[str]:
     conexion = (
         f"require('net').connect({puerto},'127.0.0.1')"
@@ -132,7 +192,7 @@ def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
         "image": IMAGEN_POSTGRES,
         "environment": {
             "POSTGRES_USER": s.servicio,
-            "POSTGRES_PASSWORD": f"${{{clave}:?Falta {clave} en .env}}",
+            "POSTGRES_PASSWORD": _exigida(clave),
             "POSTGRES_DB": s.base_datos,
         },
         "volumes": [f"{_volumen_bd(s.servicio)}:/var/lib/postgresql/data"],
@@ -152,7 +212,10 @@ def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
 def construir_compose(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
     """El `docker-compose.yml`: Traefik y, por cada servicio completo, él y su base."""
     completos = [s for s in servicios if s.completo]
-    definiciones: dict[str, Any] = {"traefik": _traefik()}
+    definiciones: dict[str, Any] = {
+        "traefik": _traefik(),
+        SERVICIO_AUTH: _gateway_auth(completos),
+    }
     for s in completos:
         definiciones[s.servicio] = _servicio(s)
         definiciones[f"{s.servicio}-db"] = _base_de_datos(s)
@@ -172,7 +235,7 @@ def construir_dinamico(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
                 s.servicio: {
                     "rule": f"PathPrefix(`{s.prefijo}`)",
                     "entryPoints": ["websecure"],
-                    "middlewares": ["limite", "cabeceras"],
+                    "middlewares": ["cabeceras", "limite", "autenticacion"],
                     "service": s.servicio,
                     "tls": {},
                 }
@@ -186,6 +249,13 @@ def construir_dinamico(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
             },
             "middlewares": {
                 "limite": {"rateLimit": dict(LIMITE_PETICIONES)},
+                "autenticacion": {
+                    "forwardAuth": {
+                        "address": f"http://{SERVICIO_AUTH}:{PUERTO_AUTH}/oauth2/auth",
+                        "authRequestHeaders": ["Authorization"],
+                        "trustForwardHeader": False,
+                    }
+                },
                 "cabeceras": {
                     "headers": {
                         "stsSeconds": HSTS_SEGUNDOS,
@@ -274,11 +344,16 @@ def _clave_nueva() -> str:
 
 def construir_env(servicios: Sequence[ServicioGenerado], con_secretos: bool) -> str:
     """Las variables del Compose. Con secretos son contraseñas aleatorias; sin ellos, vacías."""
+
+    def valor() -> str:
+        return _clave_nueva() if con_secretos else ""
+
     lineas = ["# Contraseña de la base de cada servicio."]
-    for s in servicios:
-        clave = _clave_nueva() if con_secretos else ""
-        lineas.append(f"{variable_clave_bd(s.servicio)}={clave}")
+    lineas += [f"{variable_clave_bd(s.servicio)}={valor()}" for s in servicios]
     lineas += [
+        "",
+        "# Secretos del validador de tokens del gateway (oauth2-proxy).",
+        *[f"{variable}={valor()}" for variable in VARIABLES_GATEWAY],
         "",
         "# Emisor de Keycloak que valida los tokens (vacío: el Keycloak de desarrollo del equipo).",
         "KEYCLOAK_ISSUER=",
@@ -308,12 +383,11 @@ def _crear_env(archivo: Path, texto: str) -> bool:
 
 
 def _completar_env(archivo: Path, servicios: Sequence[ServicioGenerado]) -> list[str]:
-    """Añade al `.env` existente la contraseña de los servicios que aún no la tienen."""
+    """Añade al `.env` existente los secretos que aún no tiene (servicios nuevos, gateway)."""
     texto = archivo.read_text(encoding="utf-8")
     definidas = {linea.split("=", 1)[0].strip() for linea in texto.splitlines()}
-    faltan = [
-        v for v in map(variable_clave_bd, (s.servicio for s in servicios)) if v not in definidas
-    ]
+    esperadas = [variable_clave_bd(s.servicio) for s in servicios] + list(VARIABLES_GATEWAY)
+    faltan = [v for v in esperadas if v not in definidas]
     if faltan:
         separador = "" if texto.endswith("\n") or not texto else "\n"
         nuevas = "".join(f"{variable}={_clave_nueva()}\n" for variable in faltan)
