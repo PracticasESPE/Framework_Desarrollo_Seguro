@@ -364,7 +364,11 @@ class RegistroEjecuciones:
         self._ejecuciones: dict[str, Ejecucion] = {}
         self._candado = threading.Lock()
 
-    def iniciar(self, documento: str, trabajo: Trabajo, nombre_documento: str = "") -> Ejecucion:
+    def iniciar(
+        self, documento: str, trabajo: Trabajo, nombre_documento: str = ""
+    ) -> tuple[Ejecucion, EstadoEjecucion]:
+        """Arranca el trabajo en un hilo. Devuelve la ejecución y su estado al crearla, tomado
+        antes de arrancar: un trabajo que termina al instante no cambia lo que se responde."""
         with self._candado:
             for anterior in self._ejecuciones.values():
                 if not anterior.terminada:
@@ -372,12 +376,13 @@ class RegistroEjecuciones:
             ejecucion = Ejecucion(documento, nombre_documento)
             self._ejecuciones[ejecucion.id] = ejecucion
             self._recortar()
+        al_crear = ejecucion.resumen()
         hilo = threading.Thread(
             target=_correr, args=(ejecucion, trabajo), name=f"ejecucion-{ejecucion.id[:8]}"
         )
         hilo.daemon = True
         hilo.start()
-        return ejecucion
+        return ejecucion, al_crear
 
     def obtener(self, id_ejecucion: str) -> Ejecucion | None:
         with self._candado:
