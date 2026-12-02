@@ -1,6 +1,6 @@
 # **Guía del dashboard: fases 1 a 4 del framework**
 
-> Estado (29/11): el dashboard hace las fases 1 a 4 de principio a fin: requisitos, arquitectura, microservicios y Security Gate 1. Incluye la lista «Documentos cargados» con su estado por fase, la recuperación de la sesión al recargar y el **detalle completo de cada fase al pulsar su título**. Esta guía solo cubre el dashboard: la terminal aparece únicamente para instalar, comprobar y apagar (Partes 0, 1 y 3). La guía anterior, con los comandos del CLI, sigue en el historial de git. **Novedad (30/11):** la instalación prepara también las herramientas del Gate 1 (imágenes de Docker, base de datos de Trivy y ESLint), porque descargarlas durante la demo dejaba el Gate 1 «en 0 %» más de 20 minutos.
+> Estado (29/11): el dashboard hace las fases 1 a 4 de principio a fin: requisitos, arquitectura, microservicios y Security Gate 1. Desde el 02/12 cada documento tiene **su propia página**, con una pista horizontal de fases y el detalle completo de la fase elegida; el inicio muestra los 3 documentos recientes y «Ver todos los documentos» lleva a la lista completa. Esta guía solo cubre el dashboard: la terminal aparece únicamente para instalar, comprobar y apagar (Partes 0, 1 y 3). La guía anterior, con los comandos del CLI, sigue en el historial de git. **Novedad (30/11):** la instalación prepara también las herramientas del Gate 1 (imágenes de Docker, base de datos de Trivy y ESLint), porque descargarlas durante la demo dejaba el Gate 1 «en 0 %» más de 20 minutos.
 
 ## **La idea general (para abrir y para cerrar)**
 
@@ -12,7 +12,7 @@ Documento del cliente (PDF, Word, texto o escrito en el dashboard)
    ▼
 Requisitos clasificados (RF/RNF + etiquetas de seguridad) ──► Neo4j: Ejecucion → Requisito
    │
-   ▼  ⏸ PUNTO DE CONTROL: una persona revisa y pulsa «Continuar a la fase 2».
+   ▼  ⏸ PUNTO DE CONTROL: una persona revisa y pulsa «Proponer la arquitectura».
    │     Hasta ese botón no se gasta ninguna llamada al LLM de la arquitectura.
    │  FASE 2: diseñar la arquitectura
    ▼
@@ -23,7 +23,7 @@ Arquitectura aprobada ──► Neo4j: Decision → Regla, Patrón
    ├──► ADR: qué se decidió y por qué
    └──► Diagrama C4: dibujado en el dashboard y en Mermaid, con enlace para verificarlo
    │
-   ▼  ⏸ PUNTO DE CONTROL: «Continuar a la fase 3» (cientos de llamadas al LLM: no arranca sola)
+   ▼  ⏸ PUNTO DE CONTROL: «Generar los microservicios» (cientos de llamadas al LLM: no arranca sola)
    │  FASE 3: un microservicio por cada servicio de la arquitectura
    ▼
 Plantilla NestJS con la seguridad ya incluida + lógica de negocio y pruebas Jest que escribe el LLM
@@ -186,7 +186,7 @@ Si `grafo estado` o `grafo resumen` dicen **«Neo4j rechazó el usuario o la con
 Haz una vez todo el recorrido de la Parte 2 con un documento pequeño (el documento 1 es `evaluation\datasets\01_tienda_en_linea\requisitos.docx`). Así:
 
 - se llena la caché del LLM: la fase 2 gasta una llamada de razonamiento por propuesta y una rápida por cada ADR, y en la demo responde en segundos y sin gastar cuota;
-- **la fase 3 genera de verdad**: con un documento mediano tarda desde minutos hasta más de una hora y puede agotar la cuota diaria. **No la lances en vivo con un documento grande**: ensáyala antes y enseña lo ya generado desde «Documentos cargados» (queda guardado en disco);
+- **la fase 3 genera de verdad**: con un documento mediano tarda desde minutos hasta más de una hora y puede agotar la cuota diaria. **No la lances en vivo con un documento grande**: ensáyala antes y enseña lo ya generado en la fase 3 de la página del documento (queda guardado en disco);
 - **el Gate 1 tarda unos 2 minutos por servicio** (con 2 servicios, 172 segundos en total). La primera vez, sin el paso 8 de la instalación, descarga además las imágenes, la base de Trivy y ESLint, y puede tardar más de 20 minutos con la barra en 0 %. Ensáyalo para que ya estén descargadas y enseña su resultado guardado;
 - compruebas que el enlace «Abrir en Mermaid Live» carga el diagrama (necesita internet);
 - compruebas cómo sale la prueba de inyección (sección 2.5).
@@ -227,23 +227,23 @@ Pestañas que conviene tener abiertas:
 | 4: fase 2, el ciclo LLM ↔ OPA, ADR y diagrama                       | 12      | Sí (sin el detalle de OPA)   |
 | 5: fase 3, los microservicios                                        | 6       | Sí (ya generada)             |
 | 6: fase 4, el Security Gate 1                                        | 8       | Sí (resultado ya guardado)   |
-| 7: Documentos cargados: estado, detalle de cada fase y seguir        | 6       | Sí                           |
+| 7: la página de cada documento: estado, detalle y seguir            | 6       | Sí                           |
 | 8: qué hace el dashboard por dentro                                  | 5       | Opcional                     |
 | 9: cierre                                                            | 1       | Sí                           |
 
 ### **1. Cómo es la pantalla (3 minutos)**
 
-Abre http://127.0.0.1:8000. Hay dos columnas:
+Abre http://127.0.0.1:8000. Arriba están el nombre del framework, las secciones **Inicio** y **Documentos**, y la insignia del motor: **«Motor v…»** con un visto verde si la API responde, **«Motor sin conexión»** en rojo si no. El dashboard tiene tres páginas:
 
-| Dónde                    | Qué hay                                                                                                                                                                     |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Arriba**               | El nombre del framework y la insignia del motor: **«Motor v…»** en verde si la API responde, **«Motor sin conexión»** en rojo si no                                         |
-| **Columna izquierda**    | Se va llenando de arriba abajo: **carga del documento**, **Documentos cargados**, y después, a medida que avanzas, **el progreso** y **el resultado** de cada fase           |
-| **Columna derecha**      | **«Fases del pipeline»**: las 11 fases del framework, cada una con su estado (**Pendiente, En curso, Completada, Fallida o Cancelada**). Las tres de seguridad (4, 8 y 11) llevan un resaltado amarillo porque son los Security Gates |
+| Página                        | Qué hay                                                                                                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Inicio**                    | La **carga del documento**; debajo, **Documentos recientes** (los 3 últimos, con la fase en la que va cada uno) y el botón **«Ver todos los documentos»**. A la derecha, **Actividad del motor** (qué está procesando ahora) y **Cómo avanza un documento** (las 11 fases, como referencia) |
+| **Documentos**                | Todos los documentos cargados, con su avance en las fases 1 a 4 y lo que le falta a cada uno                                                                                           |
+| **La página de un documento** | Se abre con un clic en su nombre. Arriba, la **pista de fases**: las 11 fases en una fila, cada una con su estado (**Pendiente, En curso, Hecha, Incompleta, Con hallazgos, Fallida o Cancelada**). Los Security Gates (4, 8 y 11) tienen la marca cuadrada. Debajo, el **panel de la fase elegida**: qué hace, el botón para lanzarla, su progreso y lo que dejó |
 
-> 💬 «Hoy el dashboard hace las fases 1 a 4. Las fases 5 a 11 aparecen como Pendiente porque son lo que viene en el sprint 5: refinar a partir de los hallazgos del Gate 1, integrar los servicios, y los gates 2 y 3.»
+> 💬 «Cada documento lleva su propio recorrido: la pista de un documento no se mezcla con la de otro. Hoy el dashboard lanza las fases 1 a 4; de la 5 a la 11 la pista dice "Aún no disponible" porque son lo que viene en el sprint 5: refinar a partir de los hallazgos del Gate 1, integrar los servicios, y los gates 2 y 3.»
 
-La lista «Fases del pipeline» refleja **lo que está pasando ahora**; si no hay nada en marcha, refleja las fases hechas del documento que tengas abierto en «Documentos cargados».
+La fase elegida queda en la dirección de la página (`#/documentos/<id>/fase/2`): al recargar o compartir el enlace se abre la misma fase.
 
 ### **2. Cargar el documento y fase 1 (8 minutos) · Abner y Marcelo**
 
@@ -251,11 +251,11 @@ La lista «Fases del pipeline» refleja **lo que está pasando ahora**; si no ha
 
 > 💬 «El documento es lo menos confiable del sistema, porque viene de fuera. Por eso se valida que el formato sea uno de los permitidos (PDF, Word, texto o Markdown), que no pase de 10 MB y que el contenido corresponda a la extensión: un `.exe` renombrado a `.pdf` se rechaza. Además se guarda con un nombre que inventa el servidor, para que nadie pueda escribir fuera de su carpeta.»
 
-Al cargarlo aparece en **Documentos cargados**, el primero de la lista.
+Al cargarlo aparece el primero en **Documentos recientes**. **«Abrir el documento»** lleva a su página.
 
-**2.2 Pulsar «Procesar documento»** y señalar en vivo:
+**2.2 Pulsar «Procesar documento»**: se abre la página del documento en la fase 1. Señala en vivo:
 
-- **La fase 1 «En curso» con su barra**, en «Fases del pipeline».
+- **La fase 1 «En curso» con su porcentaje**, en la pista de fases.
 - **La tarjeta «Progreso de la fase 1»** con el **registro de eventos**: «Extrayendo el texto…», «Clasificando «3. Cuenta del cliente»…».
 
   > 💬 «Docling convierte el PDF o el Word en texto ordenado, con títulos, listas y tablas. Después el LLM lee sección por sección y decide qué frases son requisitos. Los eventos llegan en tiempo real con Server-Sent Events: el servidor avisa al navegador en cuanto pasa algo, sin que la página tenga que preguntar.»
@@ -298,19 +298,19 @@ Al cargarlo aparece en **Documentos cargados**, el primero de la lista.
 
 ### **3. El punto de control: revisar antes de gastar (2 minutos) · Abner**
 
-Cuando la fase 1 termina, debajo de los requisitos aparece la tarjeta **«Siguiente paso: fase 2»** con el botón **«Continuar a la fase 2»**. La fase 2 **no arranca sola**. Párate aquí.
+Cuando la fase 1 termina, sus requisitos quedan en el panel de la fase 1. Elige la **fase 2** en la pista: explica qué hace y lo que cuesta, con el botón **«Proponer la arquitectura»**. La fase 2 **no arranca sola**. Párate aquí.
 
 > 💬 «Este botón es un punto de control. La fase 2 le pide al LLM que diseñe la arquitectura y que redacte un documento por cada decisión, y eso gasta llamadas y cuota. Antes de gastarlas, una persona revisa que los requisitos estén bien clasificados: si el LLM se equivocó aquí, todo lo que viene después heredaría el error. Hasta que se pulsa el botón, el motor no recibe ninguna petición de la fase 2.»
 
 **Para demostrarlo, recarga la página (F5)** con el botón a la vista.
 
-> 💬 «Aunque recargue la página, el dashboard recuerda la sesión: vuelven los requisitos y el botón, y si la fase 2 ya había terminado, vuelve también la arquitectura. El navegador no guarda nada: se lo pide al motor, que conserva las últimas 20 ejecuciones.»
+> 💬 «Aunque recargue la página, vuelve a la misma fase del mismo documento, con sus requisitos y el botón. Lo hecho sale del disco del motor, y el progreso de una ejecución en marcha, de su memoria, que conserva las últimas 20. El navegador no guarda nada.»
 
-**Ojo:** el motor las guarda **en memoria**. Si reinicias la API, esa sesión se pierde, pero lo hecho se conserva en `salida\` y la lista «Documentos cargados» lo vuelve a mostrar y deja seguir desde ahí (sección 7). Aun así, no reinicies la API en mitad de una ejecución.
+**Ojo:** el motor las guarda **en memoria**. Si reinicias la API, esa sesión se pierde, pero lo hecho se conserva en `salida\` y la página del documento lo vuelve a mostrar y deja seguir desde ahí (sección 7). Aun así, no reinicies la API en mitad de una ejecución.
 
 ### **4. Fase 2: el ciclo LLM ↔ OPA, los ADR y el diagrama (12 minutos) · Marcelo y Abner**
 
-Pulsa **«Continuar a la fase 2»**. Aparece **«Progreso de la fase 2»** y la fase 2 se pone «En curso» en «Fases del pipeline».
+Pulsa **«Proponer la arquitectura»**. Aparece **«Progreso de la fase 2»** en el panel y la fase 2 se pone «En curso» en la pista.
 
 > 💬 «El LLM agrupa los requisitos por tema, lo que se llama *bounded context* (usuarios, catálogo, pedidos, pagos…), y propone **un microservicio por tema**: cada uno con su propia base de datos y la lista de servicios de los que depende. También propone **decisiones** (D-01, D-02…) con su justificación. Pero es solo una propuesta: quien la aprueba o la rechaza es OPA.»
 
@@ -328,7 +328,7 @@ Pulsa **«Continuar a la fase 2»**. Aparece **«Progreso de la fase 2»** y la 
 | `Redactando N ADR` y `ADR-0001 «…»: …`                      | El LLM redacta cada ADR; si no responde, usa la plantilla del motor |
 | `Diagrama C4 escrito en …`                                  | Se genera el documento de la arquitectura                           |
 
-> 💬 «Si OPA rechaza, no hace falta que intervenga nadie: el motor le devuelve al LLM el motivo exacto y le pide otra propuesta, hasta 3 veces. Si en 3 intentos no hay ninguna aprobada, la fase queda "Fallida", el dashboard muestra los motivos y la última propuesta para que una persona la revise, no se generan ADR ni diagrama, y el botón pasa a "Volver a intentar la fase 2".»
+> 💬 «Si OPA rechaza, no hace falta que intervenga nadie: el motor le devuelve al LLM el motivo exacto y le pide otra propuesta, hasta 3 veces. Si en 3 intentos no hay ninguna aprobada, la fase queda "Fallida", el dashboard muestra los motivos y la última propuesta para que una persona la revise, no se generan ADR ni diagrama, y el botón «Proponer la arquitectura» sigue ahí para reintentarlo.»
 
 **Opcional:** pulsa «Cancelar» durante la fase 2. Se detiene antes de la siguiente llamada al LLM y no deja una arquitectura a medias en disco. Si se repite la fase 2 con el mismo documento, sale la misma propuesta en segundos, porque viene de la caché.
 
@@ -398,11 +398,11 @@ Pulsa **«Continuar a la fase 2»**. Aparece **«Progreso de la fase 2»** y la 
 
 ### **5. Fase 3: los microservicios (6 minutos; ensáyala y enseña lo ya generado) · Abner y Marcelo**
 
-Cuando la fase 2 termina aprobada, debajo de la arquitectura aparece la tarjeta **«Siguiente paso: fase 3»**.
+Cuando la fase 2 termina aprobada, elige la **fase 3** en la pista: ofrece **«Generar los microservicios»** con lo que cuesta.
 
 > 💬 «Es el segundo punto de control. La fase 3 le pide al LLM, por cada servicio, los campos de sus entidades, y por cada entidad su lógica de negocio y las pruebas, con hasta 3 intentos cada una. Son cientos de llamadas, así que antes una persona revisa la arquitectura que aprobó OPA: sus servicios, sus bases de datos y sus dependencias.»
 
-Pulsa **«Continuar a la fase 3»**. Aparece **«Progreso de la fase 3»**. Lo que va mostrando el registro:
+Pulsa **«Generar los microservicios»**. Aparece **«Progreso de la fase 3»**. Lo que va mostrando el registro:
 
 | Línea                                                                          | Qué significa                                                                                                  |
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
@@ -448,7 +448,7 @@ El LLM escribió parte del código de cada servicio. El Gate 1 lo analiza con la
 
 > 💬 «No confiamos en el código que escribe el LLM más de lo que confiaríamos en el de una persona: se analiza igual. Y la decisión no la toma el LLM ni la herramienta que más ruido hace: la toma OPA, con una política escrita de antemano.»
 
-Con los servicios generados aparece **«Siguiente paso: fase 4»** (o, desde «Documentos cargados», el botón **«Pasar el Gate 1»**). No usa el LLM, así que no gasta cuota, pero **necesita Docker** y tarda **unos 2 minutos por servicio**. Pulsa **«Pasar el Gate 1»**: aparece **«Progreso del Gate 1»**, que dice el servicio y la herramienta en curso, y se puede **cancelar**.
+Con los servicios generados, la **fase 4** de la pista ofrece **«Pasar el Gate 1»**, con el tiempo estimado para ese documento. No usa el LLM, así que no gasta cuota, pero **necesita Docker** y tarda **unos 2 minutos por servicio**. Pulsa **«Pasar el Gate 1»**: aparece **«Progreso del Gate 1»**, que dice el servicio y la herramienta en curso, y se puede **cancelar**.
 
 **Antes del análisis hay un paso de preparación**, y es lo primero que ves en el registro:
 
@@ -510,9 +510,9 @@ Queda guardado junto a los servicios que analizó. Si se generan de nuevo los se
 
 Trivy config se comprobó aparte: analiza el `Dockerfile` de cada servicio y, sin hallazgos, devuelve 0 configuraciones erróneas (no es un resultado vacío por un fallo).
 
-### **7. Documentos cargados: estado, detalle de cada fase y seguir donde quedó (6 minutos) · Abner**
+### **7. La página de cada documento: estado, detalle y seguir donde quedó (6 minutos) · Abner**
 
-La tabla **«Documentos cargados»**, justo debajo de la carga, tiene las columnas **Nombre, Archivo, Cargado y Estado**, y un botón **«Procesar»** por fila. La columna **Estado** dice lo que falta de cada documento:
+En **Documentos** (o con **«Ver todos los documentos»** desde el inicio) está la lista completa, con las columnas **Documento, Cargado, Tamaño, Avance y Estado**. **Avance** son cuatro marcas, una por fase de la 1 a la 4: azules si están hechas y ámbar si quedaron incompletas o con hallazgos. **Estado** dice lo que falta:
 
 | Estado que se ve                       | Significa                                                    |
 | -------------------------------------- | ------------------------------------------------------------ |
@@ -524,36 +524,35 @@ La tabla **«Documentos cargados»**, justo debajo de la carga, tiene las column
 | `En curso: fase N`                     | Hay una ejecución en marcha con ese documento                |
 | `Las 4 fases hechas`                   | Todo hecho y todos los servicios aprobados                   |
 
-**7.1 Abrir un documento.** Con un clic en su nombre (la flecha ▸ se gira) aparecen **sus 4 fases**, cada una «Hecha», «Pendiente», «Incompleta», «Con hallazgos» o «En curso», con su resumen («11 requisitos», «4 servicios», «4 de 6 servicios aprobados») y el botón que toca. Abajo, la huella SHA-256 del documento, que sirve para saber que es exactamente el archivo que se subió.
+**7.1 Abrir un documento.** Un clic en su nombre abre su página: nombre, fecha, tamaño, huella SHA-256 (sirve para saber que es exactamente el archivo que se subió) y la **pista de fases**. Sin fase en la dirección, se abre la que corre o la primera que falta.
 
-**7.2 Ver todo el detalle de una fase.** *Pulsa el título de cualquier fase hecha* («Fase 1 · Requisitos», «Fase 2 · Arquitectura»…). Se despliega **todo lo que esa fase dejó**, dentro de la misma lista y sin ejecutar nada:
+**7.2 Ver todo lo que dejó una fase.** *Elige la fase en la pista.* El panel muestra **todo lo que esa fase dejó**, sin ejecutar nada y sin desplegar nada hacia abajo:
 
-| Fase                  | Lo que se despliega                                                                                                                                  |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1 · Requisitos**    | Todos los requisitos con su texto, sección, servicio sugerido y etiquetas de seguridad, y las cifras (total, funcionales, no funcionales)            |
-| **2 · Arquitectura**  | Los intentos con OPA y sus motivos, la tabla de servicios (responsabilidad, base de datos, requisitos, dependencias), decisiones, patrones, ADR y el diagrama |
-| **3 · Microservicios** | Lo mismo que «Microservicios generados»: cada servicio, sus entidades, la lógica aceptada, las pruebas y las comprobaciones                           |
-| **4 · Gate 1**        | Lo mismo que «Gate 1: análisis estático»: la decisión de cada servicio y sus hallazgos uno por uno                                                  |
+| Fase                   | Lo que muestra el panel                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1 · Requisitos**     | Todos los requisitos con su texto, sección, servicio sugerido y etiquetas de seguridad, y las cifras (total, funcionales, no funcionales)            |
+| **2 · Arquitectura**   | Los intentos con OPA y sus motivos, la tabla de servicios (responsabilidad, base de datos, requisitos, dependencias), decisiones, patrones, ADR y el diagrama |
+| **3 · Microservicios** | Cada servicio, sus entidades, la lógica aceptada, las pruebas y las comprobaciones                                                                   |
+| **4 · Gate 1**         | La decisión de cada servicio y sus hallazgos uno por uno                                                                                             |
 
-- Cada fase se abre y se cierra **por separado**: puedes tener varias abiertas a la vez.
-- Una fase **sin hacer no se puede desplegar**: su título no es un botón.
-- Lo de las fases 1 y 2 se **lee del disco** cuando pulsas (por eso tarda un instante): sigue disponible aunque se haya reiniciado la API o la fase se hiciera otro día. Como el disco no guarda cuántas frases se descartaron ni si se registraron en Neo4j, esas dos líneas no se muestran en este detalle (sí en la tarjeta que sale justo al terminar la fase).
-- Si no se puede leer, el detalle lo dice en rojo en vez de quedarse cargando.
+- Lo de las fases 1 y 2 se **lee del disco** al elegirlas (por eso tarda un instante): sigue disponible aunque se haya reiniciado la API o la fase se hiciera otro día. Como el disco no guarda cuántas frases se descartaron ni si se registraron en Neo4j, esas dos líneas no se muestran (sí justo al terminar la fase).
+- Si no se puede leer, el panel lo dice en rojo en vez de quedarse cargando.
+- Una fase cuya anterior no está hecha dice **«Primero termina la fase N»**, con un enlace a esa fase.
 
-> 💬 «Antes la lista solo decía "4 servicios" o "11 requisitos". Ahora cada fase se abre y se ve todo lo que produjo: los requisitos uno por uno, la arquitectura con sus decisiones y su diagrama, los servicios con su lógica y el resultado del Gate 1. Es la trazabilidad a la vista, y no hace falta repetir ninguna fase para verla.»
+> 💬 «Antes todo se desplegaba hacia abajo en una sola lista y las fases eran las mismas para todos los documentos. Ahora cada documento tiene su página y su recorrido, y cada fase muestra todo lo que produjo. Es la trazabilidad a la vista, y no hace falta repetir ninguna fase para verla.»
 
-**7.3 Seguir donde quedó.** Según la fase, el documento ofrece:
+**7.3 Seguir donde quedó.** Según cómo quedó la fase, su panel ofrece:
 
+- **«Procesar el documento»** o **«Volver a procesar»**, en la fase 1.
 - **«Proponer la arquitectura»**, si la fase 1 está hecha y la 2 no.
-- **«Generar los microservicios»**, **«Generar los que faltan»** o **«Volver a generar todos»**, según la fase 3.
-- **«Ver los servicios»**: muestra la tarjeta «Microservicios generados» guardada, abajo en la página, sin ejecutar nada.
-- **«Pasar el Gate 1»**, **«Volver a pasar el Gate 1»** y **«Ver los hallazgos»**.
+- **«Generar los microservicios»**, o **«Generar los que faltan»** y **«Volver a generar todos»** si la fase 3 quedó incompleta.
+- **«Pasar el Gate 1»** o **«Volver a pasar el Gate 1»**.
 
-Mientras otra ejecución está en marcha, los botones que gastan tiempo o cuota se desactivan; los de ver el detalle, no. A la derecha, **«Fases del pipeline»** refleja el documento abierto.
+Antes de lanzar una fase por primera vez, un recuadro azul explica qué hace y lo que cuesta. Mientras el motor procesa otro documento, la página lo avisa (con un enlace a ese documento) y desactiva los botones; ver lo guardado sigue disponible.
 
 > 💬 «El estado no está en la memoria del navegador ni de la API: sale de lo que cada fase dejó en disco. Por eso sigue ahí aunque se reinicie la API o se recargue la página, y sirve para no repetir trabajo: si la fase 3 quedó a medias, se reanuda; si ya está hecha, se ve sin volver a gastar nada.»
 
-**7.4 Qué pasa al recargar la página (F5).** El dashboard vuelve a mostrar la última sesión que recuerda el motor, con sus requisitos, arquitectura, servicios y botones tal como estaban. De las fases 3 y 4 solo se recupera la que sigue siendo vigente para ese documento: una fase vieja de otro procesamiento se ignora. Si la API se reinició, esa memoria se perdió, pero **«Documentos cargados» sigue mostrando todo lo hecho**, porque sale del disco.
+**7.4 Qué pasa al recargar la página (F5).** Vuelve la misma página y la misma fase. Si había una ejecución en marcha, el dashboard la vuelve a seguir: el motor reenvía todos sus eventos. Si la API se reinició, esa memoria se perdió, pero **la página del documento sigue mostrando todo lo hecho**, porque sale del disco.
 
 ### **8. Qué hace el dashboard por dentro (5 minutos, opcional) · Abner**
 
@@ -563,11 +562,11 @@ Mientras otra ejecución está en marcha, los botones que gastan tiempo o cuota 
 | ------------------------------------------- | -------------------------------------------------------------------------------------- |
 | Abrir la página                             | `GET /salud` (la insignia «Motor v…»), `GET /fases`, `GET /documentos` y `GET /ejecuciones` |
 | Subir un documento                          | `POST /documentos`                                                                     |
-| «Procesar», «Continuar a la fase 2/3», «Pasar el Gate 1» | `POST /ejecuciones` con la **fase** (1 a 4) y, solo en la fase 3, `reanudar`  |
+| «Procesar», «Proponer la arquitectura», «Generar los microservicios», «Pasar el Gate 1» | `POST /ejecuciones` con la **fase** (1 a 4) y, solo en la fase 3, `reanudar` |
 | Ver el progreso en vivo                     | `GET /ejecuciones/{id}/eventos`: un flujo de **Server-Sent Events**                    |
 | «Cancelar»                                  | `POST /ejecuciones/{id}/cancelar`                                                      |
-| Abrir un documento de la lista              | `GET /documentos/{id}/estado`: qué fases tiene hechas, leído del disco                 |
-| Pulsar «Fase 1» o «Fase 2» de un documento  | `GET /documentos/{id}/requisitos` y `GET /documentos/{id}/arquitectura`               |
+| Abrir la página de un documento             | `GET /documentos/{id}/estado`: qué fases tiene hechas, leído del disco                 |
+| Elegir la fase 1 o la 2 en la pista         | `GET /documentos/{id}/requisitos` y `GET /documentos/{id}/arquitectura`               |
 
 Cinco ideas que explican su comportamiento:
 
@@ -593,11 +592,11 @@ En http://127.0.0.1:8000/docs está la documentación interactiva de esa API (gr
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `git pull` dice «Your local changes would be overwritten»                       | Tienes archivos modificados sin querer: `git status` para verlos, `git restore <archivo>` y repite el `pull`                                                                                                                                                                                          |
 | La insignia dice **«Motor sin conexión»**                                       | La API no está levantada: ejecuta `python -m uv run python -m orchestrator.cli api` desde la carpeta del proyecto y recarga                                                                                                                                                                           |
-| El dashboard no muestra un botón o una tarjeta que debería (el detalle de cada fase, «Continuar a la fase 3», el panel del Gate 1…) | No lo volviste a compilar: `npm run build` dentro de `dashboard` y **reinicia la API**                                                                                                                                                                              |
+| El dashboard no muestra un botón o una tarjeta que debería (la pista de fases, «Generar los microservicios», el panel del Gate 1…) | No lo volviste a compilar: `npm run build` dentro de `dashboard` y **reinicia la API**                                                                                                                                                                              |
 | `npm ci` falla o se queda esperando                                             | Sin internet o con el registro de npm caído. Con una compilación anterior en `dashboard\dist` el dashboard funciona, pero sin los cambios nuevos                                                                                                                                                       |
 | **«Neo4j rechazó el usuario o la contraseña»**                                  | El contenedor sigue con la contraseña de cuando se creó su volumen: `NEO4J_AUTH` solo se aplica la primera vez. Prueba la contraseña vieja en `.env`. Si no la recuerdas y **no necesitas los datos**: `docker compose -f docker-compose.dev.yml rm -sf neo4j`, luego `docker volume rm framework-dev_neo4j_data`, levanta Neo4j de nuevo y repite `grafo esquema` y `conocimiento embeddings`. **No uses `down -v`:** borra también los datos de los otros servicios |
 | Neo4j o Docker no levantan                                                      | Las fases 1 y 2 terminan igual y avisan «No se registraron en Neo4j»; la fase 3 sigue sin el contexto de seguridad. Cuando Neo4j vuelva, repite lo que quieras que quede registrado                                                                                                                   |
-| `opa` no se reconoce, o la fase 2 falla con «No se encontró OPA»                | `winget install open-policy-agent.opa`, abre otra terminal y **reinicia la API**. Después pulsa «Volver a intentar la fase 2»                                                                                                                                                                         |
+| `opa` no se reconoce, o la fase 2 falla con «No se encontró OPA»                | `winget install open-policy-agent.opa`, abre otra terminal y **reinicia la API**. Después pulsa «Proponer la arquitectura» en la fase 2 del documento                                                                                                                                                                         |
 | **La fase 3 dice «Sin contexto GraphRAG…»** (o antes, «Error interno del motor») | Falta el conocimiento en Neo4j o su índice vectorial. Ejecuta `python -m uv run python -m orchestrator.cli conocimiento embeddings`, comprueba con `grafo estado` que `fragmento_embedding` esté `ONLINE`, y vuelve a lanzar la fase 3 (la API no hace falta reiniciarla) |
 | «Ningún proveedor de LLM disponible: …»                                         | El mensaje lista el motivo de cada proveedor (cuota diaria, sin clave, sin red). Mira `llm estado` y `llm probar`; un respaldo sin clave se omite                                                                                                                                                      |
 
@@ -609,25 +608,25 @@ En http://127.0.0.1:8000/docs está la documentación interactiva de esa API (gr
 | Gemini da «503 high demand»                                                     | Espera: el motor reintenta solo a los 3 y a los 10 segundos                                                                                                                               |
 | Sale «El proveedor del LLM alcanzó su límite de uso: se reintenta en 20 s»      | Es normal con el plan gratuito. Espera: reintenta solo y la espera se corta si pulsas «Cancelar». Con la caché llena no ocurre                                                            |
 | No hay internet                                                                 | Usa los documentos ya procesados en el ensayo (salen de la caché) y el SVG del dashboard, que se dibuja sin internet. El enlace de Mermaid Live y el LLM sí necesitan internet           |
-| El botón «Continuar a la fase 2» no aparece                                     | La fase 1 no terminó bien (mira si quedó «Fallida» o «Cancelada»), o la API se reinició y perdió la sesión: abre el documento en «Documentos cargados» y usa «Proponer la arquitectura»    |
-| El botón «Continuar a la fase 3» no aparece                                     | La fase 2 no terminó aprobada por OPA, o la API se reinició. Abre el documento en «Documentos cargados» y usa «Generar los microservicios»                                                |
-| Recargaste la página y no aparece el progreso                                   | La API se reinició (el progreso vive en su memoria). Los resultados siguen en `salida\`: abre el documento en «Documentos cargados» y pulsa el título de cada fase para verlos           |
+| El botón «Proponer la arquitectura» no aparece                                  | La fase 1 no terminó bien: en la pista, la fase 1 dice «Fallida» o «Cancelada», y la fase 2, «Primero termina la fase 1». Vuelve a procesar el documento |
+| El botón «Generar los microservicios» no aparece                                | La fase 2 no terminó aprobada por OPA: la fase 3 dice «Primero termina la fase 2». Repite la fase 2                                                                                     |
+| Recargaste la página y no aparece el progreso                                   | La API se reinició (el progreso vive en su memoria). Los resultados siguen en `salida\`: abre el documento y elige cada fase en la pista para verlos           |
 | Al pulsar un botón sale «Ya hay una ejecución en curso»                         | El motor procesa una cosa a la vez: espera a que termine la otra o pulsa «Cancelar» en ella                                                                                               |
 | Sale «Falta la fase 1», «Falta la fase 2» o «Falta la fase 3»                   | Cada fase parte de la anterior: procesa el documento, propón y aprueba la arquitectura, y genera los servicios, en ese orden                                                              |
 | El título de una fase no se puede pulsar                                        | Esa fase todavía no se hizo (o, en las fases 3 y 4, no hay resultado guardado): no hay nada que desplegar                                                                                 |
 | Al pulsar la fase 1 o la 2 sale un aviso rojo en vez del detalle                | El archivo de esa fase no está en `salida\` o no se pudo leer. Si lo borraste, repite la fase                                                                                             |
 | La fase 3 dice «cuota diaria agotada» o termina con servicios sin completar     | Es el plan gratuito: la cuota diaria no se espera. Pulsa «Generar los que faltan» cuando se renueve (no repite lo completo) o prueba `LLM_NIVEL_PRUEBAS=rapido`, que gasta mucho menos pero cambia los resultados |
 | Un servicio sale «Incompleto» o una entidad «Sin lógica (para revisión)»        | No es un fallo de la demo: el LLM no logró código que compile en 3 intentos. Es el diseño: el motor no se fía del LLM                                                                     |
-| OPA no aprueba en 3 intentos                                                    | Es el principio del framework funcionando: enseña en el dashboard los motivos en rojo y la última propuesta, y pulsa «Volver a intentar la fase 2» (con la caché sale la misma propuesta)  |
-| «Pasar el Gate 1» dice «Docker no responde»                                     | Abre Docker Desktop, espera «Engine running» y pulsa «Volver a intentar el Gate 1». Sin Docker no corren Semgrep, Gitleaks, Trivy ni Hadolint                                             |
+| OPA no aprueba en 3 intentos                                                    | Es el principio del framework funcionando: enseña en el dashboard los motivos en rojo y la última propuesta, y pulsa otra vez «Proponer la arquitectura» (con la caché sale la misma propuesta)  |
+| «Pasar el Gate 1» dice «Docker no responde»                                     | Abre Docker Desktop, espera «Engine running» y pulsa otra vez «Pasar el Gate 1». Sin Docker no corren Semgrep, Gitleaks, Trivy ni Hadolint                                             |
 | El Gate 1 falla al arrancar el script                                           | Hace falta Git Bash (`C:\Program Files\Git\bin\bash.exe`): el `bash` de PowerShell es el de WSL y no sirve. Instala Git for Windows                                                      |
 | El Gate 1 dice «No se pudo pedir la decisión a OPA»                             | `opa version`; si no se reconoce, instálalo, abre otra terminal y **reinicia la API**                                                                                                     |
-| El Gate 1 tarda o parece detenido                                               | Son unos 2 minutos por servicio. Si la barra sigue en 0 % tras «Preparando las herramientas», está descargando (imágenes de Docker, base de Trivy o ESLint) y el registro dice cuál. Mira el avance con `docker images` en otra terminal: deben ir apareciendo `gitleaks`, `trivy` y `hadolint` (Semgrep es la que más pesa, 1,5 GB). Se puede «Cancelar». En la demo, enseña «Ver los hallazgos» |
+| El Gate 1 tarda o parece detenido                                               | Son unos 2 minutos por servicio. Si la barra sigue en 0 % tras «Preparando las herramientas», está descargando (imágenes de Docker, base de Trivy o ESLint) y el registro dice cuál. Mira el avance con `docker images` en otra terminal: deben ir apareciendo `gitleaks`, `trivy` y `hadolint` (Semgrep es la que más pesa, 1,5 GB). Se puede «Cancelar». En la demo, enseña la fase 4 de un documento que ya lo pasó |
 | El Gate 1 dice «Trivy fs falló por un error de la herramienta (código 1)», repetido, y cada reintento tarda unos 5 minutos | No pudo bajar la base de vulnerabilidades dentro del límite de Trivy. Con la versión actual del script se baja antes, con 30 minutos de margen. Comprueba que exista `.trivy-cache\db\trivy.db`; si tu red es muy lenta, descárgala tú (paso 8 de la instalación). Si `public.ecr.aws` está bloqueado, define `DB_TRIVY` y **reinicia la API** |
 | Actualizaste el código (`git pull`) o cambiaste `scripts\gate1-servicios.sh` y el dashboard no muestra los avisos nuevos | **Cancela** el Gate 1 en curso (editar el script mientras corre puede romperlo), **reinicia la API** y vuelve a pulsar «Pasar el Gate 1» |
 | Un servicio sale «Rechazado»                                                    | Es el gate funcionando: abre «Lo que bloquea el servicio» y la lista de hallazgos. Si es `no-unused-vars` o un espacio irregular, lo dejó el LLM; si es un probable falso positivo, lo decide una persona. Hoy el hallazgo no se corrige solo: es el refinamiento del sprint 5. Editar el archivo a mano sirve, pero el propio archivo avisa que se regenera, y hay que repetir el Gate 1 |
 | En la fase 3 aparece «Pendiente: RF-0X…» en una entidad                          | No es un fallo: es lo que el LLM no pudo implementar en ese método. La entidad compila y pasa sus pruebas; lo pendiente no se prueba (sección 5) |
-| «Ver los servicios» o «Ver los hallazgos» no aparecen                           | No hay nada guardado para ese documento: la fase no se hizo, o se generaron de nuevo los servicios (el Gate 1 anterior deja de valer)                                                     |
+| La fase 3 o la 4 no muestran resultados                                         | No hay nada guardado para ese documento: la fase no se hizo, o se generaron de nuevo los servicios (el Gate 1 anterior deja de valer)                                                     |
 | El enlace «Abrir en Mermaid Live» no carga el diagrama                          | Copia el código del desplegable y pégalo en https://mermaid.live a mano. Esto debió salir en el ensayo                                                                                    |
 | Neo4j muestra una ejecución rara con 4 requisitos y un documento «requisitos.md» | Es una ejecución de prueba que dejó `pytest`. Se reconoce porque su `documento_sha256` empieza por `000000000000`                                                                         |
 
@@ -671,6 +670,7 @@ docker ps        # no debe aparecer fw-neo4j
 | 29–30/11   | (sin PR)    | El Gate 1 prepara sus herramientas con avisos en el registro («Descargando… primera vez»), baja la base de Trivy antes de analizar con 30 min de margen y desde `public.ecr.aws` (variable `DB_TRIVY`); `::notice::` llega al dashboard | Con una conexión lenta, Trivy no lograba bajar su base en el límite de 5 minutos (`mirror.gcr.io` iba a unos 40 KB/s) y la barra del Gate 1 quedó en 0 % más de 20 minutos sin explicación                                         |
 | 30/11      | (sin PR)    | Fase 7 por terminal: `framework integracion compose <carpeta de la fase 3>` genera `docker-compose.yml` (Traefik, un servicio y una base PostgreSQL por microservicio), `traefik/dynamic.yml`, `.env.example` y `.env` con contraseñas aleatorias | Nada juntaba los servicios de la fase 3. Traefik descubre los servicios por archivo y no con `docker.sock`, porque el Gate 2 prohíbe montarlo; el dashboard de Traefik queda en `http://127.0.0.1:8090` |
 | 01/12      | (sin PR)    | Gateway con autenticación y límite de peticiones: el Compose de la fase 7 añade `gateway-auth` (oauth2-proxy), que valida el JWT antes de enrutar (401 sin token válido), y límite de 100 peticiones por minuto por IP y servicio (RNF-06); `scripts/probar-rate-limit.mjs` demuestra el 429 | El ADR 0003 pedía JWT y límite de peticiones en Traefik, y Traefik de código abierto no valida JWT; los servicios siguen validando su propia audiencia |
+| 02/12      | (sin PR)    | Dashboard rediseñado: paleta clara, «Documentos recientes» (los 3 últimos) con «Ver todos los documentos», una página por documento con su propia pista horizontal de fases y el panel de la fase elegida; la dirección guarda documento y fase | Todo se desplegaba hacia abajo en una sola lista y la lista «Fases del pipeline» era la misma para todos los documentos, aunque cada uno iba en una fase distinta |
 
 **Pendiente de la fase 7:** botón en el dashboard y endpoint de la API (hoy solo existe el comando), redes separadas por servicio, realm de Keycloak por sistema (el gateway solo se prueba de punta a punta con `usuarios`) y migraciones de Prisma (las bases arrancan vacías).
 
@@ -685,7 +685,7 @@ docker ps        # no debe aparecer fw-neo4j
 | **LLM**                    | Modelo de lenguaje (Groq, Gemini, OpenRouter, DeepSeek, Claude). Lee el texto y propone; nunca decide solo                                                        |
 | **RF / RNF**               | Requisito funcional (qué hace el sistema) / no funcional (cómo debe ser: seguro, rápido, disponible)                                                    |
 | **Etiqueta de seguridad**  | Marca que indica qué riesgo toca un requisito (autorización, validación de entrada, límite de peticiones…), aunque el texto no lo nombre                |
-| **Punto de control**       | Parada entre fases: una persona revisa y pulsa «Continuar a la fase 2», «Continuar a la fase 3» o «Pasar el Gate 1». Hasta entonces no se gasta cuota ni tiempo |
+| **Punto de control**       | Parada entre fases: una persona revisa y pulsa «Proponer la arquitectura», «Generar los microservicios» o «Pasar el Gate 1». Hasta entonces no se gasta cuota ni tiempo |
 | **Inyección de prompt**    | Texto escondido en el documento que intenta dar órdenes al LLM; las marcas con código aleatorio y la validación del motor lo neutralizan                |
 | **Docling**                | Herramienta que convierte PDF y Word en texto ordenado                                                                                                  |
 | **OPA**                    | Open Policy Agent: motor de reglas que aprueba o rechaza la arquitectura (fase 2) y cada servicio (fase 4), siempre de la misma forma                   |

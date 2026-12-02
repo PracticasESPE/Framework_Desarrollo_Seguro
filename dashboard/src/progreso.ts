@@ -60,61 +60,29 @@ export function finDe(eventos: EventoEjecucion[]): EventoEjecucion | null {
   return eventos.find((evento) => evento.tipo === 'fin') ?? null
 }
 
-export interface EjecucionRecordada {
+/** La ejecución que sigue el dashboard: el motor procesa una a la vez. */
+export interface EjecucionSeguida {
   id: string
   documento: string
   nombreDocumento: string
-}
-
-function recordar(ejecucion: Ejecucion | null): EjecucionRecordada | null {
-  return ejecucion && {
-    id: ejecucion.id,
-    documento: ejecucion.documento,
-    nombreDocumento: ejecucion.nombre_documento,
-  }
+  /** Fase que ejecuta (1 a 4). */
+  fase: number
 }
 
 /**
- * Qué ejecuciones vuelve a mostrar el dashboard al recargar la página. Parte de la que está en
- * marcha o, si no hay, de la más reciente (el motor las lista de la más reciente a la más antigua)
- * y recupera las tres fases de ese documento: el flujo de eventos reenvía todo lo ocurrido, así que
- * los requisitos, la arquitectura, los servicios y los botones de cada fase reaparecen como estaban.
+ * Qué ejecución vuelve a seguir el dashboard al recargar la página: la que está en marcha o, si no
+ * hay, la más reciente (el motor las lista de la más reciente a la más antigua). El flujo de eventos
+ * reenvía todo lo ocurrido, así que su progreso y su final reaparecen como estaban.
  */
-export function recuperarSesion(ejecuciones: Ejecucion[]): {
-  fase1: EjecucionRecordada | null
-  fase2: EjecucionRecordada | null
-  fase3: EjecucionRecordada | null
-  fase4: EjecucionRecordada | null
-} {
-  const referencia = ejecuciones.find((e) => e.estado === 'en_curso') ?? ejecuciones[0]
-  if (!referencia) return { fase1: null, fase2: null, fase3: null, fase4: null }
-  const delDocumento = ejecuciones.filter((e) => e.documento === referencia.documento)
-  // Una ejecución de la fase 1 que aún no publicó nada tiene fase_actual null.
-  const fase1 =
-    delDocumento.find((e) => e.fase_actual !== 2 && e.fase_actual !== 3 && e.fase_actual !== 4) ??
-    null
-  // Una fase posterior que empezó antes que la anterior es de un procesamiento viejo.
-  const despuesDe = (anterior: Ejecucion | null) => (e: Ejecucion) =>
-    anterior === null || e.inicio > anterior.inicio
-  const fase2 = delDocumento.find((e) => e.fase_actual === 2 && despuesDe(fase1)(e)) ?? null
-  // Cada fase se recupera si la anterior se recuperó o si el motor no recuerda ninguna anterior
-  // (p. ej. se lanzó desde la lista de documentos): una fase vieja de otro procesamiento se ignora.
-  const hubo = (fase: number) => delDocumento.some((e) => e.fase_actual === fase)
-  // Cada una debe ser posterior a la última que se recuperó, aunque no sea la inmediata anterior.
-  const fase3 =
-    fase2 === null && hubo(2)
-      ? null
-      : (delDocumento.find((e) => e.fase_actual === 3 && despuesDe(fase2 ?? fase1)(e)) ?? null)
-  const fase4 =
-    fase3 === null && hubo(3)
-      ? null
-      : (delDocumento.find((e) => e.fase_actual === 4 && despuesDe(fase3 ?? fase2 ?? fase1)(e)) ??
-        null)
+export function ejecucionARecuperar(ejecuciones: Ejecucion[]): EjecucionSeguida | null {
+  const ejecucion = ejecuciones.find((e) => e.estado === 'en_curso') ?? ejecuciones[0]
+  if (!ejecucion) return null
   return {
-    fase1: recordar(fase1),
-    fase2: recordar(fase2),
-    fase3: recordar(fase3),
-    fase4: recordar(fase4),
+    id: ejecucion.id,
+    documento: ejecucion.documento,
+    nombreDocumento: ejecucion.nombre_documento,
+    // Una ejecución de la fase 1 que aún no publicó nada tiene fase_actual null.
+    fase: ejecucion.fase_actual ?? 1,
   }
 }
 
