@@ -5,8 +5,8 @@ import { finDe, type ConexionEventos } from '../progreso'
 const HORA = new Intl.DateTimeFormat('es-EC', { timeStyle: 'medium' })
 
 interface Props {
-  /** Fase que sigue la ejecución; cambia los textos. */
-  fase?: 1 | 2 | 3 | 4
+  /** Fase que sigue la ejecución; cambia los textos (la 1 si no tiene propios). */
+  fase?: number
   nombreDocumento: string
   eventos: EventoEjecucion[]
   conexion: ConexionEventos

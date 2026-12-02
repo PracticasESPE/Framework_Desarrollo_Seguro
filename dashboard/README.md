@@ -144,6 +144,32 @@ Con los endpoints de estado (#53):
   `GET /ejecuciones?estado=en_curso`. Si hay una ejecución en marcha, vuelve a seguirla y recibe
   todos sus eventos desde el principio.
 
+## Versión 4: una página por documento
+
+Antes todo se desplegaba hacia abajo en una sola página, y la lista «Fases del pipeline» era la
+misma para todos los documentos aunque cada uno fuera por una fase distinta. Ahora el dashboard
+tiene tres páginas, y la dirección dice cuál se ve (enrutado con `#`, porque la API sirve un único
+`index.html`):
+
+| Dirección | Página |
+|---|---|
+| `#/` | **Inicio.** La carga del documento de requisitos y, debajo, «Documentos recientes» con los 3 últimos y el enlace «Ver todos los documentos». Al lado, qué está haciendo el motor y cómo avanza un documento por las fases. |
+| `#/documentos` | **Documentos cargados.** Tabla con todos, de 20 en 20 («Mostrar N más»): fecha, tamaño, una marca por fase y en qué va cada uno. Solo se pide el estado de las filas visibles; si el motor no responde con el de alguno, su fila dice «No se pudo leer el estado». |
+| `#/documentos/<id>` y `#/documentos/<id>/fase/<n>` | **Página del documento.** Una pista horizontal con sus 11 fases y, debajo, el panel de la fase elegida: qué hace, el botón para lanzarla, su progreso en vivo y lo que dejó en disco. Sin fase en la dirección se abre la que está corriendo o la primera que falta. |
+
+- **Cada documento, su propia pista.** El estado de cada fase sale de
+  `GET /documentos/{id}/estado`. Mientras una fase corre, o si falla o se cancela, manda lo que
+  llega en vivo; al terminar bien, manda el disco (la fase 3 puede quedar incompleta). Las fases 5
+  a 11 aparecen como «Aún no disponible»: todavía no se lanzan desde el dashboard.
+- **Un documento a la vez.** El motor procesa una ejecución a la vez. Si está ocupado con otro
+  documento, la página lo avisa con un enlace a ese documento y no ofrece lanzar nada.
+- **Una fase solo se lanza si la anterior terminó.** Si no, el panel dice cuál falta y enlaza a
+  ella. Los botones dicen lo que hacen: «Procesar el documento», «Proponer la arquitectura»,
+  «Generar los microservicios» (o solo los que faltan) y «Pasar el Gate 1».
+- **Paleta clara.** Fondo gris azulado, tarjetas blancas y azul de acento, con contraste de al
+  menos 4,5:1 en el texto. Se quitó el modo oscuro. La letra es la del sistema (Segoe UI en
+  Windows): la CSP de la API solo permite recursos propios, así que no se cargan fuentes externas.
+
 ## Uso
 
 Con la API del motor sirviendo el dashboard compilado:

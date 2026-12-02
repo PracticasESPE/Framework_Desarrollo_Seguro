@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EstadoDocumento, FaseDelDocumento } from './api'
-import { fasesDeDisco, resumenDeEstado } from './estadoDocumento'
+import { faseSugerida, resumenDeEstado, situacionDeFase } from './estadoDocumento'
 
 function fase(
   numero: 1 | 2 | 3 | 4,
@@ -47,22 +47,89 @@ describe('resumenDeEstado con la fase 4', () => {
   })
 })
 
-describe('fasesDeDisco', () => {
-  it('marca como completadas las fases que dejaron algo en disco, con su detalle', () => {
-    const fases = fasesDeDisco(
-      documento(
-        fase(1, 'completada', '5 requisitos'),
-        fase(2, 'pendiente'),
-        fase(3, 'incompleta', '4 de 6 servicios'),
-        fase(4, 'con_hallazgos', '2 de 4 servicios aprobados'),
-      ),
+describe('resumenDeEstado', () => {
+  it('dice qué falta en cada caso', () => {
+    expect(resumenDeEstado(undefined).texto).toBe('')
+    expect(resumenDeEstado(null)).toEqual({
+      texto: 'No se pudo leer el estado',
+      clase: 'estado--error',
+    })
+    expect(resumenDeEstado(documento(fase(1, 'pendiente'), fase(2, 'pendiente')))).toEqual({
+      texto: 'Sin procesar',
+      clase: '',
+    })
+    expect(resumenDeEstado(documento(fase(1, 'completada'), fase(2, 'pendiente'))).texto).toBe(
+      'Falta la fase 2',
     )
-    expect([...fases.keys()]).toEqual([1, 3, 4])
-    expect(fases.get(1)).toEqual({ estado: 'completada', mensaje: '5 requisitos', progreso: 1 })
-    expect(fases.get(4)?.mensaje).toBe('2 de 4 servicios aprobados')
+    expect(
+      resumenDeEstado(documento(fase(1, 'completada'), fase(2, 'completada'), fase(3, 'completada')))
+        .texto,
+    ).toBe('Las 3 fases hechas')
+    expect(resumenDeEstado(documento(fase(1, 'completada'), fase(2, 'en_curso'))).texto).toBe(
+      'En curso: fase 2',
+    )
+  })
+})
+
+describe('situacionDeFase', () => {
+  const estado = documento(
+    fase(1, 'completada', '5 requisitos'),
+    fase(2, 'completada'),
+    fase(3, 'incompleta', '4 de 6 servicios'),
+    fase(4, 'pendiente'),
+  )
+
+  it('sale de lo que dejó cada fase en disco', () => {
+    expect(situacionDeFase(1, estado)).toEqual({ clave: 'hecha', texto: 'Hecha' })
+    expect(situacionDeFase(3, estado)).toEqual({ clave: 'incompleta', texto: 'Incompleta' })
+    expect(situacionDeFase(4, estado)).toEqual({ clave: 'pendiente', texto: 'Pendiente' })
   })
 
-  it('sin estado no hay fases', () => {
-    expect(fasesDeDisco(undefined).size).toBe(0)
+  it('las fases que el dashboard todavía no lanza se distinguen de las pendientes', () => {
+    expect(situacionDeFase(7, estado)).toEqual({ clave: 'fuera', texto: 'Aún no disponible' })
+    // Mientras se lee el estado no se sabe cuáles son: todas pendientes.
+    expect(situacionDeFase(7, undefined)).toEqual({ clave: 'pendiente', texto: 'Pendiente' })
+  })
+
+  it('lo que llega en vivo del motor pesa más que el disco mientras la fase corre o si falla', () => {
+    const vivo = (e: 'en_curso' | 'fallida' | 'cancelada' | 'completada') => ({
+      estado: e,
+      mensaje: '',
+      progreso: 0.4,
+    })
+    expect(situacionDeFase(4, estado, vivo('en_curso'))).toEqual({ clave: 'en_curso', texto: 'En curso' })
+    expect(situacionDeFase(2, estado, vivo('fallida'))).toEqual({ clave: 'fallida', texto: 'Fallida' })
+    expect(situacionDeFase(2, estado, vivo('cancelada')).clave).toBe('cancelada')
+    // Al terminar bien, manda el disco: la fase 3 puede quedar incompleta aunque la ejecución acabe.
+    expect(situacionDeFase(3, estado, vivo('completada')).clave).toBe('incompleta')
+    // Si el disco aún dice «en curso» (no se ha vuelto a leer), ya está hecha.
+    const releyendo = documento(fase(1, 'en_curso'))
+    expect(situacionDeFase(1, releyendo, vivo('completada')).clave).toBe('hecha')
+    // Lo mismo si el disco se leyó antes de que empezara: no parpadea a «Pendiente» al terminar.
+    expect(situacionDeFase(4, estado, vivo('completada')).clave).toBe('hecha')
+  })
+})
+
+describe('faseSugerida', () => {
+  it('abre la fase en curso o la primera que falta', () => {
+    const estado = documento(
+      fase(1, 'completada'),
+      fase(2, 'completada'),
+      fase(3, 'pendiente'),
+      fase(4, 'pendiente'),
+    )
+    expect(faseSugerida(estado)).toBe(3)
+    expect(faseSugerida(estado, 2)).toBe(2)
+    expect(faseSugerida(undefined)).toBe(1)
+  })
+
+  it('con todo hecho abre la última fase', () => {
+    const estado = documento(
+      fase(1, 'completada'),
+      fase(2, 'completada'),
+      fase(3, 'completada'),
+      fase(4, 'con_hallazgos'),
+    )
+    expect(faseSugerida(estado)).toBe(4)
   })
 })
