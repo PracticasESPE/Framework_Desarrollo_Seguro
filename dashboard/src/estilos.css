@@ -20,6 +20,9 @@
   --error-suave: #fdecee;
   --gate: var(--aviso);
   --gate-suave: var(--aviso-suave);
+  /* Violeta solo para los requisitos de seguridad: no se confunde con ningún estado. */
+  --seguridad: #6a3fc4;
+  --seguridad-suave: #f1ecfc;
   /* Tarjetas más redondas que los controles: el radio marca la jerarquía. */
   --radio: 18px;
   --radio-control: 10px;
@@ -661,6 +664,11 @@ progress::-moz-progress-bar {
 .tipo--no_funcional {
   background: var(--gate-suave);
   color: var(--gate);
+}
+
+.tipo--seguridad {
+  background: var(--seguridad-suave);
+  color: var(--seguridad);
 }
 
 .tabla--requisitos td {
@@ -1333,6 +1341,82 @@ progress::-moz-progress-bar {
   overflow-wrap: anywhere;
 }
 
+/* El nombre y la opción de cambiarlo, en la misma línea mientras quepan. */
+.documento__titulo {
+  flex: 1;
+  min-width: 0;
+}
+
+.documento__nombre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+
+.boton--texto,
+.boton--texto:hover:not(:disabled) {
+  padding: 4px 6px;
+  background: none;
+  color: var(--acento);
+  font-size: 0.88rem;
+}
+
+.boton--texto:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.renombrar {
+  display: grid;
+  gap: 6px;
+  max-width: 620px;
+}
+
+.renombrar__etiqueta {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.renombrar__fila {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.renombrar__fila .campo {
+  flex: 1 1 260px;
+  font-family: var(--letra-titulo);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--texto-fuerte);
+}
+
+.renombrar__error {
+  color: var(--error);
+  font-size: 0.88rem;
+}
+
+.campo {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-control);
+  background: var(--superficie);
+  color: inherit;
+  font: inherit;
+}
+
+.campo:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 0;
+  border-color: var(--acento);
+}
+
+.campo[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
 .documento__meta {
   display: flex;
   flex-wrap: wrap;
@@ -1684,4 +1768,92 @@ progress::-moz-progress-bar {
   .pista__marca {
     transition: none;
   }
+}
+
+/* Espacio en disco: cuánto ocupa el documento y cómo liberarlo. Lo destructivo va al final,
+   separado por una línea, y borrar el documento pide confirmarlo en su sitio. */
+/* .tarjeta h3 separa con una línea las secciones de la arquitectura; aquí ya la pone la zona. */
+.gestion h3 {
+  margin-bottom: 4px;
+  padding-top: 0;
+  border-top: 0;
+  font-size: 0.98rem;
+}
+
+.gestion__total strong {
+  color: var(--texto-fuerte);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gestion__fila,
+.gestion__peligro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.gestion__fila p,
+.gestion__peligro p {
+  max-width: 62ch;
+  color: var(--texto-suave);
+  font-size: 0.92rem;
+}
+
+.gestion__hecho {
+  color: var(--exito);
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.gestion__nota {
+  color: var(--aviso);
+  font-size: 0.9rem;
+}
+
+.gestion__peligro {
+  padding-top: 16px;
+  border-top: 1px solid var(--borde);
+}
+
+.confirmacion {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--radio-control);
+  background: var(--error-suave);
+  box-shadow: inset 3px 0 0 var(--error);
+}
+
+.confirmacion h3 {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.confirmacion h3:focus {
+  outline: none;
+}
+
+.confirmacion p {
+  max-width: 68ch;
+  font-size: 0.92rem;
+}
+
+.confirmacion__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* La confirmación es el único botón de borrar en rojo lleno: no se pulsa sin querer. */
+.boton--peligro-fuerte,
+.boton--peligro-fuerte:hover:not(:disabled) {
+  background: var(--error);
+  color: #fff;
+}
+
+.boton--peligro-fuerte:hover:not(:disabled) {
+  background: #a5262e;
 }

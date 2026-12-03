@@ -275,11 +275,12 @@ Al cargarlo aparece el primero en **Documentos recientes**. **«Abrir el documen
 
 **2.4 Enseñar la tarjeta «Requisitos identificados».**
 
-> 💬 «Cada requisito se clasifica como **funcional (RF)**, que es algo que el sistema hace («el cliente se registra con su correo»), o **no funcional (RNF)**, que es una cualidad («todo viaja cifrado», «responder en menos de 1 segundo»). Además lleva **etiquetas de seguridad** como `autorizacion`, `validacion_entrada` o `limite_peticiones`. Esas etiquetas deciden después qué controles de seguridad necesita la arquitectura.»
+> 💬 «Cada requisito se clasifica como **funcional (RF)**, que es algo que el sistema hace («el cliente se registra con su correo»); **de seguridad (RS)**, que es una cualidad o restricción de seguridad («todo viaja cifrado», «las contraseñas se guardan con hash»); o **no funcional (RNF)**, que es cualquier otra cualidad («responder en menos de 1 segundo»). Iniciar sesión sigue siendo funcional: es algo que hace el usuario. Además lleva **etiquetas de seguridad** como `autorizacion`, `validacion_entrada` o `limite_peticiones`. Esas etiquetas deciden después qué controles de seguridad necesita la arquitectura.»
 
 > 💬 «Las etiquetas casi nunca aparecen en el texto: el cliente no escribe "autorización", escribe "el administrador gestiona el catálogo". Por eso el LLM tiene una definición de cada etiqueta que dice cuándo aplica aunque no se nombre, basada en el OWASP API Top 10.»
 
-- **Las cifras:** total, funcionales, no funcionales y descartados (frases del documento que no eran requisitos).
+- **Las cifras:** total, funcionales, no funcionales, de seguridad y descartados (frases del documento que no eran requisitos). Los ids RS van en violeta.
+- Un documento procesado antes del 02/12 no tiene requisitos de seguridad aparte (estaban entre los no funcionales): la tarjeta lo avisa y basta con **«Volver a procesar»**.
 - **Las etiquetas** de seguridad, con cuántas veces sale cada una.
 - **La tabla**, con la sección del documento de donde salió cada requisito y el servicio que sugiere.
 - Abajo: «Guardado en `salida/requisitos/…`» y «Registrados en Neo4j en la ejecución ej-…».
@@ -530,7 +531,7 @@ En **Documentos** (o con **«Ver todos los documentos»** desde el inicio) está
 
 | Fase                   | Lo que muestra el panel                                                                                                                              |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1 · Requisitos**     | Todos los requisitos con su texto, sección, servicio sugerido y etiquetas de seguridad, y las cifras (total, funcionales, no funcionales)            |
+| **1 · Requisitos**     | Todos los requisitos con su texto, sección, servicio sugerido y etiquetas de seguridad, y las cifras (total, funcionales, no funcionales, de seguridad) |
 | **2 · Arquitectura**   | Los intentos con OPA y sus motivos, la tabla de servicios (responsabilidad, base de datos, requisitos, dependencias), decisiones, patrones, ADR y el diagrama |
 | **3 · Microservicios** | Cada servicio, sus entidades, la lógica aceptada, las pruebas y las comprobaciones                                                                   |
 | **4 · Gate 1**         | La decisión de cada servicio y sus hallazgos uno por uno                                                                                             |
@@ -552,7 +553,17 @@ Antes de lanzar una fase por primera vez, un recuadro azul explica qué hace y l
 
 > 💬 «El estado no está en la memoria del navegador ni de la API: sale de lo que cada fase dejó en disco. Por eso sigue ahí aunque se reinicie la API o se recargue la página, y sirve para no repetir trabajo: si la fase 3 quedó a medias, se reanuda; si ya está hecha, se ve sin volver a gastar nada.»
 
-**7.4 Qué pasa al recargar la página (F5).** Vuelve la misma página y la misma fase. Si había una ejecución en marcha, el dashboard la vuelve a seguir: el motor reenvía todos sus eventos. Si la API se reinició, esa memoria se perdió, pero **la página del documento sigue mostrando todo lo hecho**, porque sale del disco.
+**7.4 Qué pasa al recargar la página (F5).** Vuelve la misma página y la misma fase. Si había una ejecución en marcha, el dashboard la vuelve a seguir en su fase, aunque se recargue en el mismo segundo en que se lanzó: el motor recuerda qué fase se pidió y reenvía todos sus eventos. Si la API se reinició, la ejecución en marcha se detuvo con ella, pero **la página del documento sigue mostrando todo lo hecho**, porque sale del disco.
+
+**7.5 Cambiar el nombre y liberar espacio.** *Opcional.*
+
+- **«Cambiar nombre»**, junto al título, deja escribir otro nombre con la misma extensión. **Enter** guarda y **Escape** cancela. Solo cambia el nombre que se ve: el archivo guardado conserva el que le dio el servidor.
+- La tarjeta **«Espacio en disco»**, al final de la página, dice cuánto ocupa el documento con todo lo que generó (sin contar las dependencias que comparten todos los servicios).
+- Cada vez que se lanza la fase 3 se crea una carpeta nueva. **«Borrar generaciones anteriores»** borra las que ya no se usan y deja la última, que es la que usan el Gate 1 y la reanudación.
+- **«Borrar documento»** pide confirmarlo y dice qué se borra: el original, los requisitos, la arquitectura y todas las generaciones. Después vuelve a la lista y dice cuánto se liberó.
+- Mientras el motor procesa ese documento, no se puede borrar nada.
+
+> 💬 «La trazabilidad que quedó en Neo4j no se borra: es la evidencia de qué requisito originó cada decisión y cada hallazgo. Y el borrado no sigue enlaces: el `node_modules` de cada servicio apunta a unas dependencias compartidas, y se quita el enlace, nunca lo que hay detrás.»
 
 ### **8. Qué hace el dashboard por dentro (5 minutos, opcional) · Abner**
 
@@ -670,7 +681,8 @@ docker ps        # no debe aparecer fw-neo4j
 | 29–30/11   | (sin PR)    | El Gate 1 prepara sus herramientas con avisos en el registro («Descargando… primera vez»), baja la base de Trivy antes de analizar con 30 min de margen y desde `public.ecr.aws` (variable `DB_TRIVY`); `::notice::` llega al dashboard | Con una conexión lenta, Trivy no lograba bajar su base en el límite de 5 minutos (`mirror.gcr.io` iba a unos 40 KB/s) y la barra del Gate 1 quedó en 0 % más de 20 minutos sin explicación                                         |
 | 30/11      | (sin PR)    | Fase 7 por terminal: `framework integracion compose <carpeta de la fase 3>` genera `docker-compose.yml` (Traefik, un servicio y una base PostgreSQL por microservicio), `traefik/dynamic.yml`, `.env.example` y `.env` con contraseñas aleatorias | Nada juntaba los servicios de la fase 3. Traefik descubre los servicios por archivo y no con `docker.sock`, porque el Gate 2 prohíbe montarlo; el dashboard de Traefik queda en `http://127.0.0.1:8090` |
 | 01/12      | (sin PR)    | Gateway con autenticación y límite de peticiones: el Compose de la fase 7 añade `gateway-auth` (oauth2-proxy), que valida el JWT antes de enrutar (401 sin token válido), y límite de 100 peticiones por minuto por IP y servicio (RNF-06); `scripts/probar-rate-limit.mjs` demuestra el 429 | El ADR 0003 pedía JWT y límite de peticiones en Traefik, y Traefik de código abierto no valida JWT; los servicios siguen validando su propia audiencia |
-| 02/12      | (sin PR)    | Dashboard rediseñado: paleta clara, «Documentos recientes» (los 3 últimos) con «Ver todos los documentos», una página por documento con su propia pista horizontal de fases y el panel de la fase elegida; la dirección guarda documento y fase | Todo se desplegaba hacia abajo en una sola lista y la lista «Fases del pipeline» era la misma para todos los documentos, aunque cada uno iba en una fase distinta |
+| 02/12      | #246        | Dashboard rediseñado: paleta clara, «Documentos recientes» (los 3 últimos) con «Ver todos los documentos», una página por documento con su propia pista horizontal de fases y el panel de la fase elegida; la dirección guarda documento y fase | Todo se desplegaba hacia abajo en una sola lista y la lista «Fases del pipeline» era la misma para todos los documentos, aunque cada uno iba en una fase distinta |
+| 02/12      | (sin PR)    | Cambiar el nombre de un documento, tarjeta «Espacio en disco» con «Borrar generaciones anteriores» y «Borrar documento» (`salida/.papelera`, sin seguir enlaces, la trazabilidad en Neo4j se conserva); requisitos de seguridad (RS) en la fase 1, esquema 1.1; la ejecución recuerda la fase pedida para recuperarla al recargar | Cada fase 3 deja una carpeta nueva y ocupaba espacio sin uso; los nombres se repetían; los requisitos de seguridad iban mezclados con los no funcionales; y al recargar justo tras lanzar la fase 3 el dashboard la seguía como fase 1 |
 
 **Pendiente de la fase 7:** botón en el dashboard y endpoint de la API (hoy solo existe el comando), redes separadas por servicio, realm de Keycloak por sistema (el gateway solo se prueba de punta a punta con `usuarios`) y migraciones de Prisma (las bases arrancan vacías).
 

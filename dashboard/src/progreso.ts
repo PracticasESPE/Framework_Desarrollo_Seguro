@@ -81,8 +81,9 @@ export function ejecucionARecuperar(ejecuciones: Ejecucion[]): EjecucionSeguida 
     id: ejecucion.id,
     documento: ejecucion.documento,
     nombreDocumento: ejecucion.nombre_documento,
-    // Una ejecución de la fase 1 que aún no publicó nada tiene fase_actual null.
-    fase: ejecucion.fase_actual ?? 1,
+    // La fase pedida se sabe desde que se lanza; fase_actual es null hasta su primer evento.
+    // Las ejecuciones de un motor anterior no traen ninguna de las dos: solo podían ser la 1.
+    fase: ejecucion.fase ?? ejecucion.fase_actual ?? 1,
   }
 }
 

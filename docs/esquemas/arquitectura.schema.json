@@ -31,7 +31,7 @@
         },
         "requisitos": {
           "items": {
-            "pattern": "^(RF|RNF)-\\d{2,3}$",
+            "pattern": "^(RF|RNF|RS)-\\d{2,3}$",
             "type": "string"
           },
           "maxItems": 100,
@@ -147,7 +147,7 @@
         "requisitos": {
           "description": "Ids de los requisitos que cubre",
           "items": {
-            "pattern": "^(RF|RNF)-\\d{2,3}$",
+            "pattern": "^(RF|RNF|RS)-\\d{2,3}$",
             "type": "string"
           },
           "maxItems": 100,
@@ -225,7 +225,7 @@
     },
     "transversales": {
       "items": {
-        "pattern": "^(RF|RNF)-\\d{2,3}$",
+        "pattern": "^(RF|RNF|RS)-\\d{2,3}$",
         "type": "string"
       },
       "title": "Transversales",

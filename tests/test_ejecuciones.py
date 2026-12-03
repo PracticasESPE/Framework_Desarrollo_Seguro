@@ -154,7 +154,11 @@ def test_la_fase_1_completa_llega_por_sse(entorno):
     assert progresos[-1] == 1.0
 
     resultado = next(e for e in lista if e["tipo"] == "resultado")["resultado"]
-    assert (resultado["funcionales"], resultado["no_funcionales"]) == (2, 0)
+    assert (resultado["funcionales"], resultado["no_funcionales"], resultado["seguridad"]) == (
+        2,
+        0,
+        0,
+    )
     assert resultado["descartadas"] == 1
     assert resultado["etiquetas"] == {"autenticacion": 2}
     assert [r["id"] for r in resultado["requisitos"]] == ["RF-01", "RF-02"]

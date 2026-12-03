@@ -5,12 +5,16 @@ La documentación interactiva está en `/docs` (Swagger UI) y `/redoc`. La API e
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+import ipaddress
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi import Path as ParametroRuta
+from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -26,15 +30,19 @@ from orchestrator.documentos import (
     DocumentoNoEncontrado,
     ErrorDocumento,
     FormatoNoPermitido,
+    NombreNoValido,
+    candado_documentos,
     detectar_formato,
     guardar_documento,
     listar_documentos,
     obtener_documento,
+    renombrar_documento,
 )
 from orchestrator.ejecuciones import (
     ID_EJECUCION,
     CrearContexto,
     DetalleEjecucion,
+    DocumentoEnBorrado,
     Ejecucion,
     EjecucionEnCurso,
     EjecucionTerminada,
@@ -61,6 +69,14 @@ from orchestrator.fases import FASES, Fase
 from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
+from orchestrator.limpieza import (
+    ArchivoEnUso,
+    Carpetas,
+    archivos_del_documento,
+    borrar,
+    espacio_del_documento,
+    generaciones_anteriores,
+)
 from orchestrator.llm import ProveedorLLM, crear_proveedor
 
 DASHBOARD = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
@@ -129,6 +145,40 @@ class Error(BaseModel):
 
 def _error(descripcion: str) -> dict[str, object]:
     return {"model": Error, "description": descripcion}
+
+
+METODOS_QUE_CAMBIAN = {"POST", "PUT", "PATCH", "DELETE"}
+NOMBRES_LOCALES = {"localhost", "127.0.0.1", "::1"}
+
+
+@app.middleware("http")
+async def solo_desde_un_origen_local(
+    request: Request, siguiente: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Frena el DNS rebinding: una web ajena cuyo dominio pasa a resolver a 127.0.0.1 es, para
+    el navegador, el mismo origen, pero su cabecera Origin la delata (CWE-350).
+
+    Sin Origin (la CLI, curl) se acepta; la API escucha solo en local y no tiene autenticación.
+    """
+    origen = request.headers.get("origin")
+    if request.method in METODOS_QUE_CAMBIAN and origen and not _origen_local(origen, request):
+        return JSONResponse(
+            status_code=403, content={"detail": "Petición rechazada: viene de otro sitio web"}
+        )
+    return await siguiente(request)
+
+
+def _origen_local(origen: str, request: Request) -> bool:
+    """Loopback, *.localhost, o la misma IP literal con la que se llamó (con --host 0.0.0.0).
+    Un dominio que no sea localhost nunca vale: es justo lo que usa el DNS rebinding."""
+    nombre = urlsplit(origen).hostname or ""
+    if nombre in NOMBRES_LOCALES or nombre.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(nombre)
+    except ValueError:
+        return False
+    return nombre == urlsplit(f"//{request.headers.get('host', '')}").hostname
 
 
 @app.middleware("http")
@@ -365,6 +415,148 @@ class EstadoDocumento(BaseModel):
     )
 
 
+class SolicitudRenombrar(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: str = Field(
+        min_length=1,
+        max_length=255,
+        description="Nombre nuevo, con la misma extensión: solo se muestra",
+    )
+
+
+@app.patch(
+    "/documentos/{id_documento}",
+    tags=["documentos"],
+    summary="Cambiar el nombre que se muestra del documento",
+    responses={
+        404: _error("El documento no existe"),
+        422: _error("El nombre queda vacío o cambia la extensión"),
+    },
+)
+def cambiar_nombre_del_documento(
+    id_documento: IdDocumento, solicitud: SolicitudRenombrar, carpeta: Carpeta
+) -> DocumentoCargado:
+    """Solo cambia la ficha: los archivos en disco conservan el nombre que generó el servidor."""
+    try:
+        return renombrar_documento(carpeta, id_documento, solicitud.nombre)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except NombreNoValido as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+class EspacioDocumento(BaseModel):
+    bytes: int = Field(description="Todo lo del documento: original, fases y generaciones")
+    generaciones: int = Field(description="Veces que se generaron los microservicios")
+    generaciones_anteriores: int = Field(description="Las que ya no se usan: todas menos la última")
+    bytes_anteriores: int
+
+
+class Liberado(BaseModel):
+    bytes_liberados: int
+    borradas: int = Field(default=0, description="Generaciones anteriores borradas")
+
+
+def _carpetas(
+    carpeta: Carpeta,
+    destino: CarpetaRequisitos,
+    destino_arquitectura: CarpetaArquitectura,
+    destino_servicios: CarpetaServicios,
+) -> Carpetas:
+    return Carpetas(carpeta, destino, destino_arquitectura, destino_servicios)
+
+
+CarpetasSalida = Annotated[Carpetas, Depends(_carpetas)]
+
+
+def _exigir_documento(carpetas: Carpetas, id_documento: str) -> None:
+    try:
+        obtener_documento(carpetas.documentos, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.get(
+    "/documentos/{id_documento}/espacio",
+    tags=["documentos"],
+    summary="Cuánto ocupa en disco lo que generó el documento",
+    responses={404: _error("El documento no existe")},
+)
+def ver_espacio_del_documento(
+    id_documento: IdDocumento, carpetas: CarpetasSalida
+) -> EspacioDocumento:
+    """No cuenta las dependencias compartidas de los servicios: son de todos los documentos."""
+    _exigir_documento(carpetas, id_documento)
+    espacio = espacio_del_documento(carpetas, id_documento)
+    return EspacioDocumento(**vars(espacio))
+
+
+@app.delete(
+    "/documentos/{id_documento}",
+    tags=["documentos"],
+    summary="Borrar el documento y todo lo que generó",
+    responses={
+        404: _error("El documento no existe"),
+        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
+    },
+)
+def borrar_documento(
+    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
+) -> Liberado:
+    """Borra el original, los requisitos, la arquitectura y todas las generaciones de la fase 3.
+
+    No toca la trazabilidad en Neo4j ni las dependencias compartidas de los servicios.
+    """
+    # Bajo el candado: un segundo DELETE simultáneo encuentra el documento ya borrado (404).
+    with candado_documentos, _sin_ejecutar(registro, id_documento) as olvidar:
+        _exigir_documento(carpetas, id_documento)
+        liberados = _borrar(archivos_del_documento(carpetas, id_documento), carpetas)
+        olvidar()
+    return Liberado(bytes_liberados=liberados)
+
+
+@app.delete(
+    "/documentos/{id_documento}/generaciones-anteriores",
+    tags=["documentos"],
+    summary="Borrar las generaciones de la fase 3 que ya no se usan",
+    responses={
+        404: _error("El documento no existe"),
+        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
+    },
+)
+def borrar_generaciones_anteriores(
+    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
+) -> Liberado:
+    """Deja solo la última: es la que usan el estado del documento, el Gate 1 y la reanudación."""
+    with candado_documentos, _sin_ejecutar(registro, id_documento):
+        _exigir_documento(carpetas, id_documento)
+        anteriores = generaciones_anteriores(carpetas.servicios, id_documento)
+        liberados = _borrar(anteriores, carpetas)
+    return Liberado(bytes_liberados=liberados, borradas=len(anteriores))
+
+
+@contextmanager
+def _sin_ejecutar(registro: RegistroEjecuciones, id_documento: str) -> Iterator[Callable[[], None]]:
+    try:
+        with registro.sin_ejecutar(id_documento) as olvidar:
+            yield olvidar
+    except EjecucionEnCurso as error:
+        raise HTTPException(
+            status_code=409,
+            detail="El motor está procesando este documento: espera a que termine o cancélalo",
+        ) from error
+    except DocumentoEnBorrado as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+def _borrar(rutas: list[Path], carpetas: Carpetas) -> int:
+    try:
+        return borrar(rutas, carpetas.papelera)
+    except ArchivoEnUso as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 @app.get(
     "/documentos/{id_documento}/estado",
     tags=["documentos"],
@@ -389,11 +581,12 @@ def ver_estado_del_documento(
     except DocumentoNoEncontrado as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
+    # La fase pedida se sabe desde que se crea; fase_actual solo llega con el primer evento.
     en_curso = {
-        e.fase_actual
+        e.fase or e.fase_actual
         for e in registro.listar()
-        if e.documento == id_documento and not e.terminada and e.fase_actual
-    }
+        if e.documento == id_documento and not e.terminada
+    } - {None}
     fases = [
         _fase_del_documento(1, NOMBRES_FASES[1], en_curso, _detalle_fase1(destino, id_documento)),
         _fase_del_documento(
@@ -608,9 +801,9 @@ def iniciar_ejecucion(
         trabajo = trabajo_fase1(documento, ruta, destino, crear_llm, registrar)
     try:
         ejecucion, al_crear = registro.iniciar(
-            documento.id, trabajo, nombre_documento=documento.nombre
+            documento.id, trabajo, nombre_documento=documento.nombre, fase=solicitud.fase
         )
-    except EjecucionEnCurso as error:
+    except (EjecucionEnCurso, DocumentoEnBorrado) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     respuesta.headers["Location"] = f"/ejecuciones/{ejecucion.id}"
     return al_crear

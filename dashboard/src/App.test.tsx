@@ -5,6 +5,7 @@ import App from './App'
 import type {
   DocumentoCargado,
   Ejecucion,
+  EspacioDocumento,
   EstadoDocumento,
   EstadoFaseDocumento,
   ResultadoGate1,
@@ -348,6 +349,28 @@ interface Simulacion {
   arquitectura?: unknown
   /** Respuesta de POST /documentos (la carga). */
   alCargar?: DocumentoCargado
+  /** GET /documentos/{id}/espacio; por defecto, solo el original. */
+  espacio?: EspacioDocumento
+  /** Lo que responde /espacio después de borrar las generaciones anteriores. */
+  espacioTrasBorrar?: EspacioDocumento
+  /** Respuestas de PATCH /documentos/{id}, DELETE /documentos/{id} y de borrar las anteriores. */
+  alRenombrar?: [unknown, number]
+  alBorrar?: [unknown, number]
+  alBorrarAnteriores?: [unknown, number]
+}
+
+const SOLO_EL_ORIGINAL: EspacioDocumento = {
+  bytes: 40960,
+  generaciones: 0,
+  generaciones_anteriores: 0,
+  bytes_anteriores: 0,
+}
+
+const CON_ANTERIORES: EspacioDocumento = {
+  bytes: 13 * 1024 * 1024,
+  generaciones: 3,
+  generaciones_anteriores: 2,
+  bytes_anteriores: 8 * 1024 * 1024,
 }
 
 function respuesta(cuerpo: unknown, status = 200): Response {
@@ -373,7 +396,13 @@ function simularApi({
   requisitos,
   arquitectura,
   alCargar,
+  espacio = SOLO_EL_ORIGINAL,
+  espacioTrasBorrar,
+  alRenombrar,
+  alBorrar,
+  alBorrarAnteriores,
 }: Simulacion = {}) {
+  let anterioresBorradas = false
   return vi.spyOn(globalThis, 'fetch').mockImplementation((entrada, init) => {
     const ruta = typeof entrada === 'string' ? entrada : ''
     const post = init?.method === 'POST'
@@ -389,6 +418,18 @@ function simularApi({
     if (lanzada) return Promise.resolve(respuesta(...lanzada))
     if (ruta.endsWith('/cancelar') && alCancelar) return Promise.resolve(respuesta(...alCancelar))
     const [, , id, recurso] = ruta.split('/')
+    const metodo = init?.method ?? 'GET'
+    if (metodo === 'PATCH' && id && !recurso && alRenombrar) {
+      return Promise.resolve(respuesta(...alRenombrar))
+    }
+    if (metodo === 'DELETE' && id && !recurso && alBorrar) return Promise.resolve(respuesta(...alBorrar))
+    if (metodo === 'DELETE' && recurso === 'generaciones-anteriores' && alBorrarAnteriores) {
+      anterioresBorradas = alBorrarAnteriores[1] < 300
+      return Promise.resolve(respuesta(...alBorrarAnteriores))
+    }
+    if (recurso === 'espacio') {
+      return Promise.resolve(respuesta(anterioresBorradas ? (espacioTrasBorrar ?? espacio) : espacio))
+    }
     if (recurso === 'estado' && id && estadosFallidos.includes(id)) {
       return Promise.resolve(respuesta({ detail: 'Error interno' }, 500))
     }
@@ -628,7 +669,8 @@ describe('Página del documento', () => {
     simularApi()
     abrir(`${PAGINA}/fase/5`)
     expect(await screen.findByText(/todavía no se lanza desde el dashboard/)).toBeInTheDocument()
-    expect(screen.queryByRole('button')).toBeNull()
+    const panel = screen.getByRole('region', { name: FASES[4].nombre })
+    expect(within(panel).queryByRole('button')).toBeNull()
   })
 
   it('un enlace a un documento que no existe lo dice', async () => {
@@ -742,6 +784,37 @@ describe('Fase 1', () => {
     expect(progreso).toHaveTextContent('tienda.docx')
     expect(pasoDe(1)).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: 'Procesar el documento' })).toBeDisabled()
+  })
+
+  it('al recargar justo después de lanzar la fase 3, la sigue en la fase 3 y no en la 1', async () => {
+    // El motor aún no publicó nada: fase_actual es null, pero sabe qué fase se pidió, y por eso
+    // el estado del documento ya la da en curso (tests/test_gestion_documentos.py).
+    simularApi({
+      estados: { [DOCUMENTO.id]: estado(['completada', 'completada', 'en_curso', 'pendiente']) },
+      ejecuciones: [{ ...EJECUCION, fase: 3, fase_actual: null }],
+    })
+    abrir(PAGINA)
+
+    await fuente()
+    await waitFor(() => expect(pasoDe(3)).toHaveAttribute('aria-current', 'page'))
+    expect(pasoDe(3)).toHaveAccessibleName(/En curso$/)
+    expect(await screen.findByRole('region', { name: 'Progreso de la fase 3' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Progreso de la ejecución' })).toBeNull()
+  })
+
+  it('al recargar sin ejecución en marcha, las fases hechas siguen ahí, leídas del disco', async () => {
+    simularApi({
+      estados: { [DOCUMENTO.id]: CON_FASE2 },
+      ejecuciones: [{ ...EJECUCION_FASE2, estado: 'completada', fin: '2026-11-09T15:20:00Z' }],
+      arquitectura: ARQUITECTURA,
+    })
+    abrir(`${PAGINA}/fase/2`)
+
+    expect(
+      await screen.findByRole('region', { name: 'Análisis y propuesta arquitectónica' }),
+    ).toBeInTheDocument()
+    expect(pasoDe(1)).toHaveAccessibleName(/Hecha$/)
+    expect(pasoDe(2)).toHaveAccessibleName(/Hecha$/)
   })
 
   it('cancela la ejecución en curso', async () => {
@@ -1051,5 +1124,245 @@ describe('Fase 4 (Gate 1)', () => {
     expect(gate1).toHaveTextContent('1 de 2 aprobados')
     expect(pasoDe(4)).toHaveAccessibleName(/Con hallazgos$/)
     expect(screen.getByRole('button', { name: 'Volver a pasar el Gate 1' })).toBeEnabled()
+  })
+})
+
+describe('Gestionar el documento', () => {
+  it('cambia el nombre desde su página y lo actualiza en todas partes', async () => {
+    const fetchSimulado = simularApi({
+      alRenombrar: [{ ...DOCUMENTO, nombre: 'tienda-v2.docx' }, 200],
+    })
+    const { usuario } = abrir(PAGINA)
+
+    await usuario.click(await screen.findByRole('button', { name: 'Cambiar nombre' }))
+    const campo = screen.getByRole('textbox', { name: 'Nombre del documento' })
+    expect(campo).toHaveValue('tienda.docx')
+    expect(campo).toHaveFocus()
+    await usuario.clear(campo)
+    await usuario.type(campo, 'tienda-v2.docx')
+    await usuario.click(screen.getByRole('button', { name: 'Guardar el nombre' }))
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'tienda-v2.docx' }),
+    ).toBeInTheDocument()
+    expect(fetchSimulado).toHaveBeenCalledWith(
+      `/documentos/${DOCUMENTO.id}`,
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ nombre: 'tienda-v2.docx' }) }),
+    )
+    expect(screen.getByRole('navigation', { name: 'Fases de tienda-v2.docx' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cambiar nombre' })).toHaveFocus()
+    await usuario.click(screen.getByRole('link', { name: 'Documentos', current: 'page' }))
+    const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
+    expect(within(lista).getByRole('link', { name: 'tienda-v2.docx' })).toBeInTheDocument()
+  })
+
+  it('si el motor rechaza el nombre lo dice; Escape deja el que tenía', async () => {
+    simularApi({ alRenombrar: [{ detail: 'El nombre tiene que terminar en .docx' }, 422] })
+    const { usuario } = abrir(PAGINA)
+
+    await usuario.click(await screen.findByRole('button', { name: 'Cambiar nombre' }))
+    const campo = screen.getByRole('textbox', { name: 'Nombre del documento' })
+    await usuario.clear(campo)
+    await usuario.type(campo, 'tienda.pdf{Enter}')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('El nombre tiene que terminar en .docx')
+    expect(campo).toHaveAttribute('aria-invalid', 'true')
+    await usuario.keyboard('{Escape}')
+    expect(screen.getByRole('heading', { level: 1, name: 'tienda.docx' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Nombre del documento' })).toBeNull()
+  })
+
+  it('mientras guarda el nombre no se puede cancelar', async () => {
+    const fetchSimulado = simularApi()
+    const responder = fetchSimulado.getMockImplementation()!
+    fetchSimulado.mockImplementation((entrada, init) =>
+      init?.method === 'PATCH' ? new Promise<Response>(() => {}) : responder(entrada, init),
+    )
+    const { usuario } = abrir(PAGINA)
+
+    await usuario.click(await screen.findByRole('button', { name: 'Cambiar nombre' }))
+    await usuario.type(screen.getByRole('textbox', { name: 'Nombre del documento' }), 'x{Enter}')
+
+    expect(await screen.findByRole('button', { name: 'Guardando…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    await usuario.keyboard('{Escape}')
+    expect(screen.getByRole('textbox', { name: 'Nombre del documento' })).toBeInTheDocument()
+  })
+
+  it('dice cuánto ocupa y borra las generaciones anteriores de la fase 3', async () => {
+    const fetchSimulado = simularApi({
+      espacio: CON_ANTERIORES,
+      alBorrarAnteriores: [{ bytes_liberados: 8 * 1024 * 1024, borradas: 2 }, 200],
+      espacioTrasBorrar: { ...SOLO_EL_ORIGINAL, bytes: 6 * 1024 * 1024, generaciones: 1 },
+    })
+    const { usuario } = abrir(PAGINA)
+
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    await waitFor(() => expect(espacio).toHaveTextContent('13.0 MB'))
+    expect(espacio).toHaveTextContent('2 generaciones anteriores de los microservicios ocupan 8.0 MB')
+    await usuario.click(within(espacio).getByRole('button', { name: 'Borrar generaciones anteriores' }))
+
+    expect(fetchSimulado).toHaveBeenCalledWith(
+      `/documentos/${DOCUMENTO.id}/generaciones-anteriores`,
+      { method: 'DELETE' },
+    )
+    expect(await within(espacio).findByRole('status')).toHaveTextContent(
+      'Se borraron 2 generaciones anteriores y se liberaron 8.0 MB.',
+    )
+    // Lo que ocupa ahora lo dice el motor, no una resta en el navegador.
+    await waitFor(() => expect(espacio).toHaveTextContent('6.0 MB'))
+    expect(within(espacio).queryByRole('button', { name: 'Borrar generaciones anteriores' })).toBeNull()
+  })
+
+  it('si no puede borrar las generaciones anteriores lo dice y deja intentarlo de nuevo', async () => {
+    simularApi({
+      espacio: CON_ANTERIORES,
+      alBorrarAnteriores: [{ detail: 'No se pudo mover x: ciérralo si está abierto en otro programa' }, 409],
+    })
+    const { usuario } = abrir(PAGINA)
+
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    const boton = await within(espacio).findByRole('button', { name: 'Borrar generaciones anteriores' })
+    await usuario.click(boton)
+
+    expect(await within(espacio).findByRole('alert')).toHaveTextContent('ciérralo si está abierto')
+    expect(within(espacio).queryByRole('status')).toBeNull()
+    expect(within(espacio).getByRole('button', { name: 'Borrar generaciones anteriores' })).toBeEnabled()
+    expect(espacio).toHaveTextContent('13.0 MB')
+  })
+
+  it('sin generaciones anteriores no ofrece borrarlas', async () => {
+    simularApi()
+    abrir(PAGINA)
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    await waitFor(() => expect(espacio).toHaveTextContent('40.0 KB'))
+    expect(within(espacio).queryByRole('button', { name: 'Borrar generaciones anteriores' })).toBeNull()
+  })
+
+  it('borra el documento solo tras confirmarlo y vuelve a la lista', async () => {
+    const fetchSimulado = simularApi({
+      documentos: [DOCUMENTO, OTRO],
+      espacio: CON_ANTERIORES,
+      alBorrar: [{ bytes_liberados: 13 * 1024 * 1024, borradas: 0 }, 200],
+    })
+    const { usuario } = abrir(PAGINA)
+
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    await usuario.click(within(espacio).getByRole('button', { name: 'Borrar documento' }))
+    const confirmacion = screen.getByRole('region', { name: '¿Borrar tienda.docx?' })
+    expect(within(confirmacion).getByRole('heading', { name: '¿Borrar tienda.docx?' })).toHaveFocus()
+    expect(confirmacion).toHaveTextContent('La trazabilidad registrada en Neo4j se conserva')
+    expect(fetchSimulado).not.toHaveBeenCalledWith(`/documentos/${DOCUMENTO.id}`, { method: 'DELETE' })
+
+    await usuario.click(within(confirmacion).getByRole('button', { name: 'Borrar definitivamente' }))
+
+    expect(fetchSimulado).toHaveBeenCalledWith(`/documentos/${DOCUMENTO.id}`, { method: 'DELETE' })
+    const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
+    expect(window.location.hash).toBe('#/documentos')
+    expect(within(lista).queryByRole('link', { name: 'tienda.docx' })).toBeNull()
+    expect(within(lista).getByRole('link', { name: 'citas.pdf' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Se borró tienda.docx y se liberaron 13.0 MB.',
+    )
+  })
+
+  it('cancelar el borrado no borra nada y devuelve el foco', async () => {
+    const fetchSimulado = simularApi()
+    const { usuario } = abrir(PAGINA)
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    await usuario.click(within(espacio).getByRole('button', { name: 'Borrar documento' }))
+    await usuario.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    expect(screen.queryByRole('region', { name: '¿Borrar tienda.docx?' })).toBeNull()
+    expect(within(espacio).getByRole('button', { name: 'Borrar documento' })).toHaveFocus()
+    expect(fetchSimulado.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+  })
+
+  it('si el motor no puede borrarlo, lo dice y el documento sigue', async () => {
+    simularApi({
+      alBorrar: [{ detail: 'No se pudo mover 0-usuarios: ciérralo si está abierto en otro programa' }, 409],
+    })
+    const { usuario } = abrir(PAGINA)
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    await usuario.click(within(espacio).getByRole('button', { name: 'Borrar documento' }))
+    await usuario.click(screen.getByRole('button', { name: 'Borrar definitivamente' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('ciérralo si está abierto')
+    expect(window.location.hash).toBe(PAGINA)
+    expect(screen.getByRole('heading', { level: 1, name: 'tienda.docx' })).toBeInTheDocument()
+  })
+
+  it('mientras el motor procesa el documento no deja borrar nada', async () => {
+    simularApi({ espacio: CON_ANTERIORES, ejecuciones: [{ ...EJECUCION, fase: 1 }] })
+    abrir(PAGINA)
+    await fuente()
+    const espacio = await screen.findByRole('region', { name: 'Espacio en disco' })
+    await waitFor(() =>
+      expect(within(espacio).getByRole('button', { name: 'Borrar documento' })).toBeDisabled(),
+    )
+    expect(within(espacio).getByRole('button', { name: 'Borrar generaciones anteriores' })).toBeDisabled()
+    expect(espacio).toHaveTextContent('mientras el motor lo procesa')
+  })
+})
+
+describe('Requisitos de seguridad', () => {
+  const CON_SEGURIDAD: ResumenFase1 = {
+    ...RESUMEN,
+    funcionales: 1,
+    no_funcionales: 0,
+    seguridad: 1,
+    requisitos: [
+      ...RESUMEN.requisitos,
+      {
+        id: 'RS-01',
+        tipo: 'seguridad',
+        texto: 'Las contraseñas se guardan con un algoritmo de hash robusto.',
+        ubicacion: '5.1',
+        actor: 'sistema',
+        accion: 'guardar contraseñas con hash',
+        entidades: [],
+        servicio_sugerido: 'transversal',
+        etiquetas: ['hash_password'],
+      },
+    ],
+  }
+
+  it('la fase 1 separa los requisitos de seguridad de los funcionales y no funcionales', async () => {
+    simularApi({ alIniciar: { 1: [EJECUCION, 201] } })
+    const { usuario } = abrir(PAGINA)
+    await usuario.click(await screen.findByRole('button', { name: 'Procesar el documento' }))
+    const eventos = await fuente()
+    eventos.emitir(evento({ tipo: 'fase', fase: 1, estado: 'en_curso', mensaje: 'Adquisición' }))
+    eventos.emitir(evento({ tipo: 'resultado', fase: 1, progreso: 1, resultado: CON_SEGURIDAD }))
+    eventos.emitir(evento({ tipo: 'fin', estado: 'completada', mensaje: 'Ejecución completada' }))
+
+    const requisitos = await screen.findByRole('region', { name: 'Requisitos identificados' })
+    expect(within(requisitos).getByText('De seguridad').nextElementSibling).toHaveTextContent('1')
+    const fila = within(requisitos).getByRole('row', { name: /RS-01/ })
+    expect(within(fila).getByText('RS-01')).toHaveAttribute('title', 'Requisito de seguridad')
+  })
+
+  it('un documento procesado antes de que existieran avisa de que hay que volver a procesarlo', async () => {
+    simularApi({
+      estados: { [DOCUMENTO.id]: CON_FASE1 },
+      requisitos: { version_esquema: '1.0', requisitos: RESUMEN.requisitos },
+    })
+    abrir(`${PAGINA}/fase/1`)
+    const requisitos = await screen.findByRole('region', { name: 'Requisitos identificados' })
+    expect(requisitos).toHaveTextContent(
+      'Se procesó antes de que la fase 1 separara los requisitos de seguridad',
+    )
+    expect(within(requisitos).queryByText('De seguridad')).toBeNull()
+  })
+
+  it('con el esquema actual cuenta los de seguridad leídos del disco', async () => {
+    simularApi({
+      estados: { [DOCUMENTO.id]: CON_FASE1 },
+      requisitos: { version_esquema: '1.1', requisitos: CON_SEGURIDAD.requisitos },
+    })
+    abrir(`${PAGINA}/fase/1`)
+    const requisitos = await screen.findByRole('region', { name: 'Requisitos identificados' })
+    expect(within(requisitos).getByText('De seguridad').nextElementSibling).toHaveTextContent('1')
+    expect(requisitos).not.toHaveTextContent('Se procesó antes')
   })
 })

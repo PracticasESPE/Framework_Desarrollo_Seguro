@@ -12,10 +12,12 @@ const POR_TANDA = 20
 interface Props {
   documentos: DocumentoCargado[]
   version: string
+  /** Qué se acaba de borrar, para confirmarlo al volver a la lista. */
+  aviso?: string | null
 }
 
 /** Todos los documentos cargados, con en qué fase va cada uno; cada nombre abre su página. */
-export function Documentos({ documentos, version }: Props) {
+export function Documentos({ documentos, version, aviso = null }: Props) {
   const [cantidad, setCantidad] = useState(POR_TANDA)
   // Memorizado: una lista nueva en cada render volvería a pedir los estados sin parar.
   const visibles = useMemo(() => documentos.slice(0, cantidad), [documentos, cantidad])
@@ -31,6 +33,11 @@ export function Documentos({ documentos, version }: Props) {
           Subir un documento
         </a>
       </div>
+      {aviso && (
+        <p className="aviso aviso--ok" role="status">
+          {aviso}
+        </p>
+      )}
       {documentos.length === 0 ? (
         <p className="vacio">
           Todavía no se ha cargado ningún documento. Sube el primero desde el inicio.

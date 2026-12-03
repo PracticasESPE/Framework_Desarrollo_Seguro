@@ -20,14 +20,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from orchestrator.ingest.requisito import DocumentoOrigen, Etiqueta
+from orchestrator.ingest.requisito import DocumentoOrigen, Etiqueta, IdRequisito
 
 VERSION_ESQUEMA = "1.0"
 
 _ESTRICTO = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 NombreServicio = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
-IdRequisito = Annotated[str, StringConstraints(pattern=r"^(RF|RNF)-\d{2,3}$")]
 IdDecision = Annotated[str, StringConstraints(pattern=r"^D-\d{2}$")]
 Nombre = Annotated[str, StringConstraints(min_length=2, max_length=60)]
 Frase = Annotated[str, StringConstraints(min_length=10, max_length=600)]

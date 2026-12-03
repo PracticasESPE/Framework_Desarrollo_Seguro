@@ -33,7 +33,8 @@ import re
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
@@ -69,6 +70,7 @@ class ResumenFase1(BaseModel):
     archivo: str = Field(description="Nombre del modelo_requisitos.json guardado")
     funcionales: int
     no_funcionales: int
+    seguridad: int = Field(default=0, description="Requisitos de seguridad (RS-NN)")
     descartadas: int = Field(description="Unidades del documento que no son requisitos")
     etiquetas: dict[str, int] = Field(description="Etiquetas de seguridad y cuántas veces salen")
     requisitos: list[Requisito]
@@ -180,6 +182,11 @@ class EstadoEjecucion(BaseModel):
     documento: str = Field(description="Id del documento procesado")
     nombre_documento: str = Field(description="Nombre original del documento; solo se muestra")
     estado: Estado
+    fase: int | None = Field(
+        default=None,
+        description="Fase que se pidió al lanzarla; se conoce desde la creación, antes de que el "
+        "motor publique nada (fase_actual sigue en null hasta entonces)",
+    )
     fase_actual: int | None = Field(description="Última fase que empezó")
     progreso: float | None = Field(description="Avance de la fase actual, de 0 a 1")
     mensaje: str | None = Field(description="Último evento: lo que está haciendo o cómo terminó")
@@ -214,6 +221,13 @@ class EjecucionEnCurso(Exception):
         self.id_ejecucion = id_ejecucion
 
 
+class DocumentoEnBorrado(Exception):
+    """Se pidió procesar un documento mientras se borra lo que generó."""
+
+    def __init__(self) -> None:
+        super().__init__("Se está borrando este documento: espera a que termine")
+
+
 class EjecucionTerminada(Exception):
     """Se pidió cancelar una ejecución que ya había terminado."""
 
@@ -227,10 +241,11 @@ class ErrorFase(Exception):
 
 
 class Ejecucion:
-    def __init__(self, documento: str, nombre_documento: str = "") -> None:
+    def __init__(self, documento: str, nombre_documento: str = "", fase: int | None = None) -> None:
         self.id = uuid.uuid4().hex
         self.documento = documento
         self.nombre_documento = nombre_documento or documento
+        self.fase = fase
         self.estado: Estado = "en_curso"
         self.inicio = datetime.now(UTC)
         self.fin: datetime | None = None
@@ -299,6 +314,7 @@ class Ejecucion:
             documento=self.documento,
             nombre_documento=self.nombre_documento,
             estado=self.estado,
+            fase=self.fase,
             fase_actual=self.fase_actual,
             progreso=progreso,
             mensaje=ultimo.mensaje if ultimo else None,
@@ -362,18 +378,25 @@ class RegistroEjecuciones:
     def __init__(self, maximo: int = MAX_GUARDADAS) -> None:
         self._maximo = maximo
         self._ejecuciones: dict[str, Ejecucion] = {}
+        self._reservados: set[str] = set()  # documentos que se están borrando
         self._candado = threading.Lock()
 
     def iniciar(
-        self, documento: str, trabajo: Trabajo, nombre_documento: str = ""
+        self,
+        documento: str,
+        trabajo: Trabajo,
+        nombre_documento: str = "",
+        fase: int | None = None,
     ) -> tuple[Ejecucion, EstadoEjecucion]:
         """Arranca el trabajo en un hilo. Devuelve la ejecución y su estado al crearla, tomado
         antes de arrancar: un trabajo que termina al instante no cambia lo que se responde."""
         with self._candado:
+            if documento in self._reservados:
+                raise DocumentoEnBorrado()
             for anterior in self._ejecuciones.values():
                 if not anterior.terminada:
                     raise EjecucionEnCurso(anterior.id)
-            ejecucion = Ejecucion(documento, nombre_documento)
+            ejecucion = Ejecucion(documento, nombre_documento, fase)
             self._ejecuciones[ejecucion.id] = ejecucion
             self._recortar()
         al_crear = ejecucion.resumen()
@@ -392,6 +415,36 @@ class RegistroEjecuciones:
         """De la más reciente a la más antigua."""
         with self._candado:
             return list(reversed(self._ejecuciones.values()))
+
+    @contextmanager
+    def sin_ejecutar(self, documento: str) -> Iterator[Callable[[], None]]:
+        """Para borrar lo del documento: falla si el motor lo está procesando y, mientras dura,
+        reserva el documento para que no arranque ninguna ejecución suya. El candado solo se
+        toma para reservar y liberar: mover archivos no bloquea al resto del motor.
+
+        Da una función que olvida sus ejecuciones terminadas."""
+        with self._candado:
+            self._exigir_libre(documento)
+            self._reservados.add(documento)
+        try:
+            yield lambda: self._olvidar(documento)
+        finally:
+            with self._candado:
+                self._reservados.discard(documento)
+
+    def _exigir_libre(self, documento: str) -> None:
+        if documento in self._reservados:
+            raise DocumentoEnBorrado()
+        for ejecucion in self._ejecuciones.values():
+            if ejecucion.documento == documento and not ejecucion.terminada:
+                raise EjecucionEnCurso(ejecucion.id)
+
+    def _olvidar(self, documento: str) -> None:
+        with self._candado:
+            for id_ejecucion in [
+                i for i, e in self._ejecuciones.items() if e.documento == documento
+            ]:
+                del self._ejecuciones[id_ejecucion]
 
     def _recortar(self) -> None:
         terminadas = [e.id for e in self._ejecuciones.values() if e.terminada]
@@ -519,6 +572,7 @@ def trabajo_fase1(
             archivo=archivo.name,
             funcionales=tipos["funcional"],
             no_funcionales=tipos["no_funcional"],
+            seguridad=tipos["seguridad"],
             descartadas=sum(1 for _, c in pares if not c.es_requisito),
             etiquetas=dict(etiquetas.most_common()),
             requisitos=requisitos,
@@ -527,7 +581,7 @@ def trabajo_fase1(
         ejecucion.publicar(
             "resultado",
             f"{len(requisitos)} requisitos identificados ({resumen.funcionales} funcionales, "
-            f"{resumen.no_funcionales} no funcionales)",
+            f"{resumen.no_funcionales} no funcionales, {resumen.seguridad} de seguridad)",
             fase=1,
             progreso=1.0,
             resultado=resumen,

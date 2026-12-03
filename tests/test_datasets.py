@@ -16,7 +16,7 @@ DATASETS = Path(__file__).resolve().parent.parent / "evaluation" / "datasets"
 VOCABULARIO = yaml.safe_load((DATASETS / "vocabulario.yaml").read_text(encoding="utf-8"))
 DOCUMENTOS = sorted(p.parent for p in DATASETS.glob("*/referencia.yaml"))
 FORMATOS = ("requisitos.md", "requisitos.txt", "requisitos.docx", "requisitos.pdf")
-TIPO_POR_PREFIJO = {"RF": "funcional", "RNF": "no_funcional"}
+TIPO_POR_PREFIJO = {"RF": "funcional", "RNF": "no_funcional", "RS": "seguridad"}
 
 
 def _normalizar(texto: str) -> str:

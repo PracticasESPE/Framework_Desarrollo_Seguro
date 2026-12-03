@@ -212,7 +212,7 @@ def test_comando_clasificar_guarda_el_modelo(tmp_path, monkeypatch):
     )
 
     assert resultado.exit_code == 0, resultado.output
-    assert "Requisitos: 3 (funcionales: 3, no funcionales: 0)" in resultado.output
+    assert "Requisitos: 3 (funcionales: 3, no funcionales: 0, de seguridad: 0)" in resultado.output
     modelo = ModeloRequisitos.model_validate_json(
         (tmp_path / "requisitos-md.modelo_requisitos.json").read_bytes()
     )
@@ -261,6 +261,24 @@ def test_evaluar_el_modelo_perfecto():
     assert resultado.falsos_positivos == 0
     assert resultado.acierto_tipo == 1.0
     assert resultado.etiquetas_f1 == 1.0
+
+
+def test_un_requisito_de_seguridad_acierta_donde_la_referencia_dice_no_funcional():
+    """Las referencias se escribieron con dos tipos; la seguridad es una cualidad no funcional."""
+    modelo = _modelo_desde_la_referencia(DOCUMENTO_1)
+    requisitos = [
+        r.model_copy(update={"tipo": "seguridad", "id": r.id.replace("RNF-", "RS-")})
+        if r.tipo == "no_funcional"
+        else r
+        for r in modelo.requisitos
+    ]
+    resultado = evaluar(modelo.model_copy(update={"requisitos": requisitos}), DOCUMENTO_1)
+    assert resultado.acierto_tipo == 1.0
+    # Al revés no: un funcional clasificado como de seguridad sigue siendo un error.
+    primero, *resto = modelo.requisitos
+    error = primero.model_copy(update={"tipo": "seguridad", "id": "RS-90"})
+    resultado = evaluar(modelo.model_copy(update={"requisitos": [error, *resto]}), DOCUMENTO_1)
+    assert resultado.tipo_correcto == resultado.encontrados - 1
 
 
 def test_evaluar_cuenta_errores(tmp_path):

@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
+import threading
 import uuid
 import zipfile
 from datetime import UTC, datetime
@@ -53,6 +55,10 @@ class DocumentoDemasiadoGrande(ErrorDocumento):
 
 
 class ContenidoNoValido(ErrorDocumento):
+    pass
+
+
+class NombreNoValido(ErrorDocumento):
     pass
 
 
@@ -159,8 +165,8 @@ def listar_documentos(carpeta: Path) -> list[DocumentoCargado]:
     for ficha in carpeta.glob("*.json"):
         try:
             documentos.append(DocumentoCargado.model_validate_json(ficha.read_bytes()))
-        except ValidationError:
-            continue
+        except (ValidationError, OSError):
+            continue  # una ficha rota, o que se está borrando en este momento
     return sorted(documentos, key=lambda documento: documento.fecha, reverse=True)
 
 
@@ -182,3 +188,26 @@ def obtener_documento(carpeta: Path, id_documento: str) -> tuple[DocumentoCargad
     if ficha.id != id_documento or not ruta.is_file():
         raise DocumentoNoEncontrado(f"No existe el documento {id_documento}")
     return ficha, ruta
+
+
+# Cambiar el nombre y borrar no pueden cruzarse: un cambio de nombre tras un borrado dejaría una
+# ficha sin documento.
+candado_documentos = threading.Lock()
+
+
+def renombrar_documento(carpeta: Path, id_documento: str, nombre: str) -> DocumentoCargado:
+    """Cambia el nombre que se muestra. Solo cambia la ficha: los archivos conservan el nombre que
+    generó el servidor. El formato sale de la extensión, así que la extensión no puede cambiar."""
+    with candado_documentos:
+        documento, _ = obtener_documento(carpeta, id_documento)
+        limpio = nombre_visible(nombre)
+        if not limpio:
+            raise NombreNoValido("El nombre no puede quedar vacío")
+        if FORMATOS.get(Path(limpio).suffix.lower()) != documento.formato:
+            raise NombreNoValido(f"El nombre tiene que terminar en .{documento.formato}")
+        renombrado = documento.model_copy(update={"nombre": limpio})
+        ficha = carpeta / f"{id_documento}.json"
+        temporal = ficha.with_name(f"{ficha.name}.tmp")
+        temporal.write_text(renombrado.model_dump_json(), encoding="utf-8")
+        os.replace(temporal, ficha)  # nadie lee nunca una ficha a medio escribir
+        return renombrado

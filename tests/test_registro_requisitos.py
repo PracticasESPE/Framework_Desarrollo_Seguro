@@ -160,7 +160,10 @@ def test_cli_registrar_crea_la_ejecucion_y_la_deja_para_el_pipeline(
     resultado = runner.invoke(app, ["requisitos", "registrar", str(archivo_modelo)])
 
     assert resultado.exit_code == 0, resultado.output
-    assert "Requisitos registrados: 3 (funcionales: 2, no funcionales: 1)" in resultado.output
+    assert (
+        "Requisitos registrados: 3 (funcionales: 2, no funcionales: 1, de seguridad: 0)"
+        in resultado.output
+    )
     _, parametros, _ = driver.consulta_con("CREATE (e:Ejecucion")
     assert parametros["documento"] == "requisitos.pdf"
     pipeline = json.loads((tmp_path / "salida" / "gates" / "ejecucion.json").read_text("utf-8"))
