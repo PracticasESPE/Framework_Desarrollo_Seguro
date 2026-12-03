@@ -53,6 +53,12 @@ def _proporcion(parte: int, total: int) -> float:
     return round(parte / total, 3) if total else 0.0
 
 
+def _tipo_comparable(tipo: str) -> str:
+    """Las referencias se escribieron con dos tipos (funcional y no funcional). Los requisitos de
+    seguridad, que la fase 1 separa desde el esquema 1.1, son una cualidad no funcional."""
+    return "no_funcional" if tipo == "seguridad" else tipo
+
+
 def evaluar(modelo: ModeloRequisitos, carpeta: Path) -> Resultado:
     referencia = yaml.safe_load((carpeta / "referencia.yaml").read_text(encoding="utf-8"))
     esperados = referencia["requisitos"]
@@ -73,7 +79,7 @@ def evaluar(modelo: ModeloRequisitos, carpeta: Path) -> Resultado:
             fn += len(etiquetas_esperadas)
             continue
         usados.add(candidato.id)
-        if candidato.tipo == esperado["tipo"]:
+        if _tipo_comparable(candidato.tipo) == esperado["tipo"]:
             tipo_ok += 1
         else:
             tipo_mal.append(f"{esperado['id']}: {candidato.tipo} (esperado {esperado['tipo']})")

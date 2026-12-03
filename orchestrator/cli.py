@@ -677,6 +677,72 @@ def gates_decidir(
         raise typer.Exit(1)
 
 
+@gates_app.command("servicios")
+def gates_servicios(
+    sarif: Annotated[
+        Path | None,
+        typer.Option(
+            "--sarif",
+            help="Carpeta con una subcarpeta de SARIF por servicio (scripts/gate1-servicios.sh).",
+        ),
+    ] = None,
+    bloquear: Annotated[
+        bool,
+        typer.Option(
+            "--bloquear/--no-bloquear",
+            help="Terminar con código 1 si se rechaza algún servicio.",
+        ),
+    ] = True,
+    carpeta_salida: Annotated[
+        Path | None,
+        typer.Option(
+            "--salida", help="Carpeta de resultados del pipeline; por defecto la configurada."
+        ),
+    ] = None,
+) -> None:
+    """Decisión OPA del Gate 1 sobre cada servicio generado, con la política del Gate 1."""
+    from orchestrator.gates.decision import ErrorDecision
+    from orchestrator.gates.fase4 import publicar_resumen_en_actions
+    from orchestrator.gates.servicios import decidir_servicios, resumen_markdown
+
+    salida = carpeta_salida or obtener_configuracion().directorio_salida
+    carpeta = sarif or salida / "security" / "sarif" / "servicios"
+    if not carpeta.is_dir() or not any(p.is_dir() for p in carpeta.iterdir()):
+        typer.echo(
+            f"Error: no hay SARIF de servicios en {carpeta.as_posix()}; "
+            "ejecuta antes scripts/gate1-servicios.sh",
+            err=True,
+        )
+        raise typer.Exit(1)
+    try:
+        decisiones = decidir_servicios(carpeta, salida)
+    except ErrorDecision as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    for d in decisiones:
+        estado = "APROBADO" if d.decision.aprobado else "RECHAZADO"
+        typer.echo(f"Gate 1 de {d.servicio}: {estado}")
+        typer.echo(f"  {d.decision.justificacion}")
+        for criterio in d.decision.criterios:
+            marca = "cumple   " if criterio.cumple else "NO cumple"
+            typer.echo(f"  [{marca}] {criterio.regla}: {criterio.detalle}")
+        for bloqueante in d.decision.bloqueantes:
+            typer.echo(f"  Bloqueante {bloqueante.regla}: {bloqueante.motivo}")
+        if d.decision.advertencias:
+            typer.echo(f"  Advertencias (no bloquean): {len(d.decision.advertencias)}")
+        typer.echo(f"  Decisión guardada en {d.destino.as_posix()}")
+    resumen = resumen_markdown(decisiones)
+    publicar_resumen_en_actions(resumen)
+    rechazados = [d.servicio for d in decisiones if not d.decision.aprobado]
+    typer.echo(
+        f"{len(decisiones) - len(rechazados)} de {len(decisiones)} servicios aprobados"
+        + (f"; rechazados: {', '.join(rechazados)}" if rechazados else "")
+    )
+    if rechazados and bloquear:
+        raise typer.Exit(1)
+
+
 @gates_app.command("listar")
 def gates_listar(
     ejecucion: Annotated[
@@ -891,7 +957,13 @@ def requisitos_clasificar(
         segmentar,
     )
     from orchestrator.ingest.clasificacion import clasificar_unidades
-    from orchestrator.llm import ErrorLLM, ProveedorEnCadena, crear_proveedor, describir_uso
+    from orchestrator.llm import (
+        ErrorLLM,
+        ProveedorEnCadena,
+        crear_proveedor,
+        describir_uso,
+        registrar_uso,
+    )
 
     extraido, base = _extraer_documento(ruta, documento)
     unidades = segmentar(extraido.markdown)
@@ -904,6 +976,7 @@ def requisitos_clasificar(
         typer.echo(f"  Límite de uso del LLM: se reintenta en {segundos:.0f} s")
         time.sleep(segundos)
 
+    llm = None
     try:
         llm = crear_proveedor(proveedor)
         if isinstance(llm, ProveedorEnCadena):
@@ -917,6 +990,8 @@ def requisitos_clasificar(
         )
     except (ErrorLLM, ValueError) as error:
         typer.echo(f"Error: {error}", err=True)
+        if llm is not None:
+            registrar_uso(llm, "clasificar")
         raise typer.Exit(1) from error
 
     archivo = _carpeta_requisitos(destino) / f"{base}.modelo_requisitos.json"
@@ -927,9 +1002,11 @@ def requisitos_clasificar(
     descartadas = sum(1 for _, c in pares if not c.es_requisito)
     typer.echo(f"Proveedor: {getattr(llm, 'nombre', proveedor)}")
     typer.echo(f"Uso del LLM: {describir_uso(llm)}")
+    registrar_uso(llm, "clasificar")
     typer.echo(
         f"Requisitos: {len(modelo.requisitos)} (funcionales: {tipos['funcional']}, "
-        f"no funcionales: {tipos['no_funcional']}); unidades descartadas: {descartadas}"
+        f"no funcionales: {tipos['no_funcional']}, de seguridad: {tipos['seguridad']}); "
+        f"unidades descartadas: {descartadas}"
     )
     typer.echo(
         "Etiquetas de seguridad: "
@@ -1005,7 +1082,7 @@ def requisitos_registrar(
     typer.echo(f"Documento: {datos.documento.nombre}")
     typer.echo(
         f"Requisitos registrados: {registrados} (funcionales: {tipos['funcional']}, "
-        f"no funcionales: {tipos['no_funcional']})"
+        f"no funcionales: {tipos['no_funcional']}, de seguridad: {tipos['seguridad']})"
     )
 
 
@@ -1072,7 +1149,7 @@ def llm_estado() -> None:
     """Muestra el proveedor principal, el respaldo, las claves definidas y la caché."""
     from orchestrator.llm import ErrorLLM
     from orchestrator.llm.cache import estadisticas
-    from orchestrator.llm.fabrica import nombres_de_respaldo
+    from orchestrator.llm.fabrica import claves_de, nombres_de_respaldo
 
     config = obtener_configuracion()
     principal = _proveedor_principal(config)
@@ -1081,19 +1158,19 @@ def llm_estado() -> None:
     except ErrorLLM as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    claves = {
-        "groq": config.groq_api_key,
-        "gemini": config.gemini_api_key,
-        "claude": config.anthropic_api_key,
-    }
     typer.echo(f"Proveedor principal: {principal}")
     typer.echo(f"Respaldo: {', '.join(respaldo) or 'ninguno (LLM_RESPALDO vacío)'}")
     for nombre in [principal, *respaldo]:
         if nombre == "ollama":
             typer.echo(f"  {nombre}: servidor local en {config.ollama_host}")
         else:
-            definida = claves.get(nombre) is not None
-            typer.echo(f"  {nombre}: clave {'definida' if definida else 'NO definida'}")
+            cuantas = len(claves_de(config, nombre))
+            estado = "definida" if cuantas else "NO definida"
+            if cuantas > 1:
+                estado += f" ({cuantas} claves: se prueban en orden)"
+            if not cuantas and nombre != principal:
+                estado += " (no entra en la cadena)"
+            typer.echo(f"  {nombre}: clave {estado}")
     typer.echo(
         f"Esfuerzo de razonamiento (Groq): {config.llm_esfuerzo_razonamiento or 'el de Groq'}"
     )
@@ -1116,7 +1193,7 @@ def llm_probar() -> None:
     from pydantic import BaseModel
 
     from orchestrator.llm import ErrorLimiteLLM, ErrorLLM, crear_adaptador, describir_uso
-    from orchestrator.llm.fabrica import nombres_de_respaldo
+    from orchestrator.llm.fabrica import claves_de, nombres_de_respaldo
 
     class Saludo(BaseModel):
         respuesta: str
@@ -1129,20 +1206,31 @@ def llm_probar() -> None:
     except ErrorLLM as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
-    for nombre in [principal, *respaldo]:
-        try:
-            proveedor = crear_adaptador(nombre, config, modelos_configurados=nombre == principal)
-            proveedor.generar_estructurado(
-                'Responde con el JSON {"respuesta": "ok"}.', Saludo, nivel="rapido"
+    # Cada clave se prueba por separado: así se ve cuál de las dos falla.
+    for proveedor_probado in [principal, *respaldo]:
+        claves = max(len(claves_de(config, proveedor_probado)), 1)
+        for indice in range(claves):
+            nombre = (
+                proveedor_probado if claves == 1 else f"{proveedor_probado} (clave {indice + 1})"
             )
-        except ErrorLimiteLLM as error:
-            fallos += 1
-            typer.echo(f"  {nombre}: sin cuota ahora mismo ({error})")
-        except ErrorLLM as error:
-            fallos += 1
-            typer.echo(f"  {nombre}: no responde ({error})")
-        else:
-            typer.echo(f"  {nombre}: responde ({describir_uso(proveedor)})")
+            try:
+                proveedor = crear_adaptador(
+                    proveedor_probado,
+                    config,
+                    modelos_configurados=proveedor_probado == principal,
+                    indice_clave=indice,
+                )
+                proveedor.generar_estructurado(
+                    'Responde con el JSON {"respuesta": "ok"}.', Saludo, nivel="rapido"
+                )
+            except ErrorLimiteLLM as error:
+                fallos += 1
+                typer.echo(f"  {nombre}: sin cuota ahora mismo ({error})")
+            except ErrorLLM as error:
+                fallos += 1
+                typer.echo(f"  {nombre}: no responde ({error})")
+            else:
+                typer.echo(f"  {nombre}: responde ({describir_uso(proveedor)})")
     if fallos:
         raise typer.Exit(1)
 
@@ -1218,7 +1306,7 @@ def arquitectura_proponer(
         proponer_arquitectura,
     )
     from orchestrator.ingest import ModeloRequisitos
-    from orchestrator.llm import ErrorLLM, crear_proveedor
+    from orchestrator.llm import ErrorLLM, crear_proveedor, describir_uso, registrar_uso
     from orchestrator.opa import ErrorOPA
 
     if nivel not in ("razonamiento", "rapido"):
@@ -1255,6 +1343,7 @@ def arquitectura_proponer(
 
     typer.echo(f"Documento: {datos.documento.nombre}, {len(datos.requisitos)} requisitos")
     typer.echo(f"Ciclo LLM ↔ OPA (máximo {intentos} intentos):")
+    llm = None
     try:
         llm = crear_proveedor(proveedor)
         resultado = ciclo_llm_opa(
@@ -1269,6 +1358,11 @@ def arquitectura_proponer(
     except (ErrorLLM, ErrorOPA, ValueError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
+    finally:
+        # También si falla: las llamadas ya hechas gastaron cuota.
+        if llm is not None:
+            typer.echo(f"Uso del LLM: {describir_uso(llm)}")
+            registrar_uso(llm, "proponer")
 
     base = modelo.name.removesuffix(".json").removesuffix(".modelo_requisitos") or "documento"
     carpeta = destino or obtener_configuracion().directorio_salida / "arquitectura"
@@ -1388,7 +1482,7 @@ def arquitectura_adr(
     from orchestrator.architecture import Arquitectura, validar_arquitectura
     from orchestrator.architecture.adr import ErrorADR, construir_adrs, escribir_adrs, redactar
     from orchestrator.ingest import ModeloRequisitos
-    from orchestrator.llm import ErrorLLM, crear_proveedor, describir_uso
+    from orchestrator.llm import ErrorLLM, crear_proveedor, describir_uso, registrar_uso
     from orchestrator.opa import ErrorOPA
 
     try:
@@ -1443,6 +1537,7 @@ def arquitectura_adr(
 
     if llm is not None:
         typer.echo(f"Uso del LLM: {describir_uso(llm)}")
+        registrar_uso(llm, "adr")
     typer.echo(f"{len(adrs)} ADR y el índice README.md escritos en {destino.as_posix()}")
     for archivo in escritos:
         typer.echo(f"  {archivo.name}")
@@ -1559,8 +1654,14 @@ def servicio_generar(
         ),
     ] = None,
 ) -> None:
-    """Genera módulo, entidades Prisma y DTO de un servicio con templates/microservicio_nestjs."""
-    from orchestrator.generation import ErrorPlantilla, generar_servicio, leer_especificacion
+    """Genera un servicio con templates/microservicio_nestjs y valida su estructura."""
+    from orchestrator.generation import (
+        ErrorPlantilla,
+        arbol,
+        generar_servicio,
+        leer_especificacion,
+        validar_estructura,
+    )
 
     if not especificacion.is_file():
         raise typer.BadParameter(
@@ -1574,14 +1675,630 @@ def servicio_generar(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
 
-    archivos = sorted(p for p in generado.rglob("*") if p.is_file())
+    resultado = validar_estructura(generado, datos)
     typer.echo(f"Servicio {datos['servicio']} generado en {generado.as_posix()}")
-    for archivo in archivos:
-        typer.echo(f"  {archivo.relative_to(generado).as_posix()}")
+    typer.echo(arbol(resultado.archivos, generado.name))
+    typer.echo(f"Estructura validada; rutas: {', '.join(resultado.rutas)}")
     typer.echo(
-        "Para compilarlo: npm install, npm run prisma:generate y npm run typecheck "
-        "(ver el README.md del servicio)."
+        "Para compilarlo y probarlo: npm ci, npm run prisma:generate, npm run typecheck y "
+        "npm test (ver el README.md del servicio)."
     )
+
+
+@servicio_app.command("sistema")
+def servicio_sistema(
+    arquitectura: Annotated[
+        Path, typer.Argument(help="arquitectura.json aprobada por «arquitectura proponer».")
+    ],
+    requisitos: Annotated[
+        Path, typer.Option("--requisitos", help="modelo_requisitos.json del que salió.")
+    ],
+    destino: Annotated[
+        Path | None,
+        typer.Option(
+            "--destino",
+            help="Carpeta nueva para los servicios; por defecto salida/servicios/<nombre>-<fecha>.",
+        ),
+    ] = None,
+    compilar_servicios: Annotated[
+        bool,
+        typer.Option(
+            "--compilar/--sin-compilar",
+            help="Instalar las dependencias, compilar con tsc y ejecutar las pruebas con Jest.",
+        ),
+    ] = True,
+    con_logica: Annotated[
+        bool, typer.Option("--logica/--sin-logica", help="Pedir al LLM la lógica de negocio.")
+    ] = True,
+    con_pruebas: Annotated[
+        bool, typer.Option("--pruebas/--sin-pruebas", help="Pedir al LLM las pruebas Jest.")
+    ] = True,
+    graphrag: Annotated[
+        bool,
+        typer.Option("--graphrag/--sin-graphrag", help="Contexto de seguridad desde Neo4j."),
+    ] = True,
+    proveedor: Annotated[
+        str | None,
+        typer.Option("--proveedor", help="Proveedor de LLM; por defecto LLM_PROVIDER."),
+    ] = None,
+    nivel_pruebas: Annotated[
+        str | None,
+        typer.Option(
+            "--nivel-pruebas",
+            help="Modelo de las pruebas Jest: razonamiento o rapido (gasta menos cuota); por "
+            "defecto LLM_NIVEL_PRUEBAS.",
+        ),
+    ] = None,
+    reanudar: Annotated[
+        bool,
+        typer.Option(
+            "--reanudar",
+            help="Continuar en la carpeta de --destino: conserva los servicios completos de su "
+            "sistema.json y genera los demás (p. ej. tras agotar el límite de uso del LLM).",
+        ),
+    ] = False,
+) -> None:
+    """Fase 3 completa: un microservicio por cada servicio de la arquitectura."""
+    from datetime import UTC, datetime
+
+    from pydantic import ValidationError
+
+    from orchestrator.architecture import Arquitectura
+    from orchestrator.ejecuciones import contexto_graphrag_en_neo4j
+    from orchestrator.generation.sistema import (
+        CARPETA_DEPENDENCIAS,
+        ErrorSistema,
+        generar_sistema,
+    )
+    from orchestrator.ingest import ModeloRequisitos
+    from orchestrator.llm import ErrorLLM, crear_proveedor, describir_uso, registrar_uso
+
+    nivel = nivel_pruebas or obtener_configuracion().llm_nivel_pruebas
+    if nivel not in ("rapido", "razonamiento"):
+        typer.echo("Error: --nivel-pruebas admite razonamiento o rapido", err=True)
+        raise typer.Exit(2)
+    try:
+        arq = Arquitectura.model_validate_json(arquitectura.read_bytes())
+        modelo = ModeloRequisitos.model_validate_json(requisitos.read_bytes())
+    except (OSError, ValidationError) as error:
+        typer.echo(
+            f"Error: no se pudieron leer la arquitectura o los requisitos: {error}", err=True
+        )
+        raise typer.Exit(1) from error
+    if reanudar and destino is None:
+        typer.echo("Error: --reanudar necesita --destino con la carpeta a continuar", err=True)
+        raise typer.Exit(2)
+    servicios = obtener_configuracion().directorio_salida / "servicios"
+    nombre = arquitectura.name.removesuffix(".arquitectura.json")
+    fecha = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    carpeta = destino or servicios / f"{nombre}-{fecha}"
+
+    contexto_de, cerrar = None, None
+    if graphrag:
+        try:
+            contexto_de, cerrar = contexto_graphrag_en_neo4j()
+        except Exception as error:  # Neo4j o los embeddings no están disponibles
+            typer.echo(f"Sin contexto GraphRAG: {error}", err=True)
+    llm = None
+    try:
+        llm = crear_proveedor(proveedor)
+        resultado = generar_sistema(
+            arq,
+            modelo,
+            carpeta,
+            llm,
+            documento=modelo.documento.nombre,
+            contexto_de=contexto_de,
+            compilar_servicios=compilar_servicios,
+            con_logica=con_logica,
+            con_pruebas=con_pruebas,
+            dependencias=servicios / CARPETA_DEPENDENCIAS,
+            avance=lambda mensaje, progreso=None: typer.echo(f"  {mensaje}"),
+            reanudar=reanudar,
+            nivel_pruebas=nivel,
+        )
+    except (ErrorSistema, ErrorLLM) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    finally:
+        if cerrar is not None:
+            cerrar()
+        if llm is not None:
+            typer.echo(f"Uso del LLM: {describir_uso(llm)}")
+            registrar_uso(llm, "sistema")
+
+    typer.echo(f"\nServicios en {carpeta.as_posix()}")
+    for s in resultado.servicios:
+        estado = "completo" if s.completo else f"incompleto: {s.error or 'revisa el resumen'}"
+        logica = ", ".join(f"{e.nombre}={e.logica}" for e in s.entidades)
+        typer.echo(f"  {s.servicio:<16} puerto {s.puerto}  {estado}  [{logica}]")
+    typer.echo(
+        f"{resultado.completos} de {len(resultado.servicios)} servicios completos; "
+        f"resumen en {carpeta.as_posix()}/sistema.json"
+    )
+    if resultado.completos < len(resultado.servicios):
+        raise typer.Exit(1)
+
+
+@servicio_app.command("parametros")
+def servicio_parametros(
+    arquitectura: Annotated[
+        Path, typer.Argument(help="arquitectura.json aprobada por «arquitectura proponer».")
+    ],
+    salida: Annotated[
+        Path | None,
+        typer.Option("--salida", help="Guardar los parámetros de todos los servicios en JSON."),
+    ] = None,
+) -> None:
+    """Parámetros de la plantilla de cada servicio de la arquitectura: nombre, entidades y rutas."""
+    import json
+
+    from pydantic import ValidationError
+
+    from orchestrator.architecture import Arquitectura
+    from orchestrator.generation import ErrorParametros, parametros_de_arquitectura
+
+    try:
+        arq = Arquitectura.model_validate_json(arquitectura.read_bytes())
+    except (OSError, ValidationError) as error:
+        typer.echo(f"Error: no se pudo leer la arquitectura: {error}", err=True)
+        raise typer.Exit(1) from error
+    try:
+        parametros = parametros_de_arquitectura(arq)
+    except ErrorParametros as error:
+        typer.echo("Error: la arquitectura no se puede parametrizar:", err=True)
+        for problema in error.problemas:
+            typer.echo(f"  - {problema}", err=True)
+        raise typer.Exit(1) from error
+
+    typer.echo(f"{len(parametros.servicios)} servicios en {arquitectura.name}")
+    for servicio in parametros.servicios:
+        typer.echo(
+            f"\n{servicio.servicio}  (puerto {servicio.puerto}, base {servicio.base_datos}, "
+            f"audiencia {servicio.audiencia})"
+        )
+        typer.echo(f"  {servicio.descripcion}")
+        typer.echo(f"  Requisitos: {', '.join(servicio.requisitos)}")
+        if not servicio.entidades:
+            typer.echo("  Sin entidades en la arquitectura: las propondrá el LLM")
+        for entidad in servicio.entidades:
+            typer.echo(f"  {entidad.original:<28} {entidad.nombre:<28} {entidad.ruta}")
+    for advertencia in parametros.advertencias:
+        typer.echo(f"\nAdvertencia: {advertencia}")
+    if salida:
+        salida.parent.mkdir(parents=True, exist_ok=True)
+        salida.write_text(
+            json.dumps(parametros.model_dump(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        typer.echo(f"\nParámetros guardados en {salida.as_posix()}")
+
+
+@servicio_app.command("validar")
+def servicio_validar(
+    carpeta: Annotated[Path, typer.Argument(help="Carpeta de un servicio generado.")],
+    mostrar_arbol: Annotated[
+        bool, typer.Option("--arbol/--sin-arbol", help="Mostrar el árbol de archivos.")
+    ] = True,
+) -> None:
+    """Valida la estructura de un servicio generado contra su .copier-answers.yml."""
+    from orchestrator.generation import arbol, validar_estructura
+
+    if not carpeta.is_dir():
+        raise typer.BadParameter(f"no existe la carpeta '{carpeta}'", param_hint="CARPETA")
+    resultado = validar_estructura(carpeta)
+    if mostrar_arbol and resultado.archivos:
+        typer.echo(arbol(resultado.archivos, carpeta.resolve().name))
+    if resultado.rutas:
+        typer.echo(f"Rutas: {', '.join(resultado.rutas)}")
+    if not resultado.valida:
+        typer.echo(f"Estructura inválida ({len(resultado.problemas)} problemas):", err=True)
+        for problema in resultado.problemas:
+            typer.echo(f"  - {problema}", err=True)
+        raise typer.Exit(1)
+    typer.echo("Estructura válida: coincide con la especificación del servicio.")
+
+
+@servicio_app.command("dependencias")
+def servicio_dependencias(
+    carpeta: Annotated[Path, typer.Argument(help="Carpeta del servicio (con su package.json).")],
+    lista: Annotated[
+        Path | None,
+        typer.Option("--lista", help="Lista permitida; por defecto la de knowledge_base/."),
+    ] = None,
+) -> None:
+    """Comprueba las dependencias npm del servicio contra la lista permitida (slopsquatting)."""
+    from orchestrator.generation.dependencias import (
+        RUTA_LISTA,
+        ErrorDependencias,
+        cargar_lista,
+        verificar_servicio,
+    )
+
+    try:
+        problemas = verificar_servicio(carpeta, cargar_lista(lista or RUTA_LISTA))
+    except ErrorDependencias as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(2) from error
+    revisados = (
+        "package.json y package-lock.json"
+        if (carpeta / "package-lock.json").is_file()
+        else ("package.json")
+    )
+    if problemas:
+        typer.echo(f"{len(problemas)} problemas con la lista de dependencias permitidas:")
+        for problema in problemas:
+            typer.echo(f"  - {problema}")
+        raise typer.Exit(1)
+    typer.echo(f"{revisados}: todas las dependencias están en la lista permitida")
+
+
+@servicio_app.command("demo")
+def servicio_demo(
+    arquitectura: Annotated[
+        Path | None,
+        typer.Option(
+            "--arquitectura",
+            help="arquitectura.json aprobada; por defecto la del documento 1 del repositorio.",
+        ),
+    ] = None,
+    destino: Annotated[
+        Path | None,
+        typer.Option(
+            "--destino", help="Carpeta de la demostración; por defecto salida/servicios-demo."
+        ),
+    ] = None,
+    compilar: Annotated[
+        bool,
+        typer.Option(
+            "--compilar", help="Además instala las dependencias y compila con tsc (minutos)."
+        ),
+    ] = False,
+    mostrar_arbol: Annotated[
+        bool, typer.Option("--arbol", help="Mostrar el árbol de archivos del servicio generado.")
+    ] = False,
+) -> None:
+    """Muestra de una vez lo que la fase 3 ya hace, sin LLM: parámetros, plantilla y controles."""
+    from orchestrator.generation.demostracion import (
+        ARQUITECTURA_POR_DEFECTO,
+        PENDIENTE,
+        ErrorDemostracion,
+        Paso,
+        demostrar,
+    )
+
+    origen = arquitectura or ARQUITECTURA_POR_DEFECTO
+    carpeta = destino or obtener_configuracion().directorio_salida / "servicios-demo"
+    try:
+        mostrada = origen.resolve().relative_to(Path.cwd().resolve())
+    except ValueError:
+        mostrada = origen
+
+    def empezar(numero: int, total: int, titulo: str) -> None:
+        typer.echo(f"\n[{numero}/{total}] {titulo}")
+
+    def terminar(paso: Paso) -> None:
+        for linea in paso.lineas:
+            typer.echo(f"      {linea}")
+        typer.echo(f"      -> {'OK' if paso.ok else 'FALLA'}")
+
+    typer.echo("Fase 3: lo que el motor ya hace al generar un servicio (sin LLM)")
+    try:
+        pasos = demostrar(origen, carpeta, compilar, mostrar_arbol, empezar, terminar)
+    except ErrorDemostracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    correctos = sum(1 for p in pasos if p.ok)
+    typer.echo(f"\nResultado: {correctos} de {len(pasos)} pasos correctos")
+    typer.echo("\nCon el LLM (gasta cuota; no se ejecuta aquí):")
+    typer.echo(
+        f"  framework servicio prompt {mostrada.as_posix()} --requisitos <modelo_requisitos.json> "
+        "--servicio <servicio> --enviar --salida <servicio>.yml"
+    )
+    typer.echo("  framework servicio generar <servicio>.yml")
+    typer.echo(
+        "  framework servicio logica <carpeta del servicio> "
+        f"--arquitectura {mostrada.as_posix()} --requisitos <modelo_requisitos.json>"
+    )
+    typer.echo("\nTodavía no está en el motor:")
+    for linea in PENDIENTE:
+        typer.echo(f"  - {linea}")
+    if correctos != len(pasos) or len(pasos) < (7 if compilar else 6):
+        raise typer.Exit(1)
+
+
+@servicio_app.command("logica")
+def servicio_logica(
+    carpeta: Annotated[Path, typer.Argument(help="Carpeta del servicio generado.")],
+    arquitectura: Annotated[
+        Path, typer.Option("--arquitectura", help="arquitectura.json aprobada.")
+    ],
+    requisitos: Annotated[
+        Path, typer.Option("--requisitos", help="modelo_requisitos.json del que salió.")
+    ],
+    entidad: Annotated[
+        list[str] | None,
+        typer.Option("--entidad", help="Entidad a completar; por defecto todas."),
+    ] = None,
+    intentos: Annotated[
+        int, typer.Option("--intentos", min=1, max=5, help="Intentos por entidad.")
+    ] = 3,
+    graphrag: Annotated[
+        bool, typer.Option("--graphrag/--sin-graphrag", help="Recuperar el contexto de Neo4j.")
+    ] = True,
+    compilar: Annotated[
+        bool, typer.Option("--compilar/--sin-compilar", help="Verificar con tsc --noEmit.")
+    ] = True,
+    proveedor: Annotated[
+        str | None,
+        typer.Option("--proveedor", help="Proveedor de LLM; por defecto LLM_PROVIDER."),
+    ] = None,
+) -> None:
+    """Rellena con el LLM la lógica de negocio de las entidades y la verifica con tsc."""
+    from pydantic import ValidationError
+
+    from orchestrator.architecture import Arquitectura
+    from orchestrator.generation import ErrorLogica, IntentoLogica, generar_logica, preparar
+    from orchestrator.generation.logica import compilar as compilar_con_tsc
+    from orchestrator.ingest import ModeloRequisitos
+    from orchestrator.knowledge import ErrorGrafo
+    from orchestrator.knowledge.embeddings import ErrorEmbeddings
+    from orchestrator.llm import ErrorLLM, crear_proveedor
+    from orchestrator.llm.prompts import (
+        EspecificacionServicio,
+        contexto_de_seguridad,
+        contexto_vacio,
+    )
+
+    try:
+        respuestas = yaml_seguro(carpeta / ".copier-answers.yml")
+        spec = EspecificacionServicio.model_validate(
+            {
+                k: respuestas[k]
+                for k in ("servicio", "descripcion", "base_datos", "puerto", "entidades")
+            }
+        )
+        arq = Arquitectura.model_validate_json(arquitectura.read_bytes())
+        modelo = ModeloRequisitos.model_validate_json(requisitos.read_bytes())
+    except (OSError, KeyError, ValidationError, ValueError) as error:
+        typer.echo(
+            f"Error: no se pudo leer el servicio, la arquitectura o los requisitos: {error}",
+            err=True,
+        )
+        raise typer.Exit(1) from error
+    datos = next((s for s in arq.servicios if s.nombre == spec.servicio), None)
+    if datos is None:
+        typer.echo(f"Error: {spec.servicio} no está en {arquitectura.name}", err=True)
+        raise typer.Exit(1)
+    del_servicio = [r for r in modelo.requisitos if r.id in set(datos.requisitos)]
+    entidades = entidad or [e.nombre for e in spec.entidades]
+
+    contexto = contexto_vacio()
+    if graphrag:
+        try:
+            consultor, cerrar = _consultor_graphrag(obtener_configuracion(), 3)
+            try:
+                contexto = contexto_de_seguridad(datos.etiquetas, consultor)
+            finally:
+                cerrar()
+        except (ErrorGrafo, ErrorEmbeddings) as error:
+            typer.echo(f"Sin contexto GraphRAG: {error}", err=True)
+
+    typer.echo(
+        f"Servicio {spec.servicio}: {len(entidades)} entidades, {len(del_servicio)} requisitos, "
+        f"contexto con {len(contexto.controles)} controles ASVS"
+    )
+    try:
+        if compilar:
+            typer.echo(
+                "Preparando la compilación (npm install --ignore-scripts y prisma generate)…"
+            )
+            preparar(carpeta)
+        llm = crear_proveedor(proveedor)
+    except (ErrorLogica, ErrorLLM) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    def mostrar(intento: IntentoLogica) -> None:
+        if not intento.problemas and not intento.errores_tsc:
+            typer.echo(f"    Intento {intento.numero}: aceptado")
+            return
+        typer.echo(f"    Intento {intento.numero}: rechazado")
+        for motivo in intento.problemas + [f"tsc {e}" for e in intento.errores_tsc][:8]:
+            typer.echo(f"      - {motivo}")
+
+    registro = carpeta / "logica"
+    registro.mkdir(exist_ok=True)
+    rechazadas = []
+    for nombre in entidades:
+        typer.echo(f"  {nombre}:")
+        try:
+            resultado = generar_logica(
+                carpeta,
+                spec,
+                nombre,
+                del_servicio,
+                contexto,
+                llm,
+                intentos=intentos,
+                compilador=compilar_con_tsc if compilar else None,
+                al_intento=mostrar,
+            )
+        except (ErrorLogica, ErrorLLM) as error:
+            typer.echo(f"    Error: {error}", err=True)
+            rechazadas.append(nombre)
+            continue
+        (registro / f"{nombre}.json").write_text(
+            resultado.model_dump_json(indent=2), encoding="utf-8"
+        )
+        if resultado.aprobada and resultado.logica:
+            implementados = ", ".join(resultado.logica.requisitos) or "-"
+            typer.echo(
+                f"    {resultado.archivo}: requisitos {implementados}; "
+                f"pendientes {len(resultado.logica.pendientes)}"
+            )
+        else:
+            rechazadas.append(nombre)
+            typer.echo(f"    Sin lógica: {resultado.archivo} queda como lo generó la plantilla")
+
+    typer.echo(f"Registro de cada entidad en {registro.as_posix()}/")
+    if rechazadas:
+        typer.echo(f"Entidades sin lógica aceptada: {', '.join(rechazadas)}", err=True)
+        raise typer.Exit(1)
+
+
+@servicio_app.command("pruebas")
+def servicio_pruebas(
+    carpeta: Annotated[Path, typer.Argument(help="Carpeta del servicio con la lógica generada.")],
+    requisitos: Annotated[
+        Path, typer.Option("--requisitos", help="modelo_requisitos.json del que salió.")
+    ],
+    entidad: Annotated[
+        list[str] | None,
+        typer.Option("--entidad", help="Entidad a probar; por defecto las que tienen lógica."),
+    ] = None,
+    intentos: Annotated[
+        int, typer.Option("--intentos", min=1, max=5, help="Intentos por entidad.")
+    ] = 3,
+    cobertura: Annotated[
+        bool,
+        typer.Option("--cobertura", help="Al final, ejecutar todas las pruebas con cobertura."),
+    ] = False,
+    proveedor: Annotated[
+        str | None,
+        typer.Option("--proveedor", help="Proveedor de LLM; por defecto LLM_PROVIDER."),
+    ] = None,
+) -> None:
+    """Genera con el LLM las pruebas Jest de la lógica de negocio y las ejecuta."""
+    from pydantic import ValidationError
+
+    from orchestrator.generation import (
+        ErrorLogica,
+        IntentoPruebas,
+        ResultadoLogica,
+        generar_pruebas,
+        preparar,
+    )
+    from orchestrator.ingest import ModeloRequisitos
+    from orchestrator.llm import ErrorLLM, crear_proveedor
+    from orchestrator.llm.prompts import EspecificacionServicio
+
+    try:
+        respuestas = yaml_seguro(carpeta / ".copier-answers.yml")
+        spec = EspecificacionServicio.model_validate(
+            {
+                k: respuestas[k]
+                for k in ("servicio", "descripcion", "base_datos", "puerto", "entidades")
+            }
+        )
+        modelo = ModeloRequisitos.model_validate_json(requisitos.read_bytes())
+    except (OSError, KeyError, ValidationError, ValueError) as error:
+        typer.echo(f"Error: no se pudo leer el servicio o los requisitos: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    logicas: dict[str, ResultadoLogica] = {}
+    for archivo in sorted((carpeta / "logica").glob("*.json")):
+        resultado = ResultadoLogica.model_validate_json(archivo.read_bytes())
+        reglas = resultado.logica
+        if (
+            resultado.aprobada
+            and reglas
+            and any(
+                getattr(reglas, m).strip()
+                for m in ("reglas_al_crear", "reglas_al_actualizar", "reglas_al_eliminar")
+            )
+        ):
+            logicas[resultado.entidad] = resultado
+    entidades = entidad or sorted(logicas)
+    if sin_logica := [e for e in entidades if e not in logicas]:
+        typer.echo(
+            "Sin reglas de negocio aceptadas (ejecuta antes «servicio logica»): "
+            + ", ".join(sin_logica),
+            err=True,
+        )
+        raise typer.Exit(1)
+    if not entidades:
+        typer.echo("Ninguna entidad tiene reglas de negocio que probar.")
+        return
+
+    try:
+        typer.echo("Preparando el servicio (dependencias permitidas, npm y Prisma)…")
+        preparar(carpeta)
+        llm = crear_proveedor(proveedor)
+    except (ErrorLogica, ErrorLLM) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    def mostrar(intento: IntentoPruebas) -> None:
+        pasan = sum(1 for c in intento.casos if c.estado == "passed")
+        if intento.problemas:
+            typer.echo(f"    Intento {intento.numero}: rechazado por el análisis del código")
+            for problema in intento.problemas[:6]:
+                typer.echo(f"      - {problema}")
+        elif intento.error_de_compilacion:
+            primera = intento.error_de_compilacion.splitlines()[0][:160]
+            typer.echo(f"    Intento {intento.numero}: el archivo no compila ({primera})")
+        else:
+            typer.echo(f"    Intento {intento.numero}: {pasan}/{len(intento.casos)} casos pasan")
+
+    registro = carpeta / "pruebas"
+    registro.mkdir(exist_ok=True)
+    sin_pruebas = []
+    for nombre in entidades:
+        logica = logicas[nombre].logica
+        ids = set(logica.requisitos)
+        del_codigo = [r for r in modelo.requisitos if r.id in ids]
+        typer.echo(f"  {nombre} ({len(del_codigo)} requisitos):")
+        try:
+            resultado = generar_pruebas(
+                carpeta,
+                spec,
+                nombre,
+                logica,
+                del_codigo,
+                llm,
+                intentos=intentos,
+                al_intento=mostrar,
+            )
+        except (ErrorLogica, ErrorLLM) as error:
+            typer.echo(f"    Error: {error}", err=True)
+            sin_pruebas.append(nombre)
+            continue
+        (registro / f"{nombre}.json").write_text(
+            resultado.model_dump_json(indent=2), encoding="utf-8"
+        )
+        if resultado.aceptadas:
+            descartadas = (
+                f", {len(resultado.descartadas)} descartadas" if resultado.descartadas else ""
+            )
+            typer.echo(f"    {resultado.archivo}: {resultado.aceptadas} pruebas{descartadas}")
+        else:
+            sin_pruebas.append(nombre)
+            typer.echo("    Ninguna prueba pasó: no se deja archivo")
+
+    typer.echo(f"Registro de cada entidad en {registro.as_posix()}/")
+    if cobertura:
+        typer.echo("Ejecutando todas las pruebas del servicio con cobertura (npx jest --coverage)…")
+        from orchestrator.generation.logica import _ejecutar
+
+        proceso = _ejecutar(["npx", "jest", "--ci", "--coverage"], carpeta, 900)
+        salida = (proceso.stdout + proceso.stderr).strip().splitlines()
+        for linea in salida[-45:]:
+            typer.echo(f"  {linea}")
+    if sin_pruebas:
+        typer.echo(f"Entidades sin pruebas aceptadas: {', '.join(sin_pruebas)}", err=True)
+        raise typer.Exit(1)
+
+
+def yaml_seguro(ruta: Path) -> dict:
+    """Lee un YAML con safe_load y exige que sea un objeto."""
+    import yaml
+
+    datos = yaml.safe_load(ruta.read_text(encoding="utf-8"))
+    if not isinstance(datos, dict):
+        raise ValueError(f"{ruta.name} no es un objeto")
+    return datos
 
 
 def _consultor_graphrag(config, k: int):
@@ -1641,13 +2358,14 @@ def servicio_prompt(
     from pydantic import ValidationError
 
     from orchestrator.architecture import Arquitectura
+    from orchestrator.generation import ErrorParametros, parametros_de_arquitectura
+    from orchestrator.generation import especificacion as especificacion_de_servicio
     from orchestrator.ingest import ModeloRequisitos
     from orchestrator.knowledge import ErrorGrafo
     from orchestrator.knowledge.embeddings import ErrorEmbeddings
     from orchestrator.llm import ErrorLLM, crear_proveedor
     from orchestrator.llm.prompts import (
         EspecificacionServicio,
-        construir_especificacion,
         contexto_de_seguridad,
         contexto_vacio,
         prompt_especificacion,
@@ -1717,8 +2435,13 @@ def servicio_prompt(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
     if tarea == "especificacion":
-        puerto = 3001 + [s.nombre for s in arq.servicios].index(servicio)
-        resultado = construir_especificacion(datos, respuesta, puerto).para_plantilla()
+        # Lo que fijó la arquitectura (nombre, base, puerto y entidades) y los campos del LLM.
+        try:
+            parametros = parametros_de_arquitectura(arq).de(servicio)
+            resultado = especificacion_de_servicio(parametros, respuesta).para_plantilla()
+        except (ErrorParametros, ValidationError) as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(1) from error
         texto = yaml.safe_dump(resultado, allow_unicode=True, sort_keys=False)
     else:
         texto = respuesta.model_dump_json(indent=2)
@@ -1727,6 +2450,115 @@ def servicio_prompt(
         typer.echo(f"Respuesta validada guardada en {salida.as_posix()}")
     else:
         typer.echo(texto)
+
+
+@servicio_app.command("trazabilidad")
+def servicio_trazabilidad(
+    arquitectura: Annotated[
+        Path, typer.Argument(help="arquitectura.json aprobada por «arquitectura proponer».")
+    ],
+    servicios: Annotated[
+        Path, typer.Option("--servicios", help="Carpeta con los servicios generados.")
+    ] = Path("services"),
+    ejecucion: Annotated[
+        str | None,
+        typer.Option(
+            "--ejecucion",
+            help="Ejecución de Neo4j a la que enlazar; por defecto, la última con requisitos.",
+        ),
+    ] = None,
+) -> None:
+    """Enlaza requisito -> servicio -> archivo en Neo4j para los servicios generados."""
+    from pydantic import ValidationError
+
+    from orchestrator.architecture import Arquitectura
+    from orchestrator.generation import ErrorParametros, parametros_de_arquitectura
+    from orchestrator.generation.trazabilidad import (
+        ErrorTrazabilidad,
+        enlaces_de_servicios,
+        registrar_trazabilidad,
+    )
+    from orchestrator.knowledge import ErrorGrafo, conectar
+    from orchestrator.knowledge.registro import ultima_ejecucion_con_requisitos
+
+    try:
+        arq = Arquitectura.model_validate_json(arquitectura.read_bytes())
+        parametros = parametros_de_arquitectura(arq)
+    except (OSError, ValidationError) as error:
+        typer.echo(f"Error: no se pudo leer la arquitectura: {error}", err=True)
+        raise typer.Exit(1) from error
+    except ErrorParametros as error:
+        typer.echo("Error: la arquitectura no se puede parametrizar:", err=True)
+        for problema in error.problemas:
+            typer.echo(f"  - {problema}", err=True)
+        raise typer.Exit(1) from error
+
+    try:
+        enlaces = enlaces_de_servicios(parametros.servicios, servicios)
+    except ErrorTrazabilidad as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    config = obtener_configuracion()
+    try:
+        driver = conectar(config)
+        try:
+            db = config.neo4j_database
+            ejecucion_id = ejecucion or ultima_ejecucion_con_requisitos(driver, db)
+            if ejecucion_id is None:
+                typer.echo("Error: no hay ninguna ejecución con requisitos en Neo4j.", err=True)
+                raise typer.Exit(1)
+            resumen = registrar_trazabilidad(driver, ejecucion_id, enlaces, base_datos=db)
+        finally:
+            driver.close()
+    except ErrorGrafo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    typer.echo(f"Ejecución: {ejecucion_id}")
+    typer.echo(f"Servicios enlazados: {resumen.servicios}")
+    typer.echo(f"Archivos enlazados: {resumen.archivos}")
+    typer.echo(f"Requisitos enlazados: {resumen.requisitos_enlazados}")
+    if resumen.requisitos_sin_nodo:
+        typer.echo(
+            "Requisitos sin nodo en esta ejecución (no enlazados): "
+            + ", ".join(resumen.requisitos_sin_nodo)
+        )
+
+
+integracion_app = typer.Typer(help="Fase 7: integración de los servicios.", no_args_is_help=True)
+app.add_typer(integracion_app, name="integracion")
+
+DASHBOARD_TRAEFIK = "http://127.0.0.1:8090"
+
+
+@integracion_app.command("compose")
+def integracion_compose(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta de los servicios de la fase 3 (la que tiene sistema.json)."),
+    ],
+) -> None:
+    """Genera el docker-compose.yml con Traefik y una base PostgreSQL por servicio."""
+    from orchestrator.integration.compose import ErrorIntegracion, escribir_integracion
+
+    try:
+        resultado = escribir_integracion(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    typer.echo(f"Servicios integrados: {', '.join(resultado.servicios)}")
+    for archivo in resultado.archivos:
+        typer.echo(f"  escrito: {archivo}")
+    if not resultado.env_creado:
+        typer.echo(
+            "  .env ya existía: se conservan sus contraseñas (las bases ya creadas las usan)."
+        )
+    for variable in resultado.variables_nuevas:
+        typer.echo(f"  .env: se añadió {variable}, que le faltaba.")
+    typer.echo(f"Para levantarlo: cd {carpeta}; docker compose up --build -d")
+    typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
 
 
 if __name__ == "__main__":

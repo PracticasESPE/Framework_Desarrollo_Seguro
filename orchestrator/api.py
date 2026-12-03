@@ -5,17 +5,22 @@ La documentación interactiva está en `/docs` (Swagger UI) y `/redoc`. La API e
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+import ipaddress
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi import Path as ParametroRuta
+from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from orchestrator import __version__
+from orchestrator.architecture import Arquitectura
 from orchestrator.config import obtener_configuracion
 from orchestrator.documentos import (
     ID_DOCUMENTO,
@@ -25,14 +30,19 @@ from orchestrator.documentos import (
     DocumentoNoEncontrado,
     ErrorDocumento,
     FormatoNoPermitido,
+    NombreNoValido,
+    candado_documentos,
     detectar_formato,
     guardar_documento,
     listar_documentos,
     obtener_documento,
+    renombrar_documento,
 )
 from orchestrator.ejecuciones import (
     ID_EJECUCION,
+    CrearContexto,
     DetalleEjecucion,
+    DocumentoEnBorrado,
     Ejecucion,
     EjecucionEnCurso,
     EjecucionTerminada,
@@ -42,14 +52,31 @@ from orchestrator.ejecuciones import (
     RegistrarDecisiones,
     RegistrarEnNeo4j,
     RegistroEjecuciones,
+    ResumenFase2,
+    contexto_graphrag_en_neo4j,
+    nombre_arquitectura,
     nombre_modelo_requisitos,
     registrar_decisiones_en_neo4j,
     registrar_en_neo4j,
+    resumen_fase2_guardado,
     trabajo_fase1,
     trabajo_fase2,
+    trabajo_fase3,
+    trabajo_fase4,
+    ultima_fase3,
 )
 from orchestrator.fases import FASES, Fase
+from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
+from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
+from orchestrator.limpieza import (
+    ArchivoEnUso,
+    Carpetas,
+    archivos_del_documento,
+    borrar,
+    espacio_del_documento,
+    generaciones_anteriores,
+)
 from orchestrator.llm import ProveedorLLM, crear_proveedor
 
 DASHBOARD = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
@@ -81,6 +108,9 @@ Flujo de las fases 1 y 2 desde el dashboard o desde cualquier cliente:
    de seguir: la fase 2 gasta llamadas al LLM y por eso no arranca sola.
 5. `POST /ejecuciones` con ese `id` y `"fase": 2` lanza la propuesta arquitectónica: el LLM propone,
    OPA valida, y si aprueba se generan los ADR y el diagrama C4.
+6. `POST /ejecuciones` con `"fase": 3` genera un microservicio por servicio de la arquitectura
+   aprobada, y con `"fase": 4` pasa el Gate 1 (análisis estático, sin LLM, con Docker) sobre ellos.
+7. `GET /documentos/{id}/estado` dice qué fases tiene hechas el documento (se lee del disco).
 
 La API escucha solo en `127.0.0.1` porque todavía no tiene autenticación.
 """
@@ -115,6 +145,40 @@ class Error(BaseModel):
 
 def _error(descripcion: str) -> dict[str, object]:
     return {"model": Error, "description": descripcion}
+
+
+METODOS_QUE_CAMBIAN = {"POST", "PUT", "PATCH", "DELETE"}
+NOMBRES_LOCALES = {"localhost", "127.0.0.1", "::1"}
+
+
+@app.middleware("http")
+async def solo_desde_un_origen_local(
+    request: Request, siguiente: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Frena el DNS rebinding: una web ajena cuyo dominio pasa a resolver a 127.0.0.1 es, para
+    el navegador, el mismo origen, pero su cabecera Origin la delata (CWE-350).
+
+    Sin Origin (la CLI, curl) se acepta; la API escucha solo en local y no tiene autenticación.
+    """
+    origen = request.headers.get("origin")
+    if request.method in METODOS_QUE_CAMBIAN and origen and not _origen_local(origen, request):
+        return JSONResponse(
+            status_code=403, content={"detail": "Petición rechazada: viene de otro sitio web"}
+        )
+    return await siguiente(request)
+
+
+def _origen_local(origen: str, request: Request) -> bool:
+    """Loopback, *.localhost, o la misma IP literal con la que se llamó (con --host 0.0.0.0).
+    Un dominio que no sea localhost nunca vale: es justo lo que usa el DNS rebinding."""
+    nombre = urlsplit(origen).hostname or ""
+    if nombre in NOMBRES_LOCALES or nombre.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(nombre)
+    except ValueError:
+        return False
+    return nombre == urlsplit(f"//{request.headers.get('host', '')}").hostname
 
 
 @app.middleware("http")
@@ -162,9 +226,14 @@ def carpeta_arquitectura() -> Path:
     return obtener_configuracion().directorio_salida / "arquitectura"
 
 
+def carpeta_servicios() -> Path:
+    return obtener_configuracion().directorio_salida / "servicios"
+
+
 Carpeta = Annotated[Path, Depends(carpeta_documentos)]
 CarpetaRequisitos = Annotated[Path, Depends(carpeta_requisitos)]
 CarpetaArquitectura = Annotated[Path, Depends(carpeta_arquitectura)]
+CarpetaServicios = Annotated[Path, Depends(carpeta_servicios)]
 IdDocumento = Annotated[
     str, ParametroRuta(pattern=ID_DOCUMENTO, description="Id que devolvió la carga")
 ]
@@ -271,6 +340,30 @@ def ver_requisitos(
         ) from error
 
 
+@app.get(
+    "/documentos/{id_documento}/arquitectura",
+    tags=["documentos"],
+    summary="Arquitectura de la fase 2: intentos con OPA, servicios, decisiones, ADR y diagrama",
+    responses={404: _error("El documento no existe o la fase 2 todavía no se ejecutó")},
+)
+def ver_arquitectura(
+    id_documento: IdDocumento, carpeta: Carpeta, destino: CarpetaArquitectura
+) -> ResumenFase2:
+    """Lo mismo que muestra el dashboard al terminar la fase 2, leído del disco.
+
+    Sigue disponible después de reiniciar la API. Si OPA rechazó todas las propuestas, se devuelve
+    la última, sin ADR ni diagrama.
+    """
+    try:
+        obtener_documento(carpeta, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    resumen = resumen_fase2_guardado(destino, id_documento)
+    if resumen is None:
+        raise HTTPException(status_code=404, detail="La arquitectura todavía no se ha propuesto")
+    return resumen
+
+
 # --- Ejecuciones -----------------------------------------------------------------------------
 
 REGISTRO = RegistroEjecuciones()
@@ -296,7 +389,305 @@ def registrador_decisiones() -> RegistrarDecisiones | None:
     return registrar_decisiones_en_neo4j
 
 
+def fabrica_contexto() -> CrearContexto | None:
+    """En la fase 3, el contexto de seguridad de cada servicio sale de GraphRAG (Neo4j)."""
+    return contexto_graphrag_en_neo4j
+
+
 Registro = Annotated[RegistroEjecuciones, Depends(registro_ejecuciones)]
+
+
+class FaseDelDocumento(BaseModel):
+    fase: Literal[1, 2, 3, 4]
+    nombre: str
+    estado: Literal["completada", "incompleta", "con_hallazgos", "en_curso", "pendiente"]
+    detalle: str | None = Field(default=None, description="Qué dejó la fase, p. ej. «4 de 6»")
+
+
+class EstadoDocumento(BaseModel):
+    documento: str
+    fases: list[FaseDelDocumento]
+    servicios: ResultadoSistema | None = Field(
+        default=None, description="Resumen de la última generación de la fase 3, si la hay"
+    )
+    gate1: ResultadoGate1 | None = Field(
+        default=None, description="Resultado del último Gate 1 sobre esos servicios, si se pasó"
+    )
+
+
+class SolicitudRenombrar(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    nombre: str = Field(
+        min_length=1,
+        max_length=255,
+        description="Nombre nuevo, con la misma extensión: solo se muestra",
+    )
+
+
+@app.patch(
+    "/documentos/{id_documento}",
+    tags=["documentos"],
+    summary="Cambiar el nombre que se muestra del documento",
+    responses={
+        404: _error("El documento no existe"),
+        422: _error("El nombre queda vacío o cambia la extensión"),
+    },
+)
+def cambiar_nombre_del_documento(
+    id_documento: IdDocumento, solicitud: SolicitudRenombrar, carpeta: Carpeta
+) -> DocumentoCargado:
+    """Solo cambia la ficha: los archivos en disco conservan el nombre que generó el servidor."""
+    try:
+        return renombrar_documento(carpeta, id_documento, solicitud.nombre)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except NombreNoValido as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+class EspacioDocumento(BaseModel):
+    bytes: int = Field(description="Todo lo del documento: original, fases y generaciones")
+    generaciones: int = Field(description="Veces que se generaron los microservicios")
+    generaciones_anteriores: int = Field(description="Las que ya no se usan: todas menos la última")
+    bytes_anteriores: int
+
+
+class Liberado(BaseModel):
+    bytes_liberados: int
+    borradas: int = Field(default=0, description="Generaciones anteriores borradas")
+
+
+def _carpetas(
+    carpeta: Carpeta,
+    destino: CarpetaRequisitos,
+    destino_arquitectura: CarpetaArquitectura,
+    destino_servicios: CarpetaServicios,
+) -> Carpetas:
+    return Carpetas(carpeta, destino, destino_arquitectura, destino_servicios)
+
+
+CarpetasSalida = Annotated[Carpetas, Depends(_carpetas)]
+
+
+def _exigir_documento(carpetas: Carpetas, id_documento: str) -> None:
+    try:
+        obtener_documento(carpetas.documentos, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.get(
+    "/documentos/{id_documento}/espacio",
+    tags=["documentos"],
+    summary="Cuánto ocupa en disco lo que generó el documento",
+    responses={404: _error("El documento no existe")},
+)
+def ver_espacio_del_documento(
+    id_documento: IdDocumento, carpetas: CarpetasSalida
+) -> EspacioDocumento:
+    """No cuenta las dependencias compartidas de los servicios: son de todos los documentos."""
+    _exigir_documento(carpetas, id_documento)
+    espacio = espacio_del_documento(carpetas, id_documento)
+    return EspacioDocumento(**vars(espacio))
+
+
+@app.delete(
+    "/documentos/{id_documento}",
+    tags=["documentos"],
+    summary="Borrar el documento y todo lo que generó",
+    responses={
+        404: _error("El documento no existe"),
+        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
+    },
+)
+def borrar_documento(
+    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
+) -> Liberado:
+    """Borra el original, los requisitos, la arquitectura y todas las generaciones de la fase 3.
+
+    No toca la trazabilidad en Neo4j ni las dependencias compartidas de los servicios.
+    """
+    # Bajo el candado: un segundo DELETE simultáneo encuentra el documento ya borrado (404).
+    with candado_documentos, _sin_ejecutar(registro, id_documento) as olvidar:
+        _exigir_documento(carpetas, id_documento)
+        liberados = _borrar(archivos_del_documento(carpetas, id_documento), carpetas)
+        olvidar()
+    return Liberado(bytes_liberados=liberados)
+
+
+@app.delete(
+    "/documentos/{id_documento}/generaciones-anteriores",
+    tags=["documentos"],
+    summary="Borrar las generaciones de la fase 3 que ya no se usan",
+    responses={
+        404: _error("El documento no existe"),
+        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
+    },
+)
+def borrar_generaciones_anteriores(
+    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
+) -> Liberado:
+    """Deja solo la última: es la que usan el estado del documento, el Gate 1 y la reanudación."""
+    with candado_documentos, _sin_ejecutar(registro, id_documento):
+        _exigir_documento(carpetas, id_documento)
+        anteriores = generaciones_anteriores(carpetas.servicios, id_documento)
+        liberados = _borrar(anteriores, carpetas)
+    return Liberado(bytes_liberados=liberados, borradas=len(anteriores))
+
+
+@contextmanager
+def _sin_ejecutar(registro: RegistroEjecuciones, id_documento: str) -> Iterator[Callable[[], None]]:
+    try:
+        with registro.sin_ejecutar(id_documento) as olvidar:
+            yield olvidar
+    except EjecucionEnCurso as error:
+        raise HTTPException(
+            status_code=409,
+            detail="El motor está procesando este documento: espera a que termine o cancélalo",
+        ) from error
+    except DocumentoEnBorrado as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+def _borrar(rutas: list[Path], carpetas: Carpetas) -> int:
+    try:
+        return borrar(rutas, carpetas.papelera)
+    except ArchivoEnUso as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.get(
+    "/documentos/{id_documento}/estado",
+    tags=["documentos"],
+    summary="Qué fases se completaron con el documento y cuáles faltan",
+    responses={404: _error("El documento no existe")},
+)
+def ver_estado_del_documento(
+    id_documento: IdDocumento,
+    carpeta: Carpeta,
+    destino: CarpetaRequisitos,
+    destino_arquitectura: CarpetaArquitectura,
+    destino_servicios: CarpetaServicios,
+    registro: Registro,
+) -> EstadoDocumento:
+    """Se lee del disco (lo que dejaron las fases), así que sigue valiendo tras reiniciar la API.
+
+    La fase 3 queda «incompleta» si algún servicio no terminó (por ejemplo, por el límite de uso
+    del LLM): se puede reanudar sin repetir los que ya están.
+    """
+    try:
+        obtener_documento(carpeta, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+    # La fase pedida se sabe desde que se crea; fase_actual solo llega con el primer evento.
+    en_curso = {
+        e.fase or e.fase_actual
+        for e in registro.listar()
+        if e.documento == id_documento and not e.terminada
+    } - {None}
+    fases = [
+        _fase_del_documento(1, NOMBRES_FASES[1], en_curso, _detalle_fase1(destino, id_documento)),
+        _fase_del_documento(
+            2, NOMBRES_FASES[2], en_curso, _detalle_fase2(destino_arquitectura, id_documento)
+        ),
+    ]
+    servicios = _servicios_guardados(destino_servicios, id_documento)
+    if servicios is None:
+        fases.append(_fase_del_documento(3, NOMBRES_FASES[3], en_curso, None))
+    else:
+        total = len(servicios.servicios)
+        fases.append(
+            _fase_del_documento(
+                3,
+                NOMBRES_FASES[3],
+                en_curso,
+                f"{servicios.completos} de {total} servicios",
+                incompleta=servicios.completos < total,
+            )
+        )
+    gate1 = _gate1_guardado(destino_servicios, id_documento)
+    if gate1 is None:
+        fases.append(_fase_del_documento(4, NOMBRES_FASES[4], en_curso, None))
+    else:
+        fases.append(
+            _fase_del_documento(
+                4,
+                NOMBRES_FASES[4],
+                en_curso,
+                f"{gate1.aprobados} de {len(gate1.servicios)} servicios aprobados",
+                con_hallazgos=gate1.aprobados < len(gate1.servicios),
+            )
+        )
+    return EstadoDocumento(documento=id_documento, fases=fases, servicios=servicios, gate1=gate1)
+
+
+NOMBRES_FASES = {1: "Requisitos", 2: "Arquitectura", 3: "Microservicios", 4: "Gate 1"}
+
+
+def _fase_del_documento(
+    fase: Literal[1, 2, 3, 4],
+    nombre: str,
+    en_curso: set[int | None],
+    detalle: str | None,
+    incompleta: bool = False,
+    con_hallazgos: bool = False,
+) -> FaseDelDocumento:
+    if fase in en_curso:
+        estado = "en_curso"
+    elif detalle is None:
+        estado = "pendiente"
+    elif con_hallazgos:
+        estado = "con_hallazgos"
+    else:
+        estado = "incompleta" if incompleta else "completada"
+    return FaseDelDocumento(fase=fase, nombre=nombre, estado=estado, detalle=detalle)
+
+
+def _detalle_fase1(carpeta: Path, id_documento: str) -> str | None:
+    try:
+        modelo = ModeloRequisitos.model_validate_json(
+            (carpeta / f"{id_documento}.modelo_requisitos.json").read_bytes()
+        )
+    except (OSError, ValidationError):
+        return None
+    return f"{len(modelo.requisitos)} requisitos"
+
+
+def _detalle_fase2(carpeta: Path, id_documento: str) -> str | None:
+    """Solo existe `arquitectura.json` si OPA aprobó la propuesta."""
+    try:
+        arquitectura = Arquitectura.model_validate_json(
+            (carpeta / nombre_arquitectura(id_documento)).read_bytes()
+        )
+    except (OSError, ValidationError):
+        return None
+    return f"{len(arquitectura.servicios)} servicios"
+
+
+def _gate1_guardado(carpeta: Path, id_documento: str) -> ResultadoGate1 | None:
+    """El Gate 1 de la última generación: si se generó otra vez, el anterior ya no vale."""
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        return None
+    try:
+        return ResultadoGate1.model_validate_json((ultima / ARCHIVO_GATE1).read_bytes())
+    except (OSError, ValidationError):
+        return None
+
+
+def _servicios_guardados(carpeta: Path, id_documento: str) -> ResultadoSistema | None:
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        return None
+    try:
+        resultado = ResultadoSistema.model_validate_json((ultima / ARCHIVO_RESUMEN).read_bytes())
+    except (OSError, ValidationError):
+        return None
+    # Solo el nombre de la carpeta, como en el evento de la fase 3: nunca la ruta de la máquina.
+    resultado.carpeta = ultima.name
+    return resultado
 
 
 class SolicitudEjecucion(BaseModel):
@@ -306,15 +697,25 @@ class SolicitudEjecucion(BaseModel):
             "examples": [
                 {"documento": "0123456789abcdef0123456789abcdef"},
                 {"documento": "0123456789abcdef0123456789abcdef", "fase": 2},
+                {"documento": "0123456789abcdef0123456789abcdef", "fase": 3},
+                {"documento": "0123456789abcdef0123456789abcdef", "fase": 3, "reanudar": True},
             ]
         },
     )
 
     documento: str = Field(pattern=ID_DOCUMENTO, description="Id de un documento cargado")
-    fase: Literal[1, 2] = Field(
+    fase: Literal[1, 2, 3, 4] = Field(
         default=1,
         description="1: adquisición de requisitos. 2: propuesta arquitectónica, que parte del "
-        "modelo de requisitos que dejó la fase 1 y gasta llamadas al LLM",
+        "modelo de requisitos que dejó la fase 1 y gasta llamadas al LLM. 3: generación de los "
+        "microservicios, que parte de la arquitectura aprobada en la fase 2 y gasta llamadas "
+        "al LLM. 4: Security Gate 1 (análisis estático) sobre los servicios de la fase 3; no usa "
+        "el LLM pero necesita Docker y tarda unos 2 minutos por servicio",
+    )
+    reanudar: bool = Field(
+        default=False,
+        description="Solo con la fase 3: continuar en la última carpeta generada para el "
+        "documento, conservando los servicios completos y generando los demás",
     )
 
 
@@ -322,12 +723,12 @@ class SolicitudEjecucion(BaseModel):
     "/ejecuciones",
     tags=["ejecuciones"],
     status_code=201,
-    summary="Lanzar la fase 1 o la fase 2 con un documento cargado",
+    summary="Lanzar la fase 1, la 2 o la 3 con un documento cargado",
     responses={
         404: _error("No existe el documento"),
         409: _error(
-            "Ya hay una ejecución en curso (el motor procesa un documento a la vez) o, para la "
-            "fase 2, el documento todavía no pasó por la fase 1"
+            "Ya hay una ejecución en curso (el motor procesa un documento a la vez) o falta la "
+            "fase anterior: la 2 parte de los requisitos de la 1 y la 3 de la arquitectura de la 2"
         ),
     },
 )
@@ -337,16 +738,20 @@ def iniciar_ejecucion(
     carpeta: Carpeta,
     destino: CarpetaRequisitos,
     destino_arquitectura: CarpetaArquitectura,
+    destino_servicios: CarpetaServicios,
     registro: Registro,
     crear_llm: Annotated[Callable[[], ProveedorLLM], Depends(fabrica_llm)],
     registrar: Annotated[RegistrarEnNeo4j | None, Depends(registrador_neo4j)],
     registrar_arquitectura: Annotated[RegistrarDecisiones | None, Depends(registrador_decisiones)],
+    crear_contexto: Annotated[CrearContexto | None, Depends(fabrica_contexto)],
 ) -> EstadoEjecucion:
     """Lanza la ejecución en segundo plano y responde enseguida.
 
     Con `fase: 2` hace falta que el documento ya haya pasado por la fase 1: parte del
     `modelo_requisitos.json` guardado en disco. Es una petición aparte para que una persona revise
-    los requisitos antes de gastar las llamadas al LLM de la propuesta arquitectónica.
+    los requisitos antes de gastar las llamadas al LLM de la propuesta arquitectónica. Con
+    `fase: 3` hace falta además la arquitectura que aprobó OPA en la fase 2: una persona la revisa
+    antes de generar los microservicios.
 
     El progreso se sigue en `/ejecuciones/{id}/eventos` y el estado se consulta en
     `/ejecuciones/{id}`, que es lo que indica la cabecera `Location`.
@@ -355,23 +760,53 @@ def iniciar_ejecucion(
         documento, ruta = obtener_documento(carpeta, solicitud.documento)
     except DocumentoNoEncontrado as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    if solicitud.fase == 2:
-        if not (destino / nombre_modelo_requisitos(documento.id)).is_file():
+    if (
+        solicitud.fase in (2, 3)
+        and not (destino / nombre_modelo_requisitos(documento.id)).is_file()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Falta la fase 1: procesa el documento antes de proponer la arquitectura",
+        )
+    if solicitud.reanudar and solicitud.fase != 3:
+        raise HTTPException(status_code=422, detail="«reanudar» solo vale para la fase 3")
+    if solicitud.fase == 4:
+        if ultima_fase3(destino_servicios, documento.id) is None:
             raise HTTPException(
                 status_code=409,
-                detail="Falta la fase 1: procesa el documento antes de proponer la arquitectura",
+                detail="Falta la fase 3: genera los microservicios antes de pasar el Gate 1",
             )
+        trabajo = trabajo_fase4(documento, destino_servicios)
+    elif solicitud.fase == 3:
+        if not (destino_arquitectura / nombre_arquitectura(documento.id)).is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Falta la fase 2: propón y aprueba la arquitectura antes de generar los "
+                "servicios",
+            )
+        trabajo = trabajo_fase3(
+            documento,
+            destino,
+            destino_arquitectura,
+            destino_servicios,
+            crear_llm,
+            crear_contexto,
+            reanudar=solicitud.reanudar,
+        )
+    elif solicitud.fase == 2:
         trabajo = trabajo_fase2(
             documento, destino, destino_arquitectura, crear_llm, registrar_arquitectura
         )
     else:
         trabajo = trabajo_fase1(documento, ruta, destino, crear_llm, registrar)
     try:
-        ejecucion = registro.iniciar(documento.id, trabajo, nombre_documento=documento.nombre)
-    except EjecucionEnCurso as error:
+        ejecucion, al_crear = registro.iniciar(
+            documento.id, trabajo, nombre_documento=documento.nombre, fase=solicitud.fase
+        )
+    except (EjecucionEnCurso, DocumentoEnBorrado) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     respuesta.headers["Location"] = f"/ejecuciones/{ejecucion.id}"
-    return ejecucion.resumen()
+    return al_crear
 
 
 @app.get(

@@ -3,9 +3,10 @@
 Cada ejecución corre en un hilo aparte y publica eventos que la API envía al dashboard con
 Server-Sent Events (`GET /ejecuciones/{id}/eventos`). El estado de una ejecución y el de cada fase
 se calculan a partir de esos mismos eventos, así que la API y el dashboard nunca discrepan. Por
-ahora el motor ejecuta la fase 1 (adquisición de requisitos) y la fase 2 (propuesta arquitectónica);
-las demás fases se sumarán cuando existan en el motor. La fase 2 no arranca sola: el usuario revisa
-los requisitos y la lanza con una petición aparte, porque gasta llamadas al LLM.
+ahora el motor ejecuta la fase 1 (adquisición de requisitos), la fase 2 (propuesta arquitectónica)
+y la fase 3 (generación de los microservicios); las demás fases se sumarán cuando existan en el
+motor. Las fases 2 y 3 no arrancan solas: el usuario revisa el resultado de la anterior y las
+lanza con una petición aparte, porque gastan llamadas al LLM.
 
 Los eventos se guardan en memoria con un número correlativo. Si el navegador pierde la conexión,
 EventSource se reconecta enviando `Last-Event-ID` y recibe solo lo que le faltaba.
@@ -16,8 +17,8 @@ uso del LLM. Una llamada al LLM o una extracción con Docling ya empezadas termi
 ejecución se detenga.
 
 Seguridad:
-- Una sola ejecución a la vez (CWE-400): la fase 1 ocupa Docling y la cuota del LLM, y la fase 2
-  la cuota del LLM.
+- Una sola ejecución a la vez (CWE-400): la fase 1 ocupa Docling y la cuota del LLM, la fase 2
+  la cuota del LLM, y la fase 3 la cuota del LLM, npm, tsc y Jest.
 - El registro guarda como mucho MAX_GUARDADAS ejecuciones y descarta las terminadas más antiguas,
   para que la memoria no crezca sin límite.
 - El documento se busca por el id que generó el servidor, nunca por una ruta (CWE-22).
@@ -28,10 +29,12 @@ Seguridad:
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
@@ -43,6 +46,10 @@ from orchestrator.architecture.modelo import Arquitectura
 from orchestrator.architecture.validacion import DecisionArquitectura, validar_arquitectura
 from orchestrator.documentos import DocumentoCargado, ErrorDocumento
 from orchestrator.fases import FASES
+from orchestrator.gates.ejecucion import CorrerGate
+from orchestrator.gates.revision import ResultadoGate1
+from orchestrator.generation.sistema import ResultadoSistema
+from orchestrator.generation.sistema import mensaje_breve as motivo_breve
 from orchestrator.ingest.requisito import ModeloRequisitos, Requisito
 from orchestrator.llm import ErrorLLM, ProveedorEnCadena, ProveedorLLM, describir_uso
 
@@ -63,6 +70,7 @@ class ResumenFase1(BaseModel):
     archivo: str = Field(description="Nombre del modelo_requisitos.json guardado")
     funcionales: int
     no_funcionales: int
+    seguridad: int = Field(default=0, description="Requisitos de seguridad (RS-NN)")
     descartadas: int = Field(description="Unidades del documento que no son requisitos")
     etiquetas: dict[str, int] = Field(description="Etiquetas de seguridad y cuántas veces salen")
     requisitos: list[Requisito]
@@ -163,6 +171,8 @@ class Evento(BaseModel):
     progreso: float | None = Field(default=None, ge=0, le=1)
     resultado: ResumenFase1 | None = None
     arquitectura: ResumenFase2 | None = None
+    servicios: ResultadoSistema | None = None
+    gate1: ResultadoGate1 | None = None
 
 
 class EstadoEjecucion(BaseModel):
@@ -172,6 +182,11 @@ class EstadoEjecucion(BaseModel):
     documento: str = Field(description="Id del documento procesado")
     nombre_documento: str = Field(description="Nombre original del documento; solo se muestra")
     estado: Estado
+    fase: int | None = Field(
+        default=None,
+        description="Fase que se pidió al lanzarla; se conoce desde la creación, antes de que el "
+        "motor publique nada (fase_actual sigue en null hasta entonces)",
+    )
     fase_actual: int | None = Field(description="Última fase que empezó")
     progreso: float | None = Field(description="Avance de la fase actual, de 0 a 1")
     mensaje: str | None = Field(description="Último evento: lo que está haciendo o cómo terminó")
@@ -190,18 +205,27 @@ class FaseEjecucion(BaseModel):
 
 
 class DetalleEjecucion(EstadoEjecucion):
-    """Estado completo: el de cada fase del pipeline y el resultado de la fase 1 o la 2."""
+    """Estado completo: el de cada fase del pipeline y el resultado de la fase 1, la 2 o la 3."""
 
     fases: list[FaseEjecucion]
     eventos: int = Field(description="Eventos publicados; el flujo SSE los reenvía todos")
     resultado: ResumenFase1 | None = None
     arquitectura: ResumenFase2 | None = None
+    servicios: ResultadoSistema | None = None
+    gate1: ResultadoGate1 | None = None
 
 
 class EjecucionEnCurso(Exception):
     def __init__(self, id_ejecucion: str) -> None:
         super().__init__(f"Ya hay una ejecución en curso ({id_ejecucion}); espera a que termine")
         self.id_ejecucion = id_ejecucion
+
+
+class DocumentoEnBorrado(Exception):
+    """Se pidió procesar un documento mientras se borra lo que generó."""
+
+    def __init__(self) -> None:
+        super().__init__("Se está borrando este documento: espera a que termine")
 
 
 class EjecucionTerminada(Exception):
@@ -217,10 +241,11 @@ class ErrorFase(Exception):
 
 
 class Ejecucion:
-    def __init__(self, documento: str, nombre_documento: str = "") -> None:
+    def __init__(self, documento: str, nombre_documento: str = "", fase: int | None = None) -> None:
         self.id = uuid.uuid4().hex
         self.documento = documento
         self.nombre_documento = nombre_documento or documento
+        self.fase = fase
         self.estado: Estado = "en_curso"
         self.inicio = datetime.now(UTC)
         self.fin: datetime | None = None
@@ -289,6 +314,7 @@ class Ejecucion:
             documento=self.documento,
             nombre_documento=self.nombre_documento,
             estado=self.estado,
+            fase=self.fase,
             fase_actual=self.fase_actual,
             progreso=progreso,
             mensaje=ultimo.mensaje if ultimo else None,
@@ -301,12 +327,16 @@ class Ejecucion:
         eventos = self.eventos_desde(0)
         resultado = next((e.resultado for e in reversed(eventos) if e.resultado), None)
         arquitectura = next((e.arquitectura for e in reversed(eventos) if e.arquitectura), None)
+        servicios = next((e.servicios for e in reversed(eventos) if e.servicios), None)
+        gate1 = next((e.gate1 for e in reversed(eventos) if e.gate1), None)
         return DetalleEjecucion(
             **self.resumen().model_dump(),
             fases=estado_de_fases(eventos),
             eventos=len(eventos),
             resultado=resultado,
             arquitectura=arquitectura,
+            servicios=servicios,
+            gate1=gate1,
         )
 
 
@@ -348,22 +378,34 @@ class RegistroEjecuciones:
     def __init__(self, maximo: int = MAX_GUARDADAS) -> None:
         self._maximo = maximo
         self._ejecuciones: dict[str, Ejecucion] = {}
+        self._reservados: set[str] = set()  # documentos que se están borrando
         self._candado = threading.Lock()
 
-    def iniciar(self, documento: str, trabajo: Trabajo, nombre_documento: str = "") -> Ejecucion:
+    def iniciar(
+        self,
+        documento: str,
+        trabajo: Trabajo,
+        nombre_documento: str = "",
+        fase: int | None = None,
+    ) -> tuple[Ejecucion, EstadoEjecucion]:
+        """Arranca el trabajo en un hilo. Devuelve la ejecución y su estado al crearla, tomado
+        antes de arrancar: un trabajo que termina al instante no cambia lo que se responde."""
         with self._candado:
+            if documento in self._reservados:
+                raise DocumentoEnBorrado()
             for anterior in self._ejecuciones.values():
                 if not anterior.terminada:
                     raise EjecucionEnCurso(anterior.id)
-            ejecucion = Ejecucion(documento, nombre_documento)
+            ejecucion = Ejecucion(documento, nombre_documento, fase)
             self._ejecuciones[ejecucion.id] = ejecucion
             self._recortar()
+        al_crear = ejecucion.resumen()
         hilo = threading.Thread(
             target=_correr, args=(ejecucion, trabajo), name=f"ejecucion-{ejecucion.id[:8]}"
         )
         hilo.daemon = True
         hilo.start()
-        return ejecucion
+        return ejecucion, al_crear
 
     def obtener(self, id_ejecucion: str) -> Ejecucion | None:
         with self._candado:
@@ -373,6 +415,36 @@ class RegistroEjecuciones:
         """De la más reciente a la más antigua."""
         with self._candado:
             return list(reversed(self._ejecuciones.values()))
+
+    @contextmanager
+    def sin_ejecutar(self, documento: str) -> Iterator[Callable[[], None]]:
+        """Para borrar lo del documento: falla si el motor lo está procesando y, mientras dura,
+        reserva el documento para que no arranque ninguna ejecución suya. El candado solo se
+        toma para reservar y liberar: mover archivos no bloquea al resto del motor.
+
+        Da una función que olvida sus ejecuciones terminadas."""
+        with self._candado:
+            self._exigir_libre(documento)
+            self._reservados.add(documento)
+        try:
+            yield lambda: self._olvidar(documento)
+        finally:
+            with self._candado:
+                self._reservados.discard(documento)
+
+    def _exigir_libre(self, documento: str) -> None:
+        if documento in self._reservados:
+            raise DocumentoEnBorrado()
+        for ejecucion in self._ejecuciones.values():
+            if ejecucion.documento == documento and not ejecucion.terminada:
+                raise EjecucionEnCurso(ejecucion.id)
+
+    def _olvidar(self, documento: str) -> None:
+        with self._candado:
+            for id_ejecucion in [
+                i for i, e in self._ejecuciones.items() if e.documento == documento
+            ]:
+                del self._ejecuciones[id_ejecucion]
 
     def _recortar(self) -> None:
         terminadas = [e.id for e in self._ejecuciones.values() if e.terminada]
@@ -500,6 +572,7 @@ def trabajo_fase1(
             archivo=archivo.name,
             funcionales=tipos["funcional"],
             no_funcionales=tipos["no_funcional"],
+            seguridad=tipos["seguridad"],
             descartadas=sum(1 for _, c in pares if not c.es_requisito),
             etiquetas=dict(etiquetas.most_common()),
             requisitos=requisitos,
@@ -508,7 +581,7 @@ def trabajo_fase1(
         ejecucion.publicar(
             "resultado",
             f"{len(requisitos)} requisitos identificados ({resumen.funcionales} funcionales, "
-            f"{resumen.no_funcionales} no funcionales)",
+            f"{resumen.no_funcionales} no funcionales, {resumen.seguridad} de seguridad)",
             fase=1,
             progreso=1.0,
             resultado=resumen,
@@ -644,7 +717,7 @@ def trabajo_fase2(
         if isinstance(llm, ProveedorEnCadena):
 
             def al_cambiar(de: str, a: str, motivo: str) -> None:
-                avance(f"{motivo}: se pasa a {a}")
+                avance(f"{motivo_breve(motivo)}: se pasa a {a}")
 
             llm.al_cambiar = al_cambiar
 
@@ -863,6 +936,62 @@ def _resumen_fase2(resultado: ResultadoCiclo, archivo_intentos: str) -> ResumenF
     )
 
 
+def resumen_fase2_guardado(carpeta: Path, id_documento: str) -> ResumenFase2 | None:
+    """Lo que dejó la fase 2 en disco, para verlo sin ejecutarla otra vez.
+
+    Parte del registro de intentos (`<id>.intentos.json`), que existe aunque OPA rechazara todas las
+    propuestas, y le suma los ADR y el diagrama si la arquitectura se aprobó. No sabe si las
+    decisiones se registraron en Neo4j: eso solo lo dice el evento de la ejecución.
+    """
+    from pydantic import ValidationError
+
+    nombre_intentos = f"{id_documento}.intentos.json"
+    try:
+        resultado = ResultadoCiclo.model_validate_json((carpeta / nombre_intentos).read_bytes())
+    except (OSError, ValidationError):
+        return None
+    resumen = _resumen_fase2(resultado, nombre_intentos)
+    if not resultado.aprobada:
+        return resumen
+    if (carpeta / nombre_arquitectura(id_documento)).is_file():
+        resumen.archivo_arquitectura = nombre_arquitectura(id_documento)
+    carpeta_adr = carpeta / f"{id_documento}.adr"
+    resumen.adr = _adr_guardados(carpeta_adr)
+    if resumen.adr:
+        resumen.carpeta_adr = carpeta_adr.name
+    archivo_diagrama = carpeta / f"{id_documento}.arquitectura.md"
+    try:
+        resumen.diagrama = archivo_diagrama.read_text(encoding="utf-8")
+        resumen.archivo_diagrama = archivo_diagrama.name
+    except OSError:
+        pass
+    return resumen
+
+
+_ADR_TITULO = re.compile(r"^# ADR-\d+: (?P<titulo>.+)$", re.MULTILINE)
+_ADR_REDACCION = re.compile(r"^\| Redacción \| (?P<por>.+?) \|$", re.MULTILINE)
+
+
+def _adr_guardados(carpeta: Path) -> list[AdrResumen]:
+    """Título y autoría de cada ADR escrito, leídos de su encabezado."""
+    adrs = []
+    for archivo in sorted(carpeta.glob("[0-9][0-9][0-9][0-9]-*.md")):
+        try:
+            texto = archivo.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        titulo = _ADR_TITULO.search(texto)
+        redaccion = _ADR_REDACCION.search(texto)
+        adrs.append(
+            AdrResumen(
+                archivo=archivo.name,
+                titulo=titulo["titulo"] if titulo else archivo.stem,
+                redactado_por=redaccion["por"] if redaccion else "desconocido",
+            )
+        )
+    return adrs
+
+
 def _registrar_decisiones(
     ejecucion: Ejecucion,
     registrar: RegistrarDecisiones,
@@ -915,3 +1044,309 @@ def registrar_decisiones_en_neo4j(
     finally:
         driver.close()
     return ejecucion_id, registradas
+
+
+# --- Fase 3 --------------------------------------------------------------------------------------
+
+
+NOMBRE_FASE3 = "Generación de la estructura interna"
+
+# Función servicio -> contexto GraphRAG y la que cierra la conexión con Neo4j.
+CrearContexto = Callable[[], tuple[Callable[[object], object], Callable[[], None]]]
+
+
+def nombre_arquitectura(id_documento: str) -> str:
+    return f"{id_documento}.arquitectura.json"
+
+
+def trabajo_fase3(
+    documento: DocumentoCargado,
+    carpeta_requisitos: Path,
+    carpeta_arquitectura: Path,
+    carpeta_servicios: Path,
+    crear_llm: Callable[[], ProveedorLLM],
+    crear_contexto: CrearContexto | None = None,
+    compilar: bool = True,
+    reanudar: bool = False,
+) -> Trabajo:
+    """Fase 3 completa, como `framework servicio sistema`: un microservicio por servicio.
+
+    Parte de `arquitectura.json` (fase 2) y del modelo de requisitos (fase 1) guardados en disco.
+    Cada ejecución escribe en una carpeta nueva, `carpeta_servicios/<documento>-<fecha>`, para no
+    tocar nunca lo generado antes. Las dependencias se instalan una sola vez en
+    `carpeta_servicios/.dependencias` y las comparten todos los servicios y todas las ejecuciones
+    con el mismo package-lock.json. Con `crear_contexto`, cada servicio recibe el contexto de
+    seguridad de GraphRAG; si Neo4j no responde, la fase sigue sin él y lo avisa.
+
+    Con `reanudar`, continúa en la última carpeta de la fase 3 de este documento: conserva los
+    servicios completos y genera los demás (p. ej. los que dejó sin hacer el límite de uso del LLM).
+    """
+
+    def trabajo(ejecucion: Ejecucion) -> None:
+        from orchestrator.config import obtener_configuracion
+        from orchestrator.generation.sistema import (
+            CARPETA_DEPENDENCIAS,
+            ErrorSistema,
+            generar_sistema,
+        )
+
+        def avance(mensaje: str, progreso: float | None = None) -> None:
+            campos = {} if progreso is None else {"progreso": round(min(progreso, 1.0), 3)}
+            ejecucion.publicar("avance", mensaje, fase=3, **campos)
+
+        ejecucion.publicar("fase", NOMBRE_FASE3, fase=3, estado="en_curso", progreso=0.0)
+        modelo = _leer_modelo_requisitos(carpeta_requisitos, documento.id)
+        arquitectura = _leer_arquitectura(carpeta_arquitectura, documento.id)
+        avance(
+            f"Arquitectura cargada: {len(arquitectura.servicios)} servicios y "
+            f"{len(modelo.requisitos)} requisitos",
+            0.0,
+        )
+
+        llm = crear_llm()
+        if isinstance(llm, ProveedorEnCadena):
+
+            def al_cambiar(de: str, a: str, motivo: str) -> None:
+                avance(f"{motivo_breve(motivo)}: se pasa a {a}")
+
+            llm.al_cambiar = al_cambiar
+
+        contexto_de, cerrar = None, None
+        if crear_contexto is not None:
+            try:
+                contexto_de, cerrar = crear_contexto()
+                contexto_de = _contexto_tolerante(contexto_de, avance)
+                avance("Contexto de seguridad: GraphRAG sobre Neo4j")
+            except Exception as error:  # Neo4j o los embeddings no están disponibles
+                log.warning("Fase 3 sin contexto GraphRAG: %s", error)
+                avance("Sin contexto GraphRAG (Neo4j no responde): los prompts van sin él")
+
+        if reanudar:
+            destino = ultima_fase3(carpeta_servicios, documento.id)
+            if destino is None:
+                raise ErrorFase(
+                    "No hay servicios generados antes para este documento: lanza la fase 3 completa"
+                )
+            avance(f"Se reanuda {destino.name}: los servicios completos se conservan")
+        else:
+            fecha = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+            destino = carpeta_servicios / f"{documento.id}-{fecha}"
+        try:
+            resultado = generar_sistema(
+                arquitectura,
+                modelo,
+                destino,
+                llm,
+                documento=documento.nombre,
+                contexto_de=contexto_de,
+                compilar_servicios=compilar,
+                dependencias=carpeta_servicios / CARPETA_DEPENDENCIAS,
+                avance=avance,
+                comprobar_cancelacion=ejecucion.comprobar_cancelacion,
+                esperar=ejecucion.esperar,
+                reanudar=reanudar,
+                nivel_pruebas=obtener_configuracion().llm_nivel_pruebas,
+            )
+        except ErrorSistema as error:
+            raise ErrorFase(str(error)) from error
+        finally:
+            if cerrar is not None:
+                cerrar()
+        avance(f"Uso del LLM: {describir_uso(llm)}")
+
+        # La carpeta solo se muestra: relativa a la de servicios, sin la ruta de la máquina.
+        resultado.carpeta = destino.name
+        total = len(resultado.servicios)
+        mensaje = f"{resultado.completos} de {total} servicios generados y verificados"
+        ejecucion.publicar("resultado", mensaje, fase=3, progreso=1.0, servicios=resultado)
+        if resultado.completos == 0:
+            raise ErrorFase(
+                f"Ningún servicio se completó: {mensaje}; revisa el detalle de cada uno"
+            )
+        ejecucion.publicar("fase", NOMBRE_FASE3, fase=3, estado="completada", progreso=1.0)
+
+    return trabajo
+
+
+def _contexto_tolerante(contexto_de, avance):  # noqa: ANN001, ANN202
+    """La consulta a Neo4j ocurre al generar cada servicio, no al crear el contexto.
+
+    Si falla (falta el índice vectorial, Neo4j se cae, no cargan los embeddings), ese servicio va
+    sin contexto de seguridad y se avisa una sola vez; no se aborta la fase con un error interno.
+    """
+    from orchestrator.llm.prompts import contexto_vacio
+
+    avisado = False
+
+    def tolerante(servicio):  # noqa: ANN001, ANN202
+        nonlocal avisado
+        try:
+            return contexto_de(servicio)
+        except Exception as error:
+            log.warning("Fase 3: GraphRAG falló en %s: %s", servicio.nombre, error, exc_info=True)
+            if not avisado:
+                avisado = True
+                avance(
+                    f"Sin contexto GraphRAG ({motivo_breve(error)}): los prompts van sin él. "
+                    "Carga el conocimiento con «conocimiento embeddings»"
+                )
+            return contexto_vacio()
+
+    return tolerante
+
+
+def ultima_fase3(carpeta_servicios: Path, id_documento: str) -> Path | None:
+    """La carpeta más reciente de la fase 3 de un documento que dejó su sistema.json."""
+    candidatas = sorted(
+        c
+        for c in carpeta_servicios.glob(f"{id_documento}-*")
+        if c.is_dir() and (c / "sistema.json").is_file()
+    )
+    return candidatas[-1] if candidatas else None
+
+
+def _leer_arquitectura(carpeta: Path, id_documento: str) -> Arquitectura:
+    from pydantic import ValidationError
+
+    archivo = carpeta / nombre_arquitectura(id_documento)
+    try:
+        return Arquitectura.model_validate_json(archivo.read_bytes())
+    except FileNotFoundError as error:
+        raise ErrorFase(
+            "Falta la fase 2: propón y aprueba la arquitectura antes de generar los servicios"
+        ) from error
+    except ValidationError as error:
+        log.exception("La arquitectura %s no es válida", archivo.name)
+        raise ErrorFase(
+            "La arquitectura guardada no es válida; vuelve a ejecutar la fase 2"
+        ) from error
+
+
+def contexto_graphrag_en_neo4j(k: int = 3):  # noqa: ANN201
+    """Contexto de seguridad de cada servicio con GraphRAG, y la función que cierra Neo4j.
+
+    Lo mismo que usa `framework servicio prompt`: las preguntas fijas de las etiquetas de seguridad
+    del servicio, respondidas con Neo4j y los embeddings locales.
+    """
+    from orchestrator.config import obtener_configuracion
+    from orchestrator.knowledge import conectar
+    from orchestrator.knowledge.embeddings import EmbeddingsLocales
+    from orchestrator.knowledge.graphrag import consultar
+    from orchestrator.llm.prompts import contexto_de_seguridad
+
+    config = obtener_configuracion()
+    if config.neo4j_password is None:
+        raise RuntimeError("NEO4J_PASSWORD no está configurada")
+    proveedor = EmbeddingsLocales(config.embeddings_modelo, config.embeddings_cache)
+    driver = conectar(config)
+
+    def consultor(pregunta: str):  # noqa: ANN202
+        return consultar(driver, proveedor, pregunta, k=k, base_datos=config.neo4j_database)
+
+    def contexto_de(servicio):  # noqa: ANN001, ANN202
+        return contexto_de_seguridad(servicio.etiquetas, consultor)
+
+    return contexto_de, driver.close
+
+
+NOMBRE_FASE4 = "Security Gate 1: análisis estático"
+# Los pasos del script por servicio: «=== usuarios 3/7 Semgrep (...) ===».
+_PASO_GATE1 = re.compile(
+    r"^=== (?P<servicio>[\w-]+) (?P<n>\d)/(?P<de>\d) (?P<herramienta>.+?) ===$"
+)
+
+
+def trabajo_fase4(
+    documento: DocumentoCargado,
+    carpeta_servicios: Path,
+    correr: CorrerGate | None = None,
+    decidir: Callable[..., list] | None = None,
+    salida: Path | None = None,
+) -> Trabajo:
+    """Fase 4: el Gate 1 (análisis estático) sobre los servicios que generó la fase 3.
+
+    No usa el LLM: corre scripts/gate1-servicios.sh (tsc, ESLint, Semgrep, Gitleaks, Trivy y
+    Hadolint en Docker, unos 2 minutos por servicio) y pide a OPA la decisión de cada servicio.
+    Guarda el resultado en `<carpeta de los servicios>/gate1.json`, junto a lo que se analizó.
+    Que OPA rechace un servicio no es un fallo de la fase: es el resultado que se muestra.
+    """
+
+    def trabajo(ejecucion: Ejecucion) -> None:
+        import time
+
+        from orchestrator.config import obtener_configuracion
+        from orchestrator.gates.ejecucion import correr_gate1_servicios
+        from orchestrator.gates.revision import ARCHIVO_GATE1, revisar_servicios
+        from orchestrator.gates.servicios import decidir_servicios
+        from orchestrator.generation.sistema import ARCHIVO_RESUMEN
+
+        def avance(mensaje: str, progreso: float | None = None) -> None:
+            campos = {} if progreso is None else {"progreso": round(min(progreso, 1.0), 3)}
+            ejecucion.publicar("avance", mensaje, fase=4, **campos)
+
+        ejecucion.publicar("fase", NOMBRE_FASE4, fase=4, estado="en_curso", progreso=0.0)
+        destino = ultima_fase3(carpeta_servicios, documento.id)
+        if destino is None:
+            raise ErrorFase("Falta la fase 3: genera los microservicios antes de pasar el Gate 1")
+        try:
+            sistema = ResultadoSistema.model_validate_json((destino / ARCHIVO_RESUMEN).read_bytes())
+        except (OSError, ValueError) as error:
+            raise ErrorFase(
+                "El resumen de la fase 3 no se puede leer: vuelve a generarla"
+            ) from error
+        servicios = [s.servicio for s in sistema.servicios if (destino / s.servicio).is_dir()]
+        if not servicios:
+            raise ErrorFase("La fase 3 no dejó ningún servicio que analizar")
+        avance(f"Se analizan {len(servicios)} servicios de {destino.name}", 0.0)
+
+        carpeta_salida = salida or obtener_configuracion().directorio_salida
+        errores: list[str] = []
+
+        def al_linea(linea: str) -> None:
+            if linea.startswith("::error::"):
+                errores.append(linea.removeprefix("::error::"))
+                avance(errores[-1])
+            elif linea.startswith("::warning::"):
+                avance(linea.removeprefix("::warning::"))
+            elif linea.startswith("::notice::"):
+                avance(linea.removeprefix("::notice::"))
+            elif linea.startswith("=== Preparación"):
+                avance("Preparando las herramientas (imágenes de Docker y ESLint del framework)")
+            elif (paso := _PASO_GATE1.match(linea)) and paso["servicio"] in servicios:
+                posicion = servicios.index(paso["servicio"]) + 1
+                hecho = (posicion - 1) + (int(paso["n"]) - 1) / int(paso["de"])
+                avance(
+                    f"{paso['servicio']} ({posicion}/{len(servicios)}): {paso['herramienta']}",
+                    0.9 * hecho / len(servicios),
+                )
+
+        inicio = time.perf_counter()
+        codigo = (correr or correr_gate1_servicios)(
+            destino, al_linea, ejecucion.comprobar_cancelacion
+        )
+        if codigo not in (0, 1):
+            # 1 es «hay hallazgos»; el script devuelve 2 si no pudo ni empezar.
+            motivo = errores[-1] if errores else f"el script terminó con el código {codigo}"
+            raise ErrorFase(f"El Gate 1 no pudo ejecutarse: {motivo}")
+        avance("Análisis terminado: OPA decide cada servicio", 0.92)
+
+        sarif = carpeta_salida / "security" / "sarif" / "servicios"
+        if not sarif.is_dir():
+            raise ErrorFase("El Gate 1 no dejó resultados: revisa que Docker esté en marcha")
+        try:
+            (decidir or decidir_servicios)(sarif, carpeta_salida)
+        except Exception as error:  # OPA no instalado, política inválida…
+            raise ErrorFase(f"No se pudo pedir la decisión a OPA: {error}") from error
+
+        resultado = ResultadoGate1(
+            documento=documento.nombre,
+            carpeta=destino.name,
+            servicios=revisar_servicios(servicios, sarif, carpeta_salida / "gates" / "servicios"),
+            segundos=round(time.perf_counter() - inicio, 1),
+        )
+        (destino / ARCHIVO_GATE1).write_text(resultado.model_dump_json(indent=2), encoding="utf-8")
+        mensaje = f"{resultado.aprobados} de {len(resultado.servicios)} servicios aprobados"
+        ejecucion.publicar("resultado", mensaje, fase=4, progreso=1.0, gate1=resultado)
+        ejecucion.publicar("fase", NOMBRE_FASE4, fase=4, estado="completada", progreso=1.0)
+
+    return trabajo

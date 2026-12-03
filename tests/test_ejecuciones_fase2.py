@@ -151,8 +151,8 @@ def test_sin_la_fase_1_no_se_puede_proponer_la_arquitectura(entorno):
     assert entorno["estado"]["llm"].prompts == []
 
 
-@pytest.mark.parametrize("fase", [0, 3, "2", None])
-def test_solo_existen_las_fases_1_y_2_en_el_motor(entorno, fase):
+@pytest.mark.parametrize("fase", [0, 5, "2", None])
+def test_solo_existen_las_fases_1_a_4_en_el_motor(entorno, fase):
     cuerpo = {"documento": entorno["documento"].id, "fase": fase}
     assert entorno["cliente"].post("/ejecuciones", json=cuerpo).status_code == 422
 
@@ -363,3 +363,33 @@ def test_solo_una_ejecucion_a_la_vez_tambien_con_la_fase_2(entorno):
     finally:
         senal.set()
         eventos(entorno["cliente"], primera)
+
+
+# --- Lo que dejó la fase 2 se puede ver sin ejecutarla otra vez ---------------------------------
+
+
+@con_opa
+def test_la_arquitectura_guardada_coincide_con_la_que_publico_la_ejecucion(entorno):
+    fase_1(entorno)
+    publicado = resultado_de(fase_2(entorno))
+
+    respuesta = entorno["cliente"].get(f"/documentos/{entorno['documento'].id}/arquitectura")
+
+    assert respuesta.status_code == 200, respuesta.text
+    guardado = respuesta.json()
+    # Neo4j solo lo sabe el evento de la ejecución: el resto sale igual del disco.
+    for campo in ("ejecucion_neo4j", "decisiones_neo4j"):
+        publicado.pop(campo)
+        guardado.pop(campo)
+    assert guardado == publicado
+    assert guardado["aprobada"] is True and guardado["adr"] and guardado["diagrama"]
+
+
+def test_sin_la_fase_2_no_hay_arquitectura_que_ver(entorno):
+    fase_1(entorno)
+    respuesta = entorno["cliente"].get(f"/documentos/{entorno['documento'].id}/arquitectura")
+    assert respuesta.status_code == 404
+
+
+def test_la_arquitectura_de_un_documento_que_no_existe(entorno):
+    assert entorno["cliente"].get(f"/documentos/{'0' * 32}/arquitectura").status_code == 404

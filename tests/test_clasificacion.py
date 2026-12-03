@@ -212,7 +212,7 @@ def test_comando_clasificar_guarda_el_modelo(tmp_path, monkeypatch):
     )
 
     assert resultado.exit_code == 0, resultado.output
-    assert "Requisitos: 3 (funcionales: 3, no funcionales: 0)" in resultado.output
+    assert "Requisitos: 3 (funcionales: 3, no funcionales: 0, de seguridad: 0)" in resultado.output
     modelo = ModeloRequisitos.model_validate_json(
         (tmp_path / "requisitos-md.modelo_requisitos.json").read_bytes()
     )
@@ -263,6 +263,24 @@ def test_evaluar_el_modelo_perfecto():
     assert resultado.etiquetas_f1 == 1.0
 
 
+def test_un_requisito_de_seguridad_acierta_donde_la_referencia_dice_no_funcional():
+    """Las referencias se escribieron con dos tipos; la seguridad es una cualidad no funcional."""
+    modelo = _modelo_desde_la_referencia(DOCUMENTO_1)
+    requisitos = [
+        r.model_copy(update={"tipo": "seguridad", "id": r.id.replace("RNF-", "RS-")})
+        if r.tipo == "no_funcional"
+        else r
+        for r in modelo.requisitos
+    ]
+    resultado = evaluar(modelo.model_copy(update={"requisitos": requisitos}), DOCUMENTO_1)
+    assert resultado.acierto_tipo == 1.0
+    # Al revés no: un funcional clasificado como de seguridad sigue siendo un error.
+    primero, *resto = modelo.requisitos
+    error = primero.model_copy(update={"tipo": "seguridad", "id": "RS-90"})
+    resultado = evaluar(modelo.model_copy(update={"requisitos": [error, *resto]}), DOCUMENTO_1)
+    assert resultado.tipo_correcto == resultado.encontrados - 1
+
+
 def test_evaluar_cuenta_errores(tmp_path):
     modelo = _modelo_desde_la_referencia(DOCUMENTO_1)
     primero, *resto = modelo.requisitos
@@ -290,3 +308,27 @@ def test_el_prompt_no_incluye_la_referencia():
     raiz = Path(clasificacion.__file__).resolve().parent.parent
     for fuente in raiz.rglob("*.py"):
         assert "referencia.yaml" not in fuente.read_text(encoding="utf-8"), fuente
+
+
+# --- Reparto en lotes ---------------------------------------------------------------------------
+
+
+def test_lotes_de_como_maximo_doce_unidades_en_orden():
+    from orchestrator.ingest.clasificacion import _lotes
+
+    lotes = _lotes(list(range(30)), 12)
+
+    assert [len(lote) for lote in lotes] == [12, 12, 6]
+    assert [x for lote in lotes for x in lote] == list(range(30))
+
+
+def test_una_seccion_larga_se_clasifica_en_varias_peticiones():
+    texto = "\n\n".join(f"Cliente: requisito número {i}." for i in range(30))
+    llm = LLMSimulado()
+    pares = clasificar_unidades(segmentar(texto), llm)
+
+    assert len(pares) == 30
+    assert [u.ubicacion for u, _ in pares] == [u.ubicacion for u in segmentar(texto)]
+    assert len(llm.llamadas) == 3
+    for llamada in llm.llamadas:
+        assert len(re.findall(r"<unidad-[0-9a-f]{8} ", llamada["prompt"])) <= 12

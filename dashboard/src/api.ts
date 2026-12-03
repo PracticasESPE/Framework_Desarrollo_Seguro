@@ -61,6 +61,8 @@ export interface Ejecucion {
   documento: string
   nombre_documento: string
   estado: EstadoEjecucion
+  /** Fase que se pidió al lanzarla; se sabe desde la creación (fase_actual llega después). */
+  fase?: number | null
   fase_actual: number | null
   progreso: number | null
   mensaje: string | null
@@ -69,9 +71,11 @@ export interface Ejecucion {
   fin: string | null
 }
 
+export type TipoRequisito = 'funcional' | 'no_funcional' | 'seguridad'
+
 export interface Requisito {
   id: string
-  tipo: 'funcional' | 'no_funcional'
+  tipo: TipoRequisito
   texto: string
   ubicacion: string
   actor: string
@@ -85,6 +89,8 @@ export interface ResumenFase1 {
   archivo: string
   funcionales: number
   no_funcionales: number
+  /** Requisitos de seguridad (RS-NN). Falta en los resultados anteriores a que existieran. */
+  seguridad?: number
   descartadas: number
   etiquetas: Record<string, number>
   requisitos: Requisito[]
@@ -162,6 +168,69 @@ export interface ResumenFase2 {
   decisiones_neo4j: number | null
 }
 
+/**
+ * Qué pasó con la lógica de negocio de una entidad: «aceptada» si el LLM la escribió y pasó el
+ * análisis y tsc; «sin_logica» si ningún intento pasó (queda para revisión); «error» si no se
+ * pudo pedir; «omitida» si no se llegó a generar.
+ */
+export type EstadoLogica = 'aceptada' | 'sin_logica' | 'error' | 'omitida'
+
+export interface EntidadGenerada {
+  nombre: string
+  ruta: string
+  logica: EstadoLogica
+  requisitos: string[]
+  /** Lo que el LLM no pudo implementar en las reglas. */
+  pendientes: string[]
+  intentos_logica: number
+  pruebas_aceptadas: number
+  pruebas_descartadas: number
+  detalle: string | null
+}
+
+export interface ServicioGenerado {
+  servicio: string
+  carpeta: string
+  puerto: number
+  base_datos: string
+  prefijo: string
+  entidades: EntidadGenerada[]
+  archivos: number
+  estructura_valida: boolean
+  problemas_estructura: string[]
+  /** null si no se llegó a comprobar. */
+  dependencias_permitidas: boolean | null
+  problemas_dependencias: string[]
+  dependencias_compartidas: boolean
+  /** null si no se compiló. */
+  compila: boolean | null
+  errores_tsc: string[]
+  error: string | null
+  completo: boolean
+}
+
+/** Resultado de la fase 3 (ResultadoSistema en orchestrator/generation/sistema.py). */
+export interface ResumenFase3 {
+  documento: string
+  /** Carpeta de los servicios dentro de salida/servicios. */
+  carpeta: string
+  compilado: boolean
+  servicios: ServicioGenerado[]
+  advertencias: string[]
+  completos: number
+  /** Modelo con el que se pidieron las pruebas Jest (LLM_NIVEL_PRUEBAS). */
+  nivel_pruebas?: 'rapido' | 'razonamiento'
+  /** Uso del LLM por proveedor; al reanudar suma todas las ejecuciones. */
+  uso_llm?: Record<string, UsoLLM>
+}
+
+export interface UsoLLM {
+  llamadas: number
+  desde_cache: number
+  tokens_entrada: number
+  tokens_salida: number
+}
+
 /** Lo que llega en cada evento de /ejecuciones/{id}/eventos (orchestrator/ejecuciones.py). */
 export interface EventoEjecucion {
   id: number
@@ -173,6 +242,8 @@ export interface EventoEjecucion {
   progreso: number | null
   resultado: ResumenFase1 | null
   arquitectura: ResumenFase2 | null
+  servicios: ResumenFase3 | null
+  gate1: ResultadoGate1 | null
 }
 
 /** Lanza la fase 1 con un documento cargado; el progreso se sigue con `rutaEventos`. */
@@ -195,6 +266,134 @@ export async function iniciarFase2(documento: string): Promise<Ejecucion> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ documento, fase: 2 }),
+  })
+  return leer<Ejecucion>(respuesta)
+}
+
+/**
+ * Lanza la fase 3 (un microservicio por servicio de la arquitectura aprobada). Gasta llamadas al
+ * LLM, así que solo se llama cuando la persona lo pide después de revisar la arquitectura. Con
+ * `reanudar`, el motor continúa en la última carpeta generada: conserva los servicios completos y
+ * genera los demás (los que dejó sin hacer, por ejemplo, el límite de uso del LLM).
+ */
+export async function iniciarFase3(documento: string, reanudar = false): Promise<Ejecucion> {
+  const respuesta = await fetch('/ejecuciones', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(reanudar ? { documento, fase: 3, reanudar: true } : { documento, fase: 3 }),
+  })
+  return leer<Ejecucion>(respuesta)
+}
+
+/** Un hallazgo de una herramienta del Gate 1 (HallazgoServicio en orchestrator/gates/revision.py). */
+export interface HallazgoGate1 {
+  regla: string
+  /** critica, alta, media o baja. */
+  severidad: string
+  archivo: string | null
+  linea: number | null
+  mensaje: string
+}
+
+export interface ServicioRevisado {
+  servicio: string
+  /** null si OPA no dio decisión para el servicio. */
+  aprobado: boolean | null
+  justificacion: string
+  bloqueantes: string[]
+  compila: boolean
+  /** Los hallazgos de cada herramienta, o el motivo si no dio resultado. */
+  herramientas: Record<string, HallazgoGate1[] | string>
+  hallazgos: number
+}
+
+/** Resultado de la fase 4: el Gate 1 sobre los servicios de la fase 3 (ResultadoGate1). */
+export interface ResultadoGate1 {
+  documento: string
+  carpeta: string
+  servicios: ServicioRevisado[]
+  segundos: number
+  aprobados: number
+}
+
+export type EstadoFaseDocumento =
+  | 'completada'
+  | 'incompleta'
+  | 'con_hallazgos'
+  | 'en_curso'
+  | 'pendiente'
+
+/** Una fase de un documento, según lo que dejó en disco (orchestrator/api.py). */
+export interface FaseDelDocumento {
+  fase: 1 | 2 | 3 | 4
+  nombre: string
+  estado: EstadoFaseDocumento
+  /** Qué dejó la fase, p. ej. «4 de 6 servicios». Vacío si no se hizo. */
+  detalle: string | null
+}
+
+export interface EstadoDocumento {
+  documento: string
+  fases: FaseDelDocumento[]
+  /** Última generación de la fase 3, para verla sin volver a ejecutarla. */
+  servicios: ResumenFase3 | null
+  /** Último Gate 1 sobre esos servicios, para verlo sin volver a ejecutarlo. */
+  gate1: ResultadoGate1 | null
+}
+
+/**
+ * Los requisitos que dejó la fase 1 en disco, con la forma del resultado de la fase 1. Del disco no
+ * salen las unidades que se descartaron ni si se registraron en Neo4j (`descartadas` queda en 0 y
+ * `ejecucion_neo4j` en null: quien lo muestra debe ocultar ambos).
+ */
+export async function obtenerRequisitosGuardados(idDocumento: string): Promise<ResumenFase1> {
+  const id = encodeURIComponent(idDocumento)
+  const modelo = await leer<{ version_esquema?: string; requisitos: Requisito[] }>(
+    await fetch(`/documentos/${id}/requisitos`),
+  )
+  const etiquetas = new Map<string, number>()
+  for (const requisito of modelo.requisitos) {
+    for (const etiqueta of requisito.etiquetas) etiquetas.set(etiqueta, (etiquetas.get(etiqueta) ?? 0) + 1)
+  }
+  return {
+    archivo: `${idDocumento}.modelo_requisitos.json`,
+    funcionales: modelo.requisitos.filter((r) => r.tipo === 'funcional').length,
+    no_funcionales: modelo.requisitos.filter((r) => r.tipo === 'no_funcional').length,
+    // El esquema 1.0 no separaba los requisitos de seguridad: no hay cifra que mostrar.
+    seguridad:
+      modelo.version_esquema === '1.0'
+        ? undefined
+        : modelo.requisitos.filter((r) => r.tipo === 'seguridad').length,
+    descartadas: 0,
+    etiquetas: Object.fromEntries([...etiquetas].sort((a, b) => b[1] - a[1])),
+    requisitos: modelo.requisitos,
+    ejecucion_neo4j: null,
+  }
+}
+
+/** La arquitectura que dejó la fase 2 en disco (intentos con OPA, servicios, decisiones, ADR, diagrama). */
+export async function obtenerArquitecturaGuardada(idDocumento: string): Promise<ResumenFase2> {
+  return leer<ResumenFase2>(
+    await fetch(`/documentos/${encodeURIComponent(idDocumento)}/arquitectura`),
+  )
+}
+
+/** Qué fases se completaron con el documento y cuáles faltan; sigue valiendo tras reiniciar la API. */
+export async function obtenerEstadoDocumento(idDocumento: string): Promise<EstadoDocumento> {
+  return leer<EstadoDocumento>(
+    await fetch(`/documentos/${encodeURIComponent(idDocumento)}/estado`),
+  )
+}
+
+/**
+ * Lanza la fase 4: el Gate 1 (análisis estático) sobre los servicios de la última generación. No usa
+ * el LLM, pero necesita Docker y tarda unos 2 minutos por servicio.
+ */
+export async function iniciarFase4(documento: string): Promise<Ejecucion> {
+  const respuesta = await fetch('/ejecuciones', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ documento, fase: 4 }),
   })
   return leer<Ejecucion>(respuesta)
 }
@@ -224,4 +423,52 @@ export async function cargarDocumento(archivo: File): Promise<DocumentoCargado> 
     body: archivo,
   })
   return leer<DocumentoCargado>(respuesta)
+}
+
+/** Cambia el nombre que se muestra; la extensión tiene que seguir siendo la misma. */
+export async function renombrarDocumento(id: string, nombre: string): Promise<DocumentoCargado> {
+  return leer<DocumentoCargado>(
+    await fetch(`/documentos/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre }),
+    }),
+  )
+}
+
+export interface EspacioDocumento {
+  bytes: number
+  generaciones: number
+  generaciones_anteriores: number
+  bytes_anteriores: number
+}
+
+export interface Liberado {
+  bytes_liberados: number
+  borradas: number
+}
+
+export async function obtenerEspacio(id: string): Promise<EspacioDocumento> {
+  return leer<EspacioDocumento>(await fetch(`/documentos/${encodeURIComponent(id)}/espacio`))
+}
+
+/** Borra el documento y todo lo que generó; la trazabilidad en Neo4j se conserva. */
+export async function borrarDocumento(id: string): Promise<Liberado> {
+  return leer<Liberado>(
+    await fetch(`/documentos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  )
+}
+
+/** Borra las generaciones de la fase 3 que ya no se usan; la última se conserva. */
+export async function borrarGeneracionesAnteriores(id: string): Promise<Liberado> {
+  return leer<Liberado>(
+    await fetch(`/documentos/${encodeURIComponent(id)}/generaciones-anteriores`, {
+      method: 'DELETE',
+    }),
+  )
+}
+
+/** El mensaje de un error para mostrarlo, o el que se da por defecto si no es un Error. */
+export function mensajeDeError(fallo: unknown, porDefecto: string): string {
+  return fallo instanceof Error ? fallo.message : porDefecto
 }

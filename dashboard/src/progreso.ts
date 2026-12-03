@@ -4,8 +4,10 @@ import {
   type Ejecucion,
   type EstadoEjecucion,
   type EventoEjecucion,
+  type ResultadoGate1,
   type ResumenFase1,
   type ResumenFase2,
+  type ResumenFase3,
 } from './api'
 
 export interface EstadoFase {
@@ -46,43 +48,43 @@ export function arquitecturaDe(eventos: EventoEjecucion[]): ResumenFase2 | null 
   return eventos.findLast((evento) => evento.arquitectura !== null)?.arquitectura ?? null
 }
 
+export function serviciosDe(eventos: EventoEjecucion[]): ResumenFase3 | null {
+  return eventos.findLast((evento) => evento.servicios !== null)?.servicios ?? null
+}
+
+export function gate1De(eventos: EventoEjecucion[]): ResultadoGate1 | null {
+  return eventos.findLast((evento) => evento.gate1 !== null)?.gate1 ?? null
+}
+
 export function finDe(eventos: EventoEjecucion[]): EventoEjecucion | null {
   return eventos.find((evento) => evento.tipo === 'fin') ?? null
 }
 
-export interface EjecucionRecordada {
+/** La ejecución que sigue el dashboard: el motor procesa una a la vez. */
+export interface EjecucionSeguida {
   id: string
   documento: string
   nombreDocumento: string
-}
-
-function recordar(ejecucion: Ejecucion | null): EjecucionRecordada | null {
-  return ejecucion && {
-    id: ejecucion.id,
-    documento: ejecucion.documento,
-    nombreDocumento: ejecucion.nombre_documento,
-  }
+  /** Fase que ejecuta (1 a 4). */
+  fase: number
 }
 
 /**
- * Qué ejecuciones vuelve a mostrar el dashboard al recargar la página. Parte de la que está en
- * marcha o, si no hay, de la más reciente (el motor las lista de la más reciente a la más antigua)
- * y recupera las dos fases de ese documento: el flujo de eventos reenvía todo lo ocurrido, así que
- * los requisitos, el botón de la fase 2 y la arquitectura reaparecen tal como estaban.
+ * Qué ejecución vuelve a seguir el dashboard al recargar la página: la que está en marcha o, si no
+ * hay, la más reciente (el motor las lista de la más reciente a la más antigua). El flujo de eventos
+ * reenvía todo lo ocurrido, así que su progreso y su final reaparecen como estaban.
  */
-export function recuperarSesion(ejecuciones: Ejecucion[]): {
-  fase1: EjecucionRecordada | null
-  fase2: EjecucionRecordada | null
-} {
-  const referencia = ejecuciones.find((e) => e.estado === 'en_curso') ?? ejecuciones[0]
-  if (!referencia) return { fase1: null, fase2: null }
-  const delDocumento = ejecuciones.filter((e) => e.documento === referencia.documento)
-  const fase1 = delDocumento.find((e) => e.fase_actual !== 2) ?? null
-  // Una fase 2 anterior a la última fase 1 es de un procesamiento viejo del documento.
-  const fase2 =
-    delDocumento.find((e) => e.fase_actual === 2 && (fase1 === null || e.inicio > fase1.inicio)) ??
-    null
-  return { fase1: recordar(fase1), fase2: recordar(fase2) }
+export function ejecucionARecuperar(ejecuciones: Ejecucion[]): EjecucionSeguida | null {
+  const ejecucion = ejecuciones.find((e) => e.estado === 'en_curso') ?? ejecuciones[0]
+  if (!ejecucion) return null
+  return {
+    id: ejecucion.id,
+    documento: ejecucion.documento,
+    nombreDocumento: ejecucion.nombre_documento,
+    // La fase pedida se sabe desde que se lanza; fase_actual es null hasta su primer evento.
+    // Las ejecuciones de un motor anterior no traen ninguna de las dos: solo podían ser la 1.
+    fase: ejecucion.fase ?? ejecucion.fase_actual ?? 1,
+  }
 }
 
 export type ConexionEventos = 'conectando' | 'abierta' | 'reconectando' | 'cerrada' | 'perdida'

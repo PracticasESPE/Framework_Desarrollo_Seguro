@@ -12,7 +12,20 @@ necesita servidor propio ni CORS. No forma parte de lo que genera el framework.
 - **Escribir los requisitos.** En la pestaña «Escribir requisitos» se pueden escribir o pegar los
   requisitos o historias de usuario. Se envían como `requisitos-escritos.md` por la misma ruta y con
   las mismas validaciones que un archivo, así que para la fase 1 son un documento más.
-- **Documentos cargados.** Lista de lo subido, del más reciente al más antiguo.
+- **Documentos cargados.** Lista de lo subido, del más reciente al más antiguo, con lo que falta de
+  cada uno («Sin procesar», «Falta la fase 2», «Fase 3 incompleta (4 de 6 servicios)»). Al abrir un
+  documento se ven sus 3 fases y se sigue desde donde quedó: proponer la arquitectura, generar los
+  microservicios, generar solo los que faltan o ver los servicios ya generados. El estado sale del
+  disco (`GET /documentos/{id}/estado`), así que sigue ahí tras reiniciar la API o recargar la
+  página. Los servicios generados con la CLI también se pueden ver aquí.
+- **Fase 4: Gate 1.** Con los servicios generados, «Siguiente paso: fase 4» (o «Pasar el Gate 1» al
+  abrir el documento) lanza el análisis estático de cada servicio: tsc, ESLint, Semgrep, Gitleaks,
+  Trivy y Hadolint, y OPA decide si lo aprueba. No usa el LLM, pero necesita Docker en marcha y
+  tarda unos 2 minutos por servicio. El avance se ve por herramienta, se puede cancelar, y el
+  resultado («Gate 1: análisis estático») muestra por servicio la decisión, lo que bloquea y cada
+  hallazgo, de más a menos grave. Queda guardado en `gate1.json`, junto a los servicios que
+  analizó: se vuelve a ver con «Ver los hallazgos», y si se generan de nuevo los servicios, el Gate
+  1 anterior deja de valer.
 - **Fases del pipeline.** Las 11 fases que publica el motor en `/fases`, con los gates resaltados.
 - **Estado del motor.** Versión de la API, o aviso si no está levantada.
 
@@ -82,8 +95,45 @@ ignora. El motor guarda las últimas 20 ejecuciones **en memoria**: si se reinic
 sesión se pierde y los resultados siguen en `salida/`.
 
 Cada evento lleva un número correlativo. Si se corta la conexión, EventSource se reconecta solo
-con `Last-Event-ID` y el motor le reenvía lo que faltaba. Las fases 3 a 11 aparecen pendientes
+con `Last-Event-ID` y el motor le reenvía lo que faltaba. Las fases 4 a 11 aparecen pendientes
 hasta que existan en el motor.
+
+## Versión 3: fase 3, los microservicios
+
+Igual que la fase 2, **no arranca sola**: cuando la fase 2 termina y OPA aprobó la arquitectura,
+bajo ella aparece «Siguiente paso: fase 3». La persona revisa los servicios, las bases de datos y
+las dependencias y pulsa **Continuar a la fase 3**. Si OPA rechazó la arquitectura, no se ofrece.
+
+- **Lanzar.** `POST /ejecuciones` con `{"documento": "<id>", "fase": 3}`. Parte de
+  `salida/arquitectura/<id>.arquitectura.json` y del modelo de requisitos; si falta alguno, la API
+  responde 409. Cada ejecución escribe en una carpeta nueva, `salida/servicios/<id>-<fecha>/`.
+- **Qué hace el motor por cada servicio** (`orchestrator/generation/sistema.py`): parámetros desde
+  la arquitectura; campos de las entidades con el LLM (exactamente las entidades de la
+  arquitectura); plantilla Copier con su estructura validada; dependencias contra la lista
+  permitida; instalación y `tsc`; lógica de negocio de cada entidad con el LLM, verificada con tsc;
+  y sus pruebas Jest, verificadas ejecutándolas. Un servicio que falla no detiene los demás.
+- **Más rápido.** Todos los servicios generados tienen el mismo `package-lock.json` salvo el
+  nombre, así que las dependencias se instalan una sola vez en `salida/servicios/.dependencias/`
+  y cada servicio enlaza ahí su `node_modules` (unión de directorios en Windows, sin permisos de
+  administrador). Lo comparten todos los servicios y todas las ejecuciones: con la arquitectura de
+  prueba, el primer servicio tarda unos 36 s en instalarlas y cada uno de los siguientes, 5 s.
+- **Progreso.** Tarjeta «Progreso de la fase 3», con el servicio y el paso en curso
+  («pedidos (2/5): lógica de negocio de pedido»). Se puede cancelar entre pasos.
+- **Microservicios generados.** Al terminar: cuántos quedaron completos, las advertencias de la
+  arquitectura (p. ej. una entidad en varios servicios) y, por servicio, su puerto, base de datos y
+  rutas, si la estructura coincide con la plantilla, si las dependencias son las permitidas, si
+  compila, y por entidad el estado de la lógica de negocio (aceptada, sin lógica para revisión,
+  error o no generada), los requisitos que implementa, lo que el LLM dejó pendiente y las pruebas
+  aceptadas y descartadas. Todo se muestra como texto; el código no, queda en la carpeta para
+  revisarlo.
+- **Si ningún servicio se completa**, la fase queda «Fallida» con el detalle de cada uno y el
+  botón pasa a «Volver a intentar la fase 3».
+- **Contexto de seguridad.** Con Neo4j levantado (`NEO4J_PASSWORD`), cada prompt lleva el contexto
+  GraphRAG del servicio; si no responde, la fase sigue sin él y el registro de eventos lo avisa.
+- **Requisitos del entorno.** Node.js 22 y el proveedor de LLM configurado.
+
+Volver a lanzar la fase 1 o la 2 descarta la fase 3 que se estaba mostrando, porque partiría de un
+resultado anterior. Al recargar la página se recuperan las tres fases del documento.
 
 Con los endpoints de estado (#53):
 
@@ -93,6 +143,53 @@ Con los endpoints de estado (#53):
 - **Retomar al recargar.** Al abrir la página, el dashboard pregunta por
   `GET /ejecuciones?estado=en_curso`. Si hay una ejecución en marcha, vuelve a seguirla y recibe
   todos sus eventos desde el principio.
+
+## Versión 4: una página por documento
+
+Antes todo se desplegaba hacia abajo en una sola página, y la lista «Fases del pipeline» era la
+misma para todos los documentos aunque cada uno fuera por una fase distinta. Ahora el dashboard
+tiene tres páginas, y la dirección dice cuál se ve (enrutado con `#`, porque la API sirve un único
+`index.html`):
+
+| Dirección | Página |
+|---|---|
+| `#/` | **Inicio.** La carga del documento de requisitos y, debajo, «Documentos recientes» con los 3 últimos y el enlace «Ver todos los documentos». Al lado, qué está haciendo el motor y cómo avanza un documento por las fases. |
+| `#/documentos` | **Documentos cargados.** Tabla con todos, de 20 en 20 («Mostrar N más»): fecha, tamaño, una marca por fase y en qué va cada uno. Solo se pide el estado de las filas visibles; si el motor no responde con el de alguno, su fila dice «No se pudo leer el estado». |
+| `#/documentos/<id>` y `#/documentos/<id>/fase/<n>` | **Página del documento.** Una pista horizontal con sus 11 fases y, debajo, el panel de la fase elegida: qué hace, el botón para lanzarla, su progreso en vivo y lo que dejó en disco. Sin fase en la dirección se abre la que está corriendo o la primera que falta. |
+
+- **Cada documento, su propia pista.** El estado de cada fase sale de
+  `GET /documentos/{id}/estado`. Mientras una fase corre, o si falla o se cancela, manda lo que
+  llega en vivo; al terminar bien, manda el disco (la fase 3 puede quedar incompleta). Las fases 5
+  a 11 aparecen como «Aún no disponible»: todavía no se lanzan desde el dashboard.
+- **Un documento a la vez.** El motor procesa una ejecución a la vez. Si está ocupado con otro
+  documento, la página lo avisa con un enlace a ese documento y no ofrece lanzar nada.
+- **Una fase solo se lanza si la anterior terminó.** Si no, el panel dice cuál falta y enlaza a
+  ella. Los botones dicen lo que hacen: «Procesar el documento», «Proponer la arquitectura»,
+  «Generar los microservicios» (o solo los que faltan) y «Pasar el Gate 1».
+- **Paleta clara.** Fondo gris azulado, tarjetas blancas y azul de acento, con contraste de al
+  menos 4,5:1 en el texto. Se quitó el modo oscuro. La letra es la del sistema (Segoe UI en
+  Windows): la CSP de la API solo permite recursos propios, así que no se cargan fuentes externas.
+
+## Versión 5: gestionar cada documento y requisitos de seguridad
+
+- **Cambiar el nombre.** «Cambiar nombre», junto al título de la página del documento, llama a
+  `PATCH /documentos/{id}`. Solo cambia la ficha: los archivos conservan el nombre que generó el
+  servidor, y la extensión no puede cambiar porque de ella sale el formato.
+- **Espacio en disco.** Tarjeta al final de la página. Usa `GET /documentos/{id}/espacio` para saber
+  cuánto ocupa el documento (sin las dependencias compartidas de los servicios).
+  «Borrar generaciones anteriores» (`DELETE /documentos/{id}/generaciones-anteriores`) deja solo la
+  última carpeta de la fase 3.
+- **Borrar el documento.** «Borrar documento» pide confirmarlo en su sitio y llama a
+  `DELETE /documentos/{id}`; después vuelve a la lista con un aviso de cuánto se liberó. El motor
+  mueve todo a `salida/.papelera/` y lo vacía. No sigue los enlaces de `node_modules` y no toca la
+  trazabilidad en Neo4j. Si el motor está procesando el documento, o un archivo está abierto en
+  otro programa, responde 409 y no borra nada.
+- **Recargar justo después de lanzar una fase.** `GET /ejecuciones` devuelve `fase`, la fase pedida,
+  desde la creación. El dashboard la sigue aunque el motor aún no haya publicado ningún evento.
+- **Requisitos de seguridad.** «Requisitos identificados» cuenta los de seguridad (ids `RS-NN`, en
+  violeta). Los modelos guardados con el esquema 1.0 no los separaban: la tarjeta lo avisa.
+
+Decisiones y alternativas: `docs/superpowers/specs/2026-12-02-gestion-documentos-y-requisitos-seguridad.md`.
 
 ## Uso
 

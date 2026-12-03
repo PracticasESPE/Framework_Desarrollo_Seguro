@@ -5,8 +5,8 @@ import { finDe, type ConexionEventos } from '../progreso'
 const HORA = new Intl.DateTimeFormat('es-EC', { timeStyle: 'medium' })
 
 interface Props {
-  /** Fase que sigue la ejecución; cambia los textos. */
-  fase?: 1 | 2
+  /** Fase que sigue la ejecución; cambia los textos (la 1 si no tiene propios). */
+  fase?: number
   nombreDocumento: string
   eventos: EventoEjecucion[]
   conexion: ConexionEventos
@@ -29,6 +29,20 @@ const TEXTOS_FASE2 = {
   reintento: 'volver a lanzar la fase 2',
 }
 
+const TEXTOS_FASE3 = {
+  titulo: 'Progreso de la fase 3',
+  intro:
+    'Fase 3 con %: un microservicio por servicio de la arquitectura, con la plantilla, la lógica de negocio del LLM verificada con tsc y sus pruebas con Jest.',
+  reintento: 'volver a lanzar la fase 3',
+}
+
+const TEXTOS_FASE4 = {
+  titulo: 'Progreso del Gate 1',
+  intro:
+    'Fase 4 con %: tsc, ESLint, Semgrep, Gitleaks, Trivy y Hadolint sobre cada servicio generado, y OPA decide si lo aprueba. No usa el LLM; tarda unos 2 minutos por servicio.',
+  reintento: 'volver a pasar el Gate 1',
+}
+
 export function ProgresoEjecucion({
   fase = 1,
   nombreDocumento,
@@ -36,9 +50,19 @@ export function ProgresoEjecucion({
   conexion,
   onCancelar,
 }: Props) {
-  const textos = fase === 2 ? TEXTOS_FASE2 : TEXTOS_FASE1
+  const textos =
+    fase === 4
+      ? TEXTOS_FASE4
+      : fase === 3
+        ? TEXTOS_FASE3
+        : fase === 2
+          ? TEXTOS_FASE2
+          : TEXTOS_FASE1
   const [antes, despues] = textos.intro.split('%')
   const idTitulo = useId()
+  const idRegistro = useId()
+  // El registro de eventos puede recogerse para no tener que bajar por la página.
+  const [recogido, setRecogido] = useState(false)
   const fin = finDe(eventos)
   const progreso = eventos.findLast((evento) => evento.progreso !== null)?.progreso ?? 0
   const estado = fin?.estado ?? 'en_curso'
@@ -69,6 +93,14 @@ export function ProgresoEjecucion({
       <div className="tarjeta__cabecera">
         <h2 id={idTitulo}>{textos.titulo}</h2>
         <Insignia estado={estado} conexion={conexion} />
+        <button
+          type="button"
+          className="tarjeta__alternar"
+          aria-expanded={!recogido}
+          aria-controls={idRegistro}
+          aria-label={recogido ? 'Desplegar el registro de eventos' : 'Recoger el registro de eventos'}
+          onClick={() => setRecogido((previo) => !previo)}
+        />
       </div>
       <p className="tarjeta__intro">
         {antes}
@@ -122,6 +154,7 @@ export function ProgresoEjecucion({
         </p>
       )}
 
+      <div id={idRegistro} hidden={recogido}>
       <ol className="eventos" role="log" aria-label="Eventos de la ejecución" ref={registro}>
         {eventos.map((evento) => (
           <li
@@ -136,6 +169,7 @@ export function ProgresoEjecucion({
         ))}
         {eventos.length === 0 && <li className="evento vacio">Esperando al motor…</li>}
       </ol>
+      </div>
     </section>
   )
 }

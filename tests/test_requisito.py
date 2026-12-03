@@ -260,6 +260,7 @@ def test_numeracion_por_tipo_y_unidades_descartadas():
     pares = [
         (UNIDAD, clasificacion()),
         (UNIDAD.model_copy(update={"ubicacion": "9.1"}), clasificacion(tipo="no_funcional")),
+        (UNIDAD.model_copy(update={"ubicacion": "8.1"}), clasificacion(tipo="seguridad")),
         (
             UNIDAD.model_copy(update={"ubicacion": "1, párrafo 1"}),
             clasificacion(es_requisito=False),
@@ -270,6 +271,7 @@ def test_numeracion_por_tipo_y_unidades_descartadas():
     assert [(r.id, r.ubicacion) for r in construir_requisitos(pares)] == [
         ("RF-01", "3.1"),
         ("RNF-01", "9.1"),
+        ("RS-01", "8.1"),
         ("RF-02", "3.2"),
     ]
 
@@ -310,6 +312,9 @@ def _requisito(**cambios) -> dict:
     ("cambios", "error"),
     [
         ({"id": "RNF-01"}, "no corresponde a un requisito funcional"),
+        ({"id": "RS-01"}, "no corresponde a un requisito funcional"),
+        ({"id": "RF-01", "tipo": "no_funcional"}, "no corresponde a un requisito no funcional"),
+        ({"id": "RF-01", "tipo": "seguridad"}, "no corresponde a un requisito de seguridad"),
         ({"id": "R-1"}, "id"),
         ({"texto": "corto"}, "texto"),
         ({"entidades": ["x"] * 16}, "entidades"),
@@ -330,7 +335,19 @@ def test_modelo_de_requisitos_rechaza_ids_repetidos_y_vacio():
     modelo = ModeloRequisitos(documento=documento, requisitos=[_requisito()])
     copia = ModeloRequisitos.model_validate_json(modelo.model_dump_json())
     assert copia == modelo
-    assert copia.version_esquema == "1.0"
+    assert copia.version_esquema == "1.1"
+
+
+def test_un_requisito_de_seguridad_lleva_el_prefijo_rs():
+    requisito = Requisito.model_validate(_requisito(id="RS-01", tipo="seguridad"))
+    assert requisito.tipo == "seguridad"
+
+
+def test_los_modelos_guardados_antes_de_los_requisitos_de_seguridad_se_siguen_leyendo():
+    """Los documentos procesados con la versión 1.0 (solo dos tipos) no hay que reprocesarlos."""
+    documento = {"nombre": "requisitos.pdf", "sha256": "a" * 64, "herramienta": "docling 2.148.0"}
+    guardado = {"version_esquema": "1.0", "documento": documento, "requisitos": [_requisito()]}
+    assert ModeloRequisitos.model_validate(guardado).version_esquema == "1.0"
 
 
 # --- CLI -------------------------------------------------------------------------------------

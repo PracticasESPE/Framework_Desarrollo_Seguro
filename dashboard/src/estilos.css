@@ -1,40 +1,41 @@
+/* Paleta: gris azulado muy claro de fondo, tarjetas blancas, azul de acento y texto pizarra. */
 :root {
-  --fondo: #f4f6f5;
+  --fondo: #f4f7fc;
+  --fondo-hundido: #eef2f9;
   --superficie: #ffffff;
-  --texto: #1b2420;
-  --texto-suave: #56635d;
-  --borde: #d9e0dc;
-  --acento: #1f6f5c;
-  --acento-suave: #e3f1ec;
-  --error: #b42318;
-  --error-suave: #fdecea;
-  --gate: #8a5a00;
-  --gate-suave: #fdf3dc;
-  --radio: 10px;
-  --sombra: 0 1px 2px rgb(16 24 20 / 6%), 0 2px 8px rgb(16 24 20 / 4%);
+  --texto: #3d4a5e;
+  --texto-fuerte: #263244;
+  --texto-suave: #5e6a80;
+  --texto-tenue: #6b7689;
+  --borde: #e3e8f1;
+  --acento: #2a64d8;
+  --acento-fuerte: #1f57c9;
+  --acento-suave: #eaf1fe;
+  --exito: #157a4c;
+  --exito-vivo: #2fc57a;
+  --exito-suave: #e6f7ee;
+  --aviso: #9a5800;
+  --aviso-suave: #fff3de;
+  --error: #c4313a;
+  --error-suave: #fdecee;
+  --gate: var(--aviso);
+  --gate-suave: var(--aviso-suave);
+  /* Violeta solo para los requisitos de seguridad: no se confunde con ningún estado. */
+  --seguridad: #6a3fc4;
+  --seguridad-suave: #f1ecfc;
+  /* Tarjetas más redondas que los controles: el radio marca la jerarquía. */
+  --radio: 18px;
+  --radio-control: 10px;
+  --sombra: 0 1px 2px rgb(38 50 68 / 4%), 0 10px 30px rgb(38 50 68 / 6%);
+  --letra: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  --letra-titulo: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, Roboto,
+    sans-serif;
 
-  color-scheme: light dark;
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.5;
+  color-scheme: light;
+  font-family: var(--letra);
+  line-height: 1.55;
   color: var(--texto);
   background: var(--fondo);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --fondo: #111614;
-    --superficie: #1a211e;
-    --texto: #e6ece9;
-    --texto-suave: #9aa8a1;
-    --borde: #2c3632;
-    --acento: #5cc6a6;
-    --acento-suave: #1c3029;
-    --error: #ff8a80;
-    --error-suave: #3a1d1b;
-    --gate: #f2c063;
-    --gate-suave: #352a14;
-    --sombra: none;
-  }
 }
 
 *,
@@ -56,6 +57,24 @@ p {
   margin: 0;
 }
 
+h1,
+h2,
+h3 {
+  font-family: var(--letra-titulo);
+  color: var(--texto-fuerte);
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+a {
+  color: var(--acento);
+}
+
+:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 2px;
+}
+
 code {
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 0.88em;
@@ -74,103 +93,214 @@ code {
 }
 
 .pagina {
-  max-width: 1120px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 24px 16px 32px;
+  padding: 28px 20px 40px;
   display: grid;
-  /* minmax(0, 1fr): la tabla de documentos se desplaza dentro de su tarjeta sin ensanchar la página. */
+  /* minmax(0, 1fr): las tablas se desplazan dentro de su tarjeta sin ensanchar la página. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  gap: 28px;
 }
 
-/* Cabecera */
+main {
+  min-width: 0;
+}
+
+/* Cabecera: la marca, las secciones y el estado del motor */
 .cabecera {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 16px 28px;
 }
 
-.cabecera h1 {
-  font-size: 1.35rem;
-  letter-spacing: -0.01em;
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: inherit;
+  text-decoration: none;
 }
 
-.cabecera__lema {
+.marca__logo {
+  flex: none;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 6px var(--superficie),
+    0 8px 22px rgb(47 111 235 / 25%);
+}
+
+.marca__nombre {
+  display: block;
+  font-family: var(--letra-titulo);
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--texto-fuerte);
+}
+
+.marca__lema {
+  display: block;
   color: var(--texto-suave);
-  font-size: 0.92rem;
+  font-size: 0.9rem;
 }
 
-.estado {
+.navegacion {
+  display: flex;
+  gap: 4px;
   margin-left: auto;
-  padding: 4px 12px;
+  padding: 5px;
   border-radius: 999px;
-  border: 1px solid var(--borde);
-  font-size: 0.85rem;
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+}
+
+.navegacion a {
+  padding: 7px 18px;
+  border-radius: 999px;
   color: var(--texto-suave);
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+
+.navegacion a:hover {
+  color: var(--acento);
+}
+
+.navegacion a[aria-current='page'] {
+  background: var(--acento-suave);
+  color: var(--acento);
+}
+
+/* Insignias de estado */
+.estado {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: var(--fondo-hundido);
+  color: var(--texto-suave);
+  font-size: 0.8rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-.estado--ok {
-  color: var(--acento);
-  background: var(--acento-suave);
-  border-color: transparent;
+.estado--ok,
+.estado--hecha {
+  color: var(--exito);
+  background: var(--exito-suave);
 }
 
-.estado--error {
+.estado--error,
+.estado--fallida {
   color: var(--error);
   background: var(--error-suave);
-  border-color: transparent;
+}
+
+.estado--aviso,
+.estado--incompleta,
+.estado--con_hallazgos {
+  color: var(--aviso);
+  background: var(--aviso-suave);
+}
+
+.estado--curso,
+.estado--en_curso {
+  color: var(--acento);
+  background: var(--acento-suave);
+}
+
+/* En una fila de tabla la insignia puede partirse en dos líneas sin romper la columna. */
+.estado--fila {
+  white-space: normal;
+  border-radius: 12px;
+}
+
+.estado--fuera {
+  color: var(--texto-tenue);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--borde);
+}
+
+/* El estado del motor, como una píldora flotante con su indicador. */
+.estado--motor,
+.estado--motor.estado--ok,
+.estado--motor.estado--error {
+  gap: 10px;
+  padding: 8px 16px 8px 10px;
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+  color: var(--texto-suave);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.estado--motor::before {
+  content: '';
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--texto-tenue);
+}
+
+.estado--motor.estado--ok::before {
+  background: var(--exito-vivo) center / 12px no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 8.5 3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.estado--motor.estado--error::before {
+  background: var(--error);
 }
 
 /* Disposición */
 .rejilla {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 24px;
   align-items: start;
 }
 
 .columna {
   display: grid;
-  gap: 20px;
+  gap: 24px;
   min-width: 0;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 900px) {
   .rejilla {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .cabecera {
-    flex-wrap: wrap;
-  }
-
-  .estado {
+  .navegacion {
     margin-left: 0;
   }
 }
 
 .tarjeta {
   background: var(--superficie);
-  border: 1px solid var(--borde);
   border-radius: var(--radio);
   box-shadow: var(--sombra);
-  padding: 20px;
+  padding: 24px;
   display: grid;
   /* minmax(0, 1fr): sin esto, la columna crece hasta el ancho de la tabla de requisitos y en el
      móvil la página se desborda; así la tabla se desplaza dentro de su contenedor. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 
+.tarjeta h1 {
+  font-size: 1.5rem;
+}
+
 .tarjeta h2 {
-  font-size: 1.05rem;
+  font-size: 1.1rem;
 }
 
 .tarjeta__intro {
   color: var(--texto-suave);
-  font-size: 0.92rem;
+  font-size: 0.93rem;
 }
 
 /* Zona de carga */
@@ -260,13 +390,6 @@ code {
   box-shadow: var(--sombra);
 }
 
-.pestana:focus-visible,
-.boton:focus-visible,
-.escritura__texto:focus-visible {
-  outline: 2px solid var(--acento);
-  outline-offset: 2px;
-}
-
 /* Escribir los requisitos */
 .escritura {
   display: grid;
@@ -300,14 +423,24 @@ code {
 }
 
 .boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 0;
+  border-radius: var(--radio-control);
+  background: var(--acento);
+  color: #fff;
   font: inherit;
   font-weight: 600;
-  padding: 8px 18px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--acento);
-  color: var(--superficie);
+  text-decoration: none;
   cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.boton:hover:not(:disabled) {
+  background: var(--acento-fuerte);
 }
 
 .boton:disabled {
@@ -341,6 +474,10 @@ code {
   font-weight: 600;
 }
 
+.aviso--error .aviso__titulo {
+  color: var(--error);
+}
+
 .ficha {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -357,97 +494,6 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* Fases */
-.fases {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-
-.fase {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--borde);
-  font-size: 0.9rem;
-}
-
-.fase__numero {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--fondo);
-  color: var(--texto-suave);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.fase--gate {
-  border-color: var(--gate);
-  background: var(--gate-suave);
-}
-
-.fase--gate .fase__numero {
-  background: var(--gate);
-  color: var(--superficie);
-}
-
-.fase__estado {
-  color: var(--texto-suave);
-  font-size: 0.8rem;
-}
-
-.fase__detalle {
-  grid-column: 2 / -1;
-  color: var(--texto-suave);
-  font-size: 0.82rem;
-  overflow-wrap: anywhere;
-}
-
-.fase__barra {
-  grid-column: 2 / -1;
-}
-
-.fase--en_curso {
-  border-color: var(--acento);
-  box-shadow: 0 0 0 1px var(--acento);
-}
-
-.fase--en_curso .fase__numero,
-.fase--completada .fase__numero {
-  background: var(--acento);
-  color: var(--superficie);
-}
-
-.fase__estado--en_curso,
-.fase__estado--completada {
-  color: var(--acento);
-  font-weight: 600;
-}
-
-.fase--fallida {
-  border-color: var(--error);
-  background: var(--error-suave);
-}
-
-.fase--fallida .fase__numero {
-  background: var(--error);
-  color: var(--superficie);
-}
-
-.fase__estado--fallida,
-.fase--fallida .fase__detalle {
-  color: var(--error);
-  font-weight: 600;
-}
-
 /* Progreso de la ejecución */
 .tarjeta__cabecera {
   display: flex;
@@ -455,15 +501,6 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-}
-
-.tarjeta__cabecera .estado {
-  margin-left: 0;
-}
-
-.estado--curso {
-  color: var(--acento);
-  border-color: var(--acento);
 }
 
 .progreso {
@@ -629,6 +666,11 @@ progress::-moz-progress-bar {
   color: var(--gate);
 }
 
+.tipo--seguridad {
+  background: var(--seguridad-suave);
+  color: var(--seguridad);
+}
+
 .tabla--requisitos td {
   vertical-align: top;
 }
@@ -649,19 +691,12 @@ progress::-moz-progress-bar {
   font-size: 0.8rem;
 }
 
-.boton--peligro {
-  padding: 4px 12px;
-  font-size: 0.85rem;
+.boton--peligro,
+.boton--peligro:hover:not(:disabled) {
+  padding: 6px 14px;
+  font-size: 0.88rem;
   background: var(--error-suave);
   color: var(--error);
-}
-
-.fase--cancelada {
-  border-style: dashed;
-}
-
-.fase__estado--cancelada {
-  font-weight: 600;
 }
 
 .progreso__barra--cancelada::-webkit-progress-value {
@@ -672,11 +707,14 @@ progress::-moz-progress-bar {
   background: var(--texto-suave);
 }
 
-.boton--secundario {
-  padding: 4px 12px;
-  font-size: 0.85rem;
+.boton--secundario,
+.boton--secundario:hover:not(:disabled) {
   background: var(--acento-suave);
   color: var(--acento);
+}
+
+.boton--secundario:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--acento);
 }
 
 .aviso__accion {
@@ -730,15 +768,12 @@ progress::-moz-progress-bar {
   font-size: 0.92rem;
 }
 
-/* Paso entre la fase 1 y la fase 2 */
-.tarjeta--paso {
-  border-color: var(--acento);
-  background: var(--acento-suave);
-}
-
-.tarjeta--paso .boton {
+/* Varios botones en un paso (p. ej. reanudar la fase 3 o volver a generarla entera). */
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-self: start;
-  padding: 10px 22px;
 }
 
 .pasos {
@@ -980,4 +1015,845 @@ progress::-moz-progress-bar {
   color: var(--texto-suave);
   font-size: 0.82rem;
   text-align: center;
+}
+
+/* Un servicio generado: cabecera, comprobaciones y tabla de entidades, una debajo de otra. */
+.servicio {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--borde);
+}
+
+.servicio .tarjeta__intro,
+.servicio .pasos {
+  margin: 0;
+}
+
+/* El resultado completo de una fase, desplegado bajo su título dentro de la lista de documentos. */
+.detalle-fase {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background: var(--superficie);
+  min-width: 0;
+}
+
+.detalle-fase__insignia {
+  display: flex;
+  gap: 8px;
+}
+
+/* Hallazgos del Gate 1: cada uno en su bloque, porque la regla, la ruta y el mensaje son largos. */
+.hallazgos {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hallazgo {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.hallazgo__cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.hallazgo__cabecera code,
+.hallazgo__donde code {
+  overflow-wrap: anywhere;
+}
+
+.hallazgo__donde,
+.hallazgo__mensaje {
+  margin: 0;
+}
+
+.hallazgo__donde {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+
+/* Flecha para recoger o desplegar el registro de eventos de la ejecución. */
+.tarjeta__alternar {
+  background: none;
+  border: none;
+  color: var(--texto-suave);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.tarjeta__alternar::before {
+  content: '▾';
+}
+
+.tarjeta__alternar[aria-expanded='false']::before {
+  content: '▸';
+}
+
+/* Contadores junto a un título o un botón */
+.contador {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--superficie);
+  color: var(--acento);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tarjeta__cabecera .contador {
+  background: var(--acento-suave);
+}
+
+.tarjeta__cabecera:has(.tarjeta__accion) {
+  justify-content: flex-start;
+}
+
+.tarjeta__accion {
+  margin-left: auto;
+}
+
+/* Formato del documento: el círculo de color que lo identifica en las listas */
+.formato {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--acento-suave);
+  color: var(--acento);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.formato--pdf {
+  background: var(--error-suave);
+  color: var(--error);
+}
+
+.formato--md {
+  background: var(--exito-suave);
+  color: var(--exito);
+}
+
+.formato--txt {
+  background: var(--fondo-hundido);
+  color: var(--texto-suave);
+}
+
+/* Documentos recientes */
+.recientes {
+  list-style: none;
+  margin: 0 -12px;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.reciente {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.reciente:hover {
+  background: var(--fondo);
+}
+
+.reciente__texto {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+
+.reciente__nombre {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--texto-fuerte);
+}
+
+.reciente__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  color: var(--texto-suave);
+  font-size: 0.84rem;
+}
+
+.reciente .estado {
+  max-width: 45%;
+  white-space: normal;
+  text-align: right;
+}
+
+.boton--ancho {
+  width: 100%;
+}
+
+/* Actividad del motor */
+.actividad__estado {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  color: var(--exito);
+}
+
+.actividad__estado::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--exito-vivo);
+  box-shadow: 0 0 0 4px var(--exito-suave);
+}
+
+.actividad__estado--ocupado {
+  color: var(--acento);
+}
+
+.actividad__estado--ocupado::before {
+  background: var(--acento);
+  box-shadow: 0 0 0 4px var(--acento-suave);
+  animation: latido 1.6s ease-in-out infinite;
+}
+
+.actividad__fase {
+  display: block;
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+@keyframes latido {
+  50% {
+    box-shadow: 0 0 0 7px var(--acento-suave);
+  }
+}
+
+/* Las fases del pipeline, como referencia en el inicio */
+.recorrido {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+.recorrido li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.recorrido__numero {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--fondo-hundido);
+  color: var(--texto-suave);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Los gates de seguridad tienen marca cuadrada aquí y en la pista de cada documento. */
+.recorrido__fase--gate .recorrido__numero {
+  border-radius: 8px;
+  background: var(--acento-suave);
+  color: var(--acento);
+}
+
+/* Página de un documento */
+.documento {
+  display: grid;
+  /* minmax(0, 1fr): la pista se desplaza dentro de su tarjeta en vez de ensanchar la página. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+.migas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--texto-suave);
+  font-size: 0.88rem;
+}
+
+.migas a {
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.migas a:hover {
+  text-decoration: underline;
+}
+
+.documento__cabecera {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.documento__cabecera .formato {
+  width: 60px;
+  height: 60px;
+  font-size: 0.8rem;
+}
+
+.documento__cabecera h1 {
+  font-size: clamp(1.5rem, 1.1rem + 1.4vw, 2.1rem);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+/* El nombre y la opción de cambiarlo, en la misma línea mientras quepan. */
+.documento__titulo {
+  flex: 1;
+  min-width: 0;
+}
+
+.documento__nombre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+
+.boton--texto,
+.boton--texto:hover:not(:disabled) {
+  padding: 4px 6px;
+  background: none;
+  color: var(--acento);
+  font-size: 0.88rem;
+}
+
+.boton--texto:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.renombrar {
+  display: grid;
+  gap: 6px;
+  max-width: 620px;
+}
+
+.renombrar__etiqueta {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.renombrar__fila {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.renombrar__fila .campo {
+  flex: 1 1 260px;
+  font-family: var(--letra-titulo);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--texto-fuerte);
+}
+
+.renombrar__error {
+  color: var(--error);
+  font-size: 0.88rem;
+}
+
+.campo {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-control);
+  background: var(--superficie);
+  color: inherit;
+  font: inherit;
+}
+
+.campo:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 0;
+  border-color: var(--acento);
+}
+
+.campo[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.documento__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin-top: 4px;
+  color: var(--texto-suave);
+  font-size: 0.88rem;
+}
+
+/* La pista de fases: el recorrido del documento, una parada por fase */
+.pista {
+  padding: 22px 10px 18px;
+  border-radius: var(--radio);
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+}
+
+.pista__lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(104px, 1fr);
+}
+
+.pista__paso {
+  position: relative;
+  scroll-snap-align: center;
+}
+
+/* El tramo hasta la fase siguiente; se pinta cuando esta fase dejó su resultado. */
+.pista__paso:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 20px;
+  left: calc(50% + 26px);
+  right: calc(-50% + 26px);
+  height: 2px;
+  border-radius: 2px;
+  background: var(--borde);
+}
+
+.pista__paso--hecha:not(:last-child)::after,
+.pista__paso--incompleta:not(:last-child)::after,
+.pista__paso--con_hallazgos:not(:last-child)::after {
+  background: var(--acento);
+}
+
+.pista__enlace {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 0 6px 12px;
+  border-radius: 12px;
+  color: inherit;
+  text-align: center;
+  text-decoration: none;
+}
+
+.pista__marca {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 2px solid var(--borde);
+  border-radius: 50%;
+  background: var(--superficie);
+  color: var(--texto-suave);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition:
+    transform 0.15s,
+    border-color 0.15s;
+}
+
+.pista__paso--gate .pista__marca {
+  border-radius: 13px;
+}
+
+.pista__paso--hecha .pista__marca {
+  border-color: var(--acento);
+  background: var(--acento);
+  color: #fff;
+}
+
+.pista__paso--incompleta .pista__marca,
+.pista__paso--con_hallazgos .pista__marca {
+  border-color: var(--aviso);
+  background: var(--aviso-suave);
+  color: var(--aviso);
+}
+
+.pista__paso--en_curso .pista__marca {
+  border-color: var(--acento);
+  color: var(--acento);
+  box-shadow: 0 0 0 5px var(--acento-suave);
+  animation: latido 1.6s ease-in-out infinite;
+}
+
+.pista__paso--fallida .pista__marca {
+  border-color: var(--error);
+  background: var(--error-suave);
+  color: var(--error);
+}
+
+.pista__paso--cancelada .pista__marca,
+.pista__paso--fuera .pista__marca {
+  border-style: dashed;
+}
+
+.pista__paso--fuera .pista__marca,
+.pista__paso--fuera .pista__nombre {
+  color: var(--texto-tenue);
+}
+
+.pista__nombre {
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--texto-fuerte);
+}
+
+.pista__estado {
+  font-size: 0.74rem;
+  color: var(--texto-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.pista__enlace:hover .pista__marca {
+  border-color: var(--acento);
+}
+
+.pista__enlace[aria-current='page'] .pista__marca {
+  transform: scale(1.1);
+}
+
+.pista__enlace[aria-current='page'] .pista__nombre {
+  color: var(--acento);
+}
+
+/* La fase abierta se subraya contra el borde inferior de la pista, como una pestaña. */
+.pista__enlace[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: -18px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--acento);
+}
+
+/* El panel de la fase abierta */
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+  padding: 28px;
+  border-radius: var(--radio);
+  background: var(--superficie);
+  box-shadow: var(--sombra);
+}
+
+.panel__cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.panel__cabecera h2 {
+  font-size: 1.4rem;
+}
+
+.panel__posicion {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin-top: -10px;
+  color: var(--texto-suave);
+  font-size: 0.88rem;
+}
+
+.panel__gate {
+  color: var(--acento);
+  font-weight: 600;
+}
+
+.panel__bloqueo {
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--fondo);
+  color: var(--texto-suave);
+}
+
+/* Punto de control antes de lanzar una fase: qué hace y cuánto cuesta */
+.paso {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--acento-suave);
+}
+
+.paso--repetir {
+  padding: 0;
+  background: none;
+}
+
+.paso .pasos {
+  color: var(--texto);
+}
+
+/* Dentro del panel, el progreso y el resultado no son tarjetas flotantes. */
+.panel .tarjeta {
+  padding: 20px;
+  box-shadow: none;
+  border: 1px solid var(--borde);
+  border-radius: 14px;
+}
+
+.panel .detalle-fase {
+  margin: 0;
+  padding: 20px 0 0;
+  border: 0;
+  border-top: 1px solid var(--borde);
+  border-radius: 0;
+}
+
+/* Lista de todos los documentos */
+.tabla--documentos th[scope='row'] {
+  max-width: 340px;
+  color: inherit;
+  font-weight: 600;
+}
+
+/* La celda sigue siendo una celda: la fila flexible va dentro, o la tabla se descuadra. */
+.tabla__documento {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tabla--documentos th[scope='row'] .formato {
+  width: 36px;
+  height: 36px;
+  font-size: 0.6rem;
+}
+
+.tabla--documentos th[scope='row'] a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--texto-fuerte);
+  text-decoration: none;
+}
+
+.tabla--documentos th[scope='row'] a:hover {
+  color: var(--acento);
+  text-decoration: underline;
+}
+
+.tarjeta__mas {
+  justify-self: center;
+}
+
+.tabla--documentos td:last-child {
+  white-space: normal;
+  min-width: 160px;
+}
+
+.mini-pista {
+  display: inline-flex;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.mini-pista__marca {
+  width: 20px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--borde);
+}
+
+.mini-pista__marca--hecha {
+  background: var(--acento);
+}
+
+.mini-pista__marca--incompleta,
+.mini-pista__marca--con_hallazgos {
+  background: var(--aviso);
+}
+
+.mini-pista__marca--en_curso {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--acento) 0 3px,
+    var(--acento-suave) 3px 6px
+  );
+}
+
+/* En pantallas estrechas, cada documento pasa a ser un bloque: nada queda fuera de la vista. */
+@media (max-width: 640px) {
+  .tabla--documentos > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabla--documentos,
+  .tabla--documentos > tbody,
+  .tabla--documentos > tbody > tr,
+  .tabla--documentos > tbody > tr > td {
+    display: block;
+    width: 100%;
+  }
+
+  .tabla--documentos > tbody > tr {
+    padding: 12px 0 8px;
+    border-bottom: 1px solid var(--borde);
+  }
+
+  .tabla--documentos > tbody > tr > th,
+  .tabla--documentos > tbody > tr > td {
+    padding: 3px 0;
+    border: 0;
+    white-space: normal;
+    max-width: none;
+  }
+
+  .panel {
+    padding: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actividad__estado--ocupado::before,
+  .pista__paso--en_curso .pista__marca {
+    animation: none;
+  }
+
+  .pista__marca {
+    transition: none;
+  }
+}
+
+/* Espacio en disco: cuánto ocupa el documento y cómo liberarlo. Lo destructivo va al final,
+   separado por una línea, y borrar el documento pide confirmarlo en su sitio. */
+/* .tarjeta h3 separa con una línea las secciones de la arquitectura; aquí ya la pone la zona. */
+.gestion h3 {
+  margin-bottom: 4px;
+  padding-top: 0;
+  border-top: 0;
+  font-size: 0.98rem;
+}
+
+.gestion__total strong {
+  color: var(--texto-fuerte);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gestion__fila,
+.gestion__peligro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.gestion__fila p,
+.gestion__peligro p {
+  max-width: 62ch;
+  color: var(--texto-suave);
+  font-size: 0.92rem;
+}
+
+.gestion__hecho {
+  color: var(--exito);
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.gestion__nota {
+  color: var(--aviso);
+  font-size: 0.9rem;
+}
+
+.gestion__peligro {
+  padding-top: 16px;
+  border-top: 1px solid var(--borde);
+}
+
+.confirmacion {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--radio-control);
+  background: var(--error-suave);
+  box-shadow: inset 3px 0 0 var(--error);
+}
+
+.confirmacion h3 {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.confirmacion h3:focus {
+  outline: none;
+}
+
+.confirmacion p {
+  max-width: 68ch;
+  font-size: 0.92rem;
+}
+
+.confirmacion__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* La confirmación es el único botón de borrar en rojo lleno: no se pulsa sin querer. */
+.boton--peligro-fuerte,
+.boton--peligro-fuerte:hover:not(:disabled) {
+  background: var(--error);
+  color: #fff;
+}
+
+.boton--peligro-fuerte:hover:not(:disabled) {
+  background: #a5262e;
 }

@@ -1,5 +1,6 @@
 import { useId, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react'
 import { cargarDocumento, type DocumentoCargado } from '../api'
+import { enlace } from '../ruta'
 import {
   EXTENSIONES,
   NOMBRE_ESCRITO,
@@ -230,16 +231,24 @@ function DocumentoRecibido({ documento, onProcesar, ocupado }: PropsRecibido) {
           <code>{documento.id}</code>
         </dd>
       </dl>
-      {onProcesar && (
-        <button
-          type="button"
-          className="boton aviso__accion"
-          disabled={ocupado}
-          onClick={() => onProcesar(documento)}
+      <div className="acciones aviso__accion">
+        {onProcesar && (
+          <button
+            type="button"
+            className="boton"
+            disabled={ocupado}
+            onClick={() => onProcesar(documento)}
+          >
+            Procesar documento
+          </button>
+        )}
+        <a
+          className="boton boton--secundario"
+          href={enlace({ pagina: 'documento', id: documento.id, fase: null })}
         >
-          Procesar documento
-        </button>
-      )}
+          Abrir el documento
+        </a>
+      </div>
     </div>
   )
 }

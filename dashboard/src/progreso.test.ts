@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { estadoDeFases, finDe, resultadoDe } from './progreso'
+import type { Ejecucion } from './api'
+import { ejecucionARecuperar, estadoDeFases, finDe, resultadoDe } from './progreso'
 import { evento } from './pruebas/eventSourceSimulado'
 
 const RESUMEN = {
@@ -49,5 +50,41 @@ describe('estadoDeFases', () => {
   it('devuelve el resultado de la fase', () => {
     expect(resultadoDe([evento({ tipo: 'avance', fase: 1 })])).toBeNull()
     expect(resultadoDe([evento({ tipo: 'resultado', fase: 1, resultado: RESUMEN })])).toBe(RESUMEN)
+  })
+})
+
+describe('ejecucionARecuperar', () => {
+  const base: Ejecucion = {
+    id: 'e'.repeat(32),
+    documento: 'f'.repeat(32),
+    nombre_documento: 'tienda.docx',
+    estado: 'completada',
+    fase_actual: 2,
+    progreso: 1,
+    mensaje: null,
+    cancelacion_pedida: false,
+    inicio: '2026-11-09T15:00:00Z',
+    fin: '2026-11-09T15:05:00Z',
+  }
+
+  it('prefiere la que está en marcha; si no hay, la más reciente', () => {
+    const vieja = { ...base, id: '1'.repeat(32) }
+    const enCurso = { ...base, id: '2'.repeat(32), estado: 'en_curso' as const, fase_actual: 3 }
+    expect(ejecucionARecuperar([vieja, enCurso])).toEqual({
+      id: enCurso.id,
+      documento: base.documento,
+      nombreDocumento: 'tienda.docx',
+      fase: 3,
+    })
+    expect(ejecucionARecuperar([vieja])?.id).toBe(vieja.id)
+    expect(ejecucionARecuperar([])).toBeNull()
+  })
+
+  it('una fase 1 que aún no publicó nada no tiene fase_actual', () => {
+    expect(ejecucionARecuperar([{ ...base, fase_actual: null }])?.fase).toBe(1)
+  })
+
+  it('antes del primer evento usa la fase que se pidió al lanzarla', () => {
+    expect(ejecucionARecuperar([{ ...base, fase: 3, fase_actual: null }])?.fase).toBe(3)
   })
 })

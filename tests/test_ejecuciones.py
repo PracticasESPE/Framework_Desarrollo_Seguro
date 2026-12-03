@@ -154,7 +154,11 @@ def test_la_fase_1_completa_llega_por_sse(entorno):
     assert progresos[-1] == 1.0
 
     resultado = next(e for e in lista if e["tipo"] == "resultado")["resultado"]
-    assert (resultado["funcionales"], resultado["no_funcionales"]) == (2, 0)
+    assert (resultado["funcionales"], resultado["no_funcionales"], resultado["seguridad"]) == (
+        2,
+        0,
+        0,
+    )
     assert resultado["descartadas"] == 1
     assert resultado["etiquetas"] == {"autenticacion": 2}
     assert [r["id"] for r in resultado["requisitos"]] == ["RF-01", "RF-02"]
@@ -257,7 +261,7 @@ def test_el_registro_descarta_las_terminadas_mas_antiguas():
     terminadas: list[Ejecucion] = []
     for _ in range(3):
         listo = threading.Event()
-        ejecucion = registro.iniciar("d" * 32, lambda _e, listo=listo: listo.set())
+        ejecucion, _ = registro.iniciar("d" * 32, lambda _e, listo=listo: listo.set())
         listo.wait(timeout=5)
         while not ejecucion.terminada:
             threading.Event().wait(0.01)
@@ -265,6 +269,24 @@ def test_el_registro_descarta_las_terminadas_mas_antiguas():
 
     assert registro.obtener(terminadas[0].id) is None
     assert [registro.obtener(e.id) for e in terminadas[1:]] == terminadas[1:]
+
+
+def test_la_respuesta_al_crear_no_depende_de_lo_que_el_hilo_ya_hizo(monkeypatch):
+    """Un trabajo que termina al instante (p. ej. el LLM rechaza la clave) no cambia lo que se
+    responde al crear: la creación se describe tal como era antes de arrancar el hilo."""
+    arrancar = threading.Thread.start
+
+    def arrancar_y_esperar(hilo):
+        arrancar(hilo)
+        hilo.join(timeout=5)
+
+    monkeypatch.setattr(threading.Thread, "start", arrancar_y_esperar)
+
+    ejecucion, al_crear = RegistroEjecuciones().iniciar("d" * 32, lambda _e: None)
+
+    assert ejecucion.estado == "completada"  # el hilo ya terminó...
+    assert al_crear.estado == "en_curso"  # ...pero lo respondido es el momento de la creación
+    assert al_crear.id == ejecucion.id
 
 
 # --- Estado, cancelación y resultado (#53) ----------------------------------------------------

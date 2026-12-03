@@ -33,6 +33,8 @@ from orchestrator.llm.base import ErrorLimiteLLM, ErrorLLM, ErrorProveedorLLM, P
 
 # Más allá de esto no compensa esperar a que el proveedor recupere su límite por minuto.
 ESPERA_MAXIMA_S = 120.0
+# Unidades por petición al LLM. Con más, una sección supera el límite de tokens por minuto de Groq.
+LOTE_UNIDADES = 12
 
 # Criterio de cada etiqueta de seguridad. Es el mismo con el que se etiquetó el dataset de
 # evaluación (evaluation/datasets/README.md, «Criterio de las etiquetas»), y sigue el OWASP API
@@ -97,9 +99,14 @@ si una unidad contiene varios requisitos, clasifícala igualmente una sola vez:
   documento y lo que el cliente dice que queda fuera del alcance. Las reglas sobre lo que puede o
   no puede hacer cada perfil («cada perfil solo puede…», «solo el personal puede…») sí son
   requisitos.
-- tipo: "funcional" si describe una función o comportamiento del sistema (incluidas las historias
-  de usuario); "no_funcional" si es una cualidad o restricción: seguridad transversal,
-  rendimiento, disponibilidad, uso, privacidad, registro o integración técnica.
+- tipo: "funcional" si describe una función o comportamiento del sistema, incluidas las historias
+  de usuario y lo que cada perfil puede o no puede hacer, aunque tenga que ver con la seguridad
+  (iniciar sesión, recuperar la contraseña, ver solo lo suyo); "seguridad" si es una cualidad o
+  restricción de seguridad que aplica a todo el sistema o a una parte sin ser una función: cómo
+  se guardan las contraseñas, el cifrado de las comunicaciones o de los datos, la caducidad de
+  las sesiones, los límites de peticiones, el registro de auditoría o la protección de los datos
+  personales; "no_funcional" para las demás cualidades o restricciones: rendimiento,
+  disponibilidad, uso, registro técnico o integración.
 - actor: quién realiza la acción o a quién beneficia, en minúsculas y en singular (p. ej.
   "cliente", "administrador", "sistema").
 - accion: qué hace o qué debe cumplirse, en pocas palabras.
@@ -157,12 +164,18 @@ def clasificar_unidades(
         if al_avanzar:
             al_avanzar(titulo, len(a_clasificar))
         contexto = [u for u in seccion if u.bloque == "tabla"]
-        prompt = construir_prompt(titulo, a_clasificar, contexto, codigo)
-        resultado = _clasificar_seccion(
-            prompt, a_clasificar, proveedor, intentos, esperas_s, dormir
-        )
-        pares.extend(zip(a_clasificar, resultado, strict=True))
+        # Cada lote va en su propia petición: una sección larga supera el límite de tokens por
+        # minuto del plan gratuito (error 413). El orden de los resultados no cambia.
+        for lote in _lotes(a_clasificar, LOTE_UNIDADES):
+            prompt = construir_prompt(titulo, lote, contexto, codigo)
+            resultado = _clasificar_seccion(prompt, lote, proveedor, intentos, esperas_s, dormir)
+            pares.extend(zip(lote, resultado, strict=True))
     return pares
+
+
+def _lotes(unidades: list[UnidadTexto], tamano: int) -> list[list[UnidadTexto]]:
+    """Parte la lista en trozos consecutivos de como máximo `tamano` unidades."""
+    return [unidades[i : i + tamano] for i in range(0, len(unidades), tamano)]
 
 
 def construir_prompt(

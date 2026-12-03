@@ -6,17 +6,40 @@ on:
   push:
     branches: [dev, test, main]
   workflow_dispatch:
+    inputs:
+      documento:
+        description: >-
+          Fases 1 a 4 con un documento del dataset (evaluation/fases_1_4.py). «ninguno» ejecuta
+          el pipeline de siempre.
+        type: choice
+        options: [ninguno, 01_tienda_en_linea, 02_gestion_academica, 03_citas_medicas]
+        default: ninguno
+      reutilizar:
+        description: >-
+          Reutilizar las fases 1 y 2 ya guardadas en evaluation/resultados/sprint4/fases_1_4/ y
+          generar solo las fases 3 y 4 (ahorra cuota del LLM).
+        type: boolean
+        default: false
+      nivel_pruebas:
+        description: >-
+          Modelo de las pruebas Jest de la fase 3: razonamiento (el de la evaluación) o rapido, que
+          gasta mucha menos cuota pero cambia los resultados.
+        type: choice
+        options: [razonamiento, rapido]
+        default: razonamiento
 
 permissions:
   contents: read
 
+# La evaluación de un documento tiene su propio grupo: un push a la misma rama no la cancela.
 concurrency:
-  group: framework-${{ github.ref }}
+  group: framework-${{ github.ref }}-${{ inputs.documento || 'ninguno' }}
   cancel-in-progress: true
 
 jobs:
   pipeline:
     name: Pipeline por fases
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     # Versión fijada: ubuntu-latest pasa a Ubuntu 26 desde el 19/10/2026 y cambiaría el
     # entorno a mitad del proyecto. Se actualiza a propósito, no por sorpresa.
     runs-on: ubuntu-24.04
@@ -361,8 +384,9 @@ jobs:
   # validaciones de la especificación y el texto generado los cubre pytest en el pipeline.
   plantilla:
     name: Plantilla NestJS (servicio de ejemplo)
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     # Base de datos del servicio de ejemplo para probar sus controles en ejecución.
@@ -399,9 +423,43 @@ jobs:
           --data-file templates/microservicio_nestjs/ejemplos/pedidos.yml
           templates/microservicio_nestjs salida/servicios/pedidos
 
+      # El árbol de archivos, las rutas, el módulo, el esquema Prisma y las marcas del LLM son los
+      # que corresponden a la especificación (orchestrator/generation/estructura.py, #69). Como el
+      # de dependencias, se ejecuta como script, sin el motor completo.
+      - name: Estructura del servicio generado
+        run: |
+          set -o pipefail
+          uv run --no-project --with pyyaml==6.* \
+            python orchestrator/generation/estructura.py salida/servicios/pedidos | tee estructura.txt
+          {
+            echo "### Árbol de archivos del servicio generado (pedidos)"
+            echo '```'
+            cat estructura.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Paquetes npm alucinados (slopsquatting): nada se instala si no está en
+      # knowledge_base/dependencias_permitidas.yaml. Revisa el package.json y el package-lock.json
+      # que genera la plantilla (origen, integridad sha512 y versiones). Se ejecuta como script,
+      # sin el motor completo.
+      - name: Dependencias permitidas (antes de instalar)
+        run: >-
+          uv run --no-project --with pydantic==2.* --with pyyaml==6.*
+          python orchestrator/generation/dependencias.py salida/servicios/pedidos
+
+      # El Gate 1 no analiza el lock de la plantilla (package-lock.json.jinja no es un lock hasta
+      # renderizarse): aquí Trivy revisa el del servicio generado, con la versión del Gate 1. Lo
+      # que tenga vulnerabilidades altas o críticas aquí lo heredaría cada servicio generado.
+      - name: Trivy fs del servicio generado (dependencias)
+        run: >-
+          docker run --rm -v "$PWD/salida/servicios/pedidos:/servicio:ro"
+          aquasec/trivy:0.71.1 fs --quiet --scanners vuln --severity HIGH,CRITICAL
+          --exit-code 1 /servicio
+
+      # npm ci: exactamente el package-lock.json que genera la plantilla, con su integridad.
       - name: Instalar dependencias (sin scripts de instalación)
         working-directory: salida/servicios/pedidos
-        run: npm install --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Esquema Prisma y cliente
         working-directory: salida/servicios/pedidos
@@ -442,12 +500,226 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Las pruebas que genera la plantilla (unitarias de cada servicio y de la API completa), sin
+      # base de datos ni Keycloak. Son las mismas que ejecutará la fase 9 del servicio.
+      - name: Pruebas generadas (Jest)
+        working-directory: salida/servicios/pedidos
+        run: |
+          set -o pipefail
+          npm run test:cov -- --ci --coverageReporters=text-summary 2>&1 | tee jest.txt
+          {
+            echo "### Pruebas generadas del servicio (Jest)"
+            echo '```'
+            grep -E "^(Tests|Test Suites):|%" jest.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Segundo ejemplo con todos los tipos de campo, fechas obligatorias y límites poco habituales:
+      # lo que pedidos.yml no cubre también tiene que compilar y pasar sus pruebas.
+      - name: Servicio con todos los tipos de campo (compilación y pruebas)
+        run: |
+          uvx copier@9.19.1 copy --defaults \
+            --data-file templates/microservicio_nestjs/ejemplos/todos-los-tipos.yml \
+            templates/microservicio_nestjs salida/servicios/historia_clinica
+          uv run --no-project --with pyyaml==6.* python orchestrator/generation/estructura.py \
+            salida/servicios/historia_clinica > /dev/null
+          cd salida/servicios/historia_clinica
+          npm ci --ignore-scripts --no-audit --no-fund
+          DATABASE_URL=postgresql://ci:ci@localhost:5432/historia_clinica_db npm run prisma:generate
+          npm run typecheck
+          npm run build
+          npm test -- --ci
+
+      # La misma versión de Hadolint que el Gate 1.
+      - name: Hadolint del Dockerfile generado
+        working-directory: salida/servicios/pedidos
+        run: docker run --rm -i hadolint/hadolint:v2.15.1 hadolint --failure-threshold warning - < Dockerfile
+
+      # La evidencia de la parte 4: la imagen se construye desde el servicio generado y se prueba
+      # como en producción (PostgreSQL desechable, solo lectura y sin capacidades de Linux).
+      - name: Imagen del servicio generado
+        working-directory: salida/servicios/pedidos
+        run: |
+          set -o pipefail
+          docker build -t fw-pedidos:ci .
+          node ../../../templates/microservicio_nestjs/verificacion/probar-imagen.mjs fw-pedidos:ci | tee imagen.txt
+          {
+            echo "### Imagen construida desde el servicio generado"
+            echo '```'
+            docker image ls fw-pedidos:ci --format '{{.Repository}}:{{.Tag}}  {{.Size}}  {{.ID}}'
+            cat imagen.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Gate 1 sobre el código generado (#71): el mismo análisis estático que el servicio de referencia,
+  # servicio por servicio, con la misma política de OPA. Los SARIF se publican en GitHub code
+  # scanning con una categoría por servicio y herramienta (gate1/<servicio>/<herramienta>).
+  # Por ahora analiza los dos ejemplos de la plantilla; el generador de N servicios (#70) los
+  # dejará en la misma carpeta.
+  gate1-servicios:
+    name: Gate 1 sobre los servicios generados
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+
+      - name: Preparar uv
+        uses: astral-sh/setup-uv@v10.3.0
+
+      - name: Preparar Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Preparar OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: 1.21.x
+
+      # Con el motor: cada servicio se genera con su estructura validada (#69).
+      - name: Generar los servicios
+        run: |
+          for ejemplo in pedidos todos-los-tipos; do
+            uv run framework servicio generar \
+              "templates/microservicio_nestjs/ejemplos/$ejemplo.yml" --destino salida/servicios
+          done
+
+      # El ESLint del framework, con las versiones exactas de su lock y sin scripts.
+      - name: Preparar ESLint del framework
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix eslint
+
+      - name: "Fase 4 sobre los servicios generados: Security Gate 1"
+        run: bash scripts/gate1-servicios.sh salida/servicios
+
+      - name: "Decisión OPA: Gate 1 de cada servicio"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/servicios/*/*.sarif') != '' }}
+        run: uv run framework gates servicios
+
+      # Una sola subida: cada SARIF lleva su categoría en runAutomationDetails.id.
+      - name: "Publicar SARIF de los servicios generados"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/servicios-github/*.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/servicios-github
+
+      - name: Guardar los SARIF y las decisiones como artefacto
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: gate1-servicios
+          path: |
+            salida/security/sarif/servicios/
+            salida/gates/servicios/
+          if-no-files-found: warn
+
+  # Fases 1 a 4 con un documento del dataset (#75, #76), con el LLM real: requisitos,
+  # arquitectura con el ciclo LLM ↔ OPA, los microservicios de la fase 3 y el Gate 1 sobre ellos.
+  # Se lanza a mano (Actions > Run workflow, o `gh workflow run`) porque gasta llamadas al LLM.
+  # Sin Neo4j ni GraphRAG: la base de conocimiento no se carga en el CI.
+  evaluacion:
+    name: Fases 1 a 4 con un documento del dataset
+    if: github.event_name == 'workflow_dispatch' && inputs.documento != 'ninguno'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      # El documento por variable de entorno, nunca interpolado en el script (inyección).
+      DOCUMENTO: ${{ inputs.documento }}
+      REUTILIZAR: ${{ inputs.reutilizar }}
+      LLM_PROVIDER: groq
+      # OpenRouter (modelos :free) y Claude (de pago) entran en la cadena solo si el repositorio
+      # tiene su secreto: un respaldo sin clave se omite (orchestrator/llm/fabrica.py).
+      LLM_RESPALDO: gemini,openrouter,deepseek,claude
+      LLM_NIVEL_PRUEBAS: ${{ inputs.nivel_pruebas }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      # Segundas claves, opcionales: si el secreto no existe queda vacío y no se usa.
+      GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+      GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+      OPENROUTER_API_KEY_2: ${{ secrets.OPENROUTER_API_KEY_2 }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      DEEPSEEK_API_KEY_2: ${{ secrets.DEEPSEEK_API_KEY_2 }}
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+
+      - name: Preparar Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Preparar uv (motor en Python)
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+
+      - name: Preparar OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: 1.21.x
+
+      - name: Caché de los modelos de Docling
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/huggingface
+          key: docling-modelos-${{ hashFiles('uv.lock') }}
+          restore-keys: docling-modelos-
+
+      - name: Preparar ESLint del framework
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix eslint
+
+      - name: "Fases 1 a 4"
+        run: |
+          set -o pipefail
+          mkdir -p salida
+          opciones=(--sin-grafo)
+          if [ "$REUTILIZAR" = "true" ]; then opciones+=(--reutilizar); fi
+          uv run python -m evaluation.fases_1_4 "$DOCUMENTO" "${opciones[@]}" 2>&1 | tee salida/evaluacion.txt
+          {
+            echo "## Fases 1 a 4: $DOCUMENTO"
+            echo
+            cat evaluation/resultados/sprint4/fases_1_4/README.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # El script ya pide la decisión de OPA de cada servicio y la añade al resumen del job.
+      - name: "Publicar SARIF de los servicios generados"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/servicios-github/*.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/servicios-github
+
+      # Los resultados (para copiarlos en evaluation/resultados) y el código generado, sin las
+      # dependencias.
+      - name: Guardar los resultados y los servicios generados
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: fases-1-4-${{ inputs.documento }}
+          path: |
+            evaluation/resultados/sprint4/fases_1_4/
+            salida/evaluacion.txt
+            salida/servicios/eval-*/
+            !salida/servicios/**/node_modules/**
+            salida/security/sarif/servicios/
+            salida/gates/servicios/
+          if-no-files-found: warn
+
   # El dashboard es la interfaz del propio framework, no parte de lo que genera. Por eso no entra
   # en el Gate 1, cuyos SARIF alimentan la decisión de OPA y las métricas de cada ejecución, sino
   # que se revisa aquí con las mismas herramientas. Trivy fs y Gitleaks del Gate 1 ya cubren su
   # package-lock.json y su historial.
   dashboard:
     name: Dashboard (React + Vite)
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

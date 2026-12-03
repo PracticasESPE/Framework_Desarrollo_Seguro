@@ -1,0 +1,194 @@
+servicio: gestion
+descripcion: Administración de médicos, especialidades y sedes; configuración de horarios;
+  generación de reportes de ocupación; envío de notificaciones (recordatorios, avisos
+  de acceso urgente); manejo de datos personales y cumplimiento de derechos; exposición
+  de APIs diferenciadas para pacientes y personal.
+base_datos: gestion_db
+puerto: 3006
+entidades:
+- nombre: medico
+  campos:
+  - nombre: nombre
+    tipo: texto
+    requerido: true
+    min: 1
+    max: 100
+  - nombre: apellido
+    tipo: texto
+    requerido: true
+    min: 1
+    max: 100
+  - nombre: email
+    tipo: correo
+    requerido: true
+    unico: true
+  - nombre: especialidad_id
+    tipo: referencia
+    requerido: true
+    entidad: especialidad
+  - nombre: telefono
+    tipo: texto
+    requerido: false
+    max: 20
+  - nombre: activo
+    tipo: booleano
+    requerido: true
+- nombre: especialidad
+  campos:
+  - nombre: nombre
+    tipo: texto
+    requerido: true
+    unico: true
+    max: 100
+  - nombre: duracion_bloque
+    tipo: entero
+    requerido: true
+    min: 20
+    max: 40
+- nombre: sede
+  campos:
+  - nombre: nombre
+    tipo: texto
+    requerido: true
+    unico: true
+    max: 100
+  - nombre: direccion
+    tipo: texto
+    requerido: true
+    max: 200
+  - nombre: telefono
+    tipo: texto
+    requerido: false
+    max: 20
+- nombre: horario
+  campos:
+  - nombre: medico_id
+    tipo: referencia
+    requerido: true
+    entidad: medico
+  - nombre: sede_id
+    tipo: referencia
+    requerido: true
+    entidad: sede
+  - nombre: dia_semana
+    tipo: enumeracion
+    requerido: true
+    valores:
+    - lunes
+    - martes
+    - miercoles
+    - jueves
+    - viernes
+    - sabado
+    - domingo
+  - nombre: hora_inicio
+    tipo: fecha_hora
+    requerido: true
+  - nombre: duracion_minutos
+    tipo: entero
+    requerido: true
+    min: 20
+    max: 40
+- nombre: reporte
+  campos:
+  - nombre: tipo
+    tipo: enumeracion
+    requerido: true
+    valores:
+    - ocupacion
+    - ausencias
+    - tiempos_espera
+  - nombre: sede_id
+    tipo: referencia
+    requerido: true
+    entidad: sede
+  - nombre: especialidad_id
+    tipo: referencia
+    requerido: true
+    entidad: especialidad
+  - nombre: fecha_inicio
+    tipo: fecha
+    requerido: true
+  - nombre: fecha_fin
+    tipo: fecha
+    requerido: true
+  - nombre: valor
+    tipo: decimal
+    requerido: true
+    min: 0.0
+- nombre: notificacion
+  campos:
+  - nombre: tipo
+    tipo: enumeracion
+    requerido: true
+    valores:
+    - recordatorio
+    - aviso_acceso_urgente
+    - receta
+    - resultado_examen
+  - nombre: destinatario_id
+    tipo: uuid
+    descripcion: identificador del usuario en Keycloak
+    requerido: true
+  - nombre: mensaje
+    tipo: texto
+    requerido: true
+    max: 500
+  - nombre: leido
+    tipo: booleano
+    requerido: true
+- nombre: datos_personales
+  campos:
+  - nombre: paciente_id
+    tipo: referencia
+    requerido: true
+    entidad: paciente
+  - nombre: nombre
+    tipo: texto
+    requerido: true
+    max: 100
+  - nombre: apellido
+    tipo: texto
+    requerido: true
+    max: 100
+  - nombre: email
+    tipo: correo
+    requerido: true
+  - nombre: telefono
+    tipo: texto
+    requerido: false
+    max: 20
+  - nombre: direccion
+    tipo: texto
+    requerido: false
+    max: 200
+  - nombre: fecha_nacimiento
+    tipo: fecha
+    requerido: false
+- nombre: paciente
+  campos:
+  - nombre: usuario_keycloak_id
+    tipo: uuid
+    descripcion: identificador del usuario en Keycloak
+    requerido: true
+    unico: true
+  - nombre: datos_personales_id
+    tipo: referencia
+    requerido: false
+    entidad: datos_personales
+- nombre: aviso
+  campos:
+  - nombre: paciente_id
+    tipo: referencia
+    requerido: true
+    entidad: paciente
+  - nombre: mensaje
+    tipo: texto
+    requerido: true
+    max: 500
+  - nombre: fecha
+    tipo: fecha_hora
+    requerido: true
+  - nombre: visto
+    tipo: booleano
+    requerido: true

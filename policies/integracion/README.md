@@ -46,3 +46,16 @@ docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.
 Los 10 avisos actuales son endurecimiento que no rompe el entorno local y se resolverá al generar
 el Compose del sistema (fase 7, sprint 5): `no-new-privileges` en los cuatro servicios, imágenes
 fijadas por digest, healthcheck en Keycloak y Keycloak en modo producción.
+
+## Compose generado por la fase 7
+
+`framework integracion compose <carpeta de la fase 3>` escribe un `docker-compose.yml` que ya trae
+`no-new-privileges` y `healthcheck` en todos sus servicios, puertos solo en `127.0.0.1`, imágenes con
+versión fija y secretos solo como `${VAR}`. Se comprueba con la misma política:
+
+```bash
+docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test salida/servicios/<carpeta>/docker-compose.yml --policy policies/integracion --namespace integracion.compose
+```
+
+Resultado esperado: 0 fallos (incluye el validador de tokens `gateway-auth`). Quedan solo los avisos de «imagen sin digest», porque las imágenes de
+los servicios se construyen en el equipo y no tienen digest hasta publicarse.
