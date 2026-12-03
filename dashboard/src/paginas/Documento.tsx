@@ -6,6 +6,8 @@ import {
   type EventoEjecucion,
   type Fase,
 } from '../api'
+import { GestionDocumento } from '../componentes/GestionDocumento'
+import { NombreDocumento } from '../componentes/NombreDocumento'
 import { PanelFase } from '../componentes/PanelFase'
 import { PistaFases } from '../componentes/PistaFases'
 import { faseSugerida, situacionDeFase } from '../estadoDocumento'
@@ -42,6 +44,8 @@ interface Props {
   version: string
   onLanzar: (fase: number, reanudar: boolean) => void
   onCancelar: () => Promise<void>
+  onRenombrado: (documento: DocumentoCargado) => void
+  onBorrado: (bytesLiberados: number) => void
 }
 
 /** La página de un documento: su propio recorrido por el pipeline, una fase a la vez. */
@@ -68,8 +72,12 @@ export function Documento(props: Props) {
         <span className={`formato formato--${documento.formato}`} aria-hidden="true">
           {documento.formato.toUpperCase()}
         </span>
-        <div>
-          <h1 id="titulo-documento">{documento.nombre}</h1>
+        <div className="documento__titulo">
+          <NombreDocumento
+            documento={documento}
+            idTitulo="titulo-documento"
+            onRenombrado={props.onRenombrado}
+          />
           <p className="documento__meta">
             <span>Cargado el {formatearFecha(documento.fecha)}</span>
             <span>{formatearTamano(documento.tamano)}</span>
@@ -127,6 +135,12 @@ export function Documento(props: Props) {
       ) : (
         <p className="vacio">El pipeline no tiene una fase {activa}.</p>
       )}
+      <GestionDocumento
+        documento={documento}
+        procesando={enCurso !== undefined}
+        version={version}
+        onBorrado={props.onBorrado}
+      />
     </article>
   )
 }

@@ -1,7 +1,9 @@
 # Vocabulario común de la respuesta esperada de todos los documentos del dataset.
 # Las etiquetas son las de la comparación de LLM del sprint 1 (evaluation/comparacion_llm).
 # Si la clasificación de la fase 1 fija otro vocabulario, se actualizan aquí y en las referencias.
-tipos: [funcional, no_funcional]
+# «seguridad» (RS-NN) se añadió después de escribir las referencias, que solo usan los dos
+# primeros: al evaluar, un requisito de seguridad cuenta como no funcional (evaluation/fase1).
+tipos: [funcional, no_funcional, seguridad]
 etiquetas:
   - autenticacion
   - autorizacion

@@ -19,6 +19,7 @@ import { Documentos } from './paginas/Documentos'
 import { Inicio } from './paginas/Inicio'
 import { ejecucionARecuperar, finDe, useEventosEjecucion, type EjecucionSeguida } from './progreso'
 import { enlace, navegar, useRuta, type Ruta } from './ruta'
+import { formatearTamano } from './validacion'
 
 type Conexion = { tipo: 'conectando' } | { tipo: 'conectado'; salud: Salud } | { tipo: 'sin-conexion' }
 
@@ -46,6 +47,8 @@ export default function App() {
   const [seguida, setSeguida] = useState<EjecucionSeguida | null>(null)
   const [lanzando, setLanzando] = useState(false)
   const [fallo, setFallo] = useState<Fallo | null>(null)
+  // Lo que se dice en la lista de documentos al volver de borrar uno.
+  const [avisoBorrado, setAvisoBorrado] = useState<string | null>(null)
   const { eventos, conexion: conexionEventos } = useEventosEjecucion(seguida?.id ?? null)
   const terminada = finDe(eventos) !== null || conexionEventos === 'perdida'
   const ocupado = lanzando || (seguida !== null && !terminada)
@@ -93,6 +96,29 @@ export default function App() {
   useEffect(() => {
     document.scrollingElement?.scrollTo?.({ top: 0 })
   }, [idPagina])
+  // El aviso de borrado vale para la visita a la lista que sigue al borrado, no para las demás.
+  const [paginaAnterior, setPaginaAnterior] = useState(ruta.pagina)
+  if (ruta.pagina !== paginaAnterior) {
+    setPaginaAnterior(ruta.pagina)
+    if (ruta.pagina !== 'documentos') setAvisoBorrado(null)
+  }
+
+  function renombrado(documento: DocumentoCargado) {
+    setDocumentos((previos) => previos.map((d) => (d.id === documento.id ? documento : d)))
+    setSeguida((actual) =>
+      actual?.documento === documento.id ? { ...actual, nombreDocumento: documento.nombre } : actual,
+    )
+  }
+
+  function borrado(documento: DocumentoCargado, bytesLiberados: number) {
+    setDocumentos((previos) => previos.filter((d) => d.id !== documento.id))
+    // El motor olvida sus ejecuciones: la actividad no debe enlazar a un documento que ya no está.
+    setSeguida((actual) => (actual?.documento === documento.id ? null : actual))
+    setAvisoBorrado(
+      `Se borró ${documento.nombre} y se liberaron ${formatearTamano(bytesLiberados)}.`,
+    )
+    navegar({ pagina: 'documentos' })
+  }
 
   function pagina() {
     switch (ruta.pagina) {
@@ -111,7 +137,7 @@ export default function App() {
           />
         )
       case 'documentos':
-        return <Documentos documentos={documentos} version={version} />
+        return <Documentos documentos={documentos} version={version} aviso={avisoBorrado} />
       case 'documento': {
         const documento = documentos.find((d) => d.id === ruta.id)
         if (!documento) return <DocumentoAusente conexion={conexion} />
@@ -129,6 +155,8 @@ export default function App() {
             onCancelar={async () => {
               if (seguida) await cancelarEjecucion(seguida.id)
             }}
+            onRenombrado={renombrado}
+            onBorrado={(bytes) => borrado(documento, bytes)}
           />
         )
       }

@@ -83,4 +83,8 @@ describe('ejecucionARecuperar', () => {
   it('una fase 1 que aún no publicó nada no tiene fase_actual', () => {
     expect(ejecucionARecuperar([{ ...base, fase_actual: null }])?.fase).toBe(1)
   })
+
+  it('antes del primer evento usa la fase que se pidió al lanzarla', () => {
+    expect(ejecucionARecuperar([{ ...base, fase: 3, fase_actual: null }])?.fase).toBe(3)
+  })
 })

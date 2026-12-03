@@ -14,13 +14,13 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from orchestrator.ingest.requisito import IdRequisito
 from orchestrator.knowledge.graphrag import ContextoGraphRAG
 from orchestrator.llm.prompts.comun import AVISO_DATOS, Prompt, bloque, nuevo_codigo
 
 VERSION = "1.0"
 
 CuerpoMetodo = Annotated[str, StringConstraints(max_length=4000)]
-IdRequisito = Annotated[str, StringConstraints(pattern=r"^(RF|RNF)-\d{2,3}$")]
 Frase = Annotated[str, StringConstraints(max_length=300)]
 
 # Firmas de los métodos del punto de extensión, tal como los deja la plantilla.

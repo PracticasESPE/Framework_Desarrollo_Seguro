@@ -81,14 +81,15 @@
           "type": "array"
         },
         "id": {
-          "pattern": "^(RF|RNF)-\\d{2,3}$",
+          "pattern": "^(RF|RNF|RS)-\\d{2,3}$",
           "title": "Id",
           "type": "string"
         },
         "tipo": {
           "enum": [
             "funcional",
-            "no_funcional"
+            "no_funcional",
+            "seguridad"
           ],
           "title": "Tipo",
           "type": "string"
@@ -126,8 +127,11 @@
   "description": "Contenido de modelo_requisitos.json, la salida de la fase 1.",
   "properties": {
     "version_esquema": {
-      "const": "1.0",
-      "default": "1.0",
+      "default": "1.1",
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
       "title": "Version Esquema",
       "type": "string"
     },

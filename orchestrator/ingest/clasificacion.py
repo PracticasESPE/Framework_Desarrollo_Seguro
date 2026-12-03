@@ -99,9 +99,14 @@ si una unidad contiene varios requisitos, clasifícala igualmente una sola vez:
   documento y lo que el cliente dice que queda fuera del alcance. Las reglas sobre lo que puede o
   no puede hacer cada perfil («cada perfil solo puede…», «solo el personal puede…») sí son
   requisitos.
-- tipo: "funcional" si describe una función o comportamiento del sistema (incluidas las historias
-  de usuario); "no_funcional" si es una cualidad o restricción: seguridad transversal,
-  rendimiento, disponibilidad, uso, privacidad, registro o integración técnica.
+- tipo: "funcional" si describe una función o comportamiento del sistema, incluidas las historias
+  de usuario y lo que cada perfil puede o no puede hacer, aunque tenga que ver con la seguridad
+  (iniciar sesión, recuperar la contraseña, ver solo lo suyo); "seguridad" si es una cualidad o
+  restricción de seguridad que aplica a todo el sistema o a una parte sin ser una función: cómo
+  se guardan las contraseñas, el cifrado de las comunicaciones o de los datos, la caducidad de
+  las sesiones, los límites de peticiones, el registro de auditoría o la protección de los datos
+  personales; "no_funcional" para las demás cualidades o restricciones: rendimiento,
+  disponibilidad, uso, registro técnico o integración.
 - actor: quién realiza la acción o a quién beneficia, en minúsculas y en singular (p. ej.
   "cliente", "administrador", "sistema").
 - accion: qué hace o qué debe cumplirse, en pocas palabras.

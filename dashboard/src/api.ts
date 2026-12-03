@@ -61,6 +61,8 @@ export interface Ejecucion {
   documento: string
   nombre_documento: string
   estado: EstadoEjecucion
+  /** Fase que se pidió al lanzarla; se sabe desde la creación (fase_actual llega después). */
+  fase?: number | null
   fase_actual: number | null
   progreso: number | null
   mensaje: string | null
@@ -69,9 +71,11 @@ export interface Ejecucion {
   fin: string | null
 }
 
+export type TipoRequisito = 'funcional' | 'no_funcional' | 'seguridad'
+
 export interface Requisito {
   id: string
-  tipo: 'funcional' | 'no_funcional'
+  tipo: TipoRequisito
   texto: string
   ubicacion: string
   actor: string
@@ -85,6 +89,8 @@ export interface ResumenFase1 {
   archivo: string
   funcionales: number
   no_funcionales: number
+  /** Requisitos de seguridad (RS-NN). Falta en los resultados anteriores a que existieran. */
+  seguridad?: number
   descartadas: number
   etiquetas: Record<string, number>
   requisitos: Requisito[]
@@ -342,7 +348,9 @@ export interface EstadoDocumento {
  */
 export async function obtenerRequisitosGuardados(idDocumento: string): Promise<ResumenFase1> {
   const id = encodeURIComponent(idDocumento)
-  const modelo = await leer<{ requisitos: Requisito[] }>(await fetch(`/documentos/${id}/requisitos`))
+  const modelo = await leer<{ version_esquema?: string; requisitos: Requisito[] }>(
+    await fetch(`/documentos/${id}/requisitos`),
+  )
   const etiquetas = new Map<string, number>()
   for (const requisito of modelo.requisitos) {
     for (const etiqueta of requisito.etiquetas) etiquetas.set(etiqueta, (etiquetas.get(etiqueta) ?? 0) + 1)
@@ -351,6 +359,11 @@ export async function obtenerRequisitosGuardados(idDocumento: string): Promise<R
     archivo: `${idDocumento}.modelo_requisitos.json`,
     funcionales: modelo.requisitos.filter((r) => r.tipo === 'funcional').length,
     no_funcionales: modelo.requisitos.filter((r) => r.tipo === 'no_funcional').length,
+    // El esquema 1.0 no separaba los requisitos de seguridad: no hay cifra que mostrar.
+    seguridad:
+      modelo.version_esquema === '1.0'
+        ? undefined
+        : modelo.requisitos.filter((r) => r.tipo === 'seguridad').length,
     descartadas: 0,
     etiquetas: Object.fromEntries([...etiquetas].sort((a, b) => b[1] - a[1])),
     requisitos: modelo.requisitos,
@@ -410,4 +423,52 @@ export async function cargarDocumento(archivo: File): Promise<DocumentoCargado> 
     body: archivo,
   })
   return leer<DocumentoCargado>(respuesta)
+}
+
+/** Cambia el nombre que se muestra; la extensión tiene que seguir siendo la misma. */
+export async function renombrarDocumento(id: string, nombre: string): Promise<DocumentoCargado> {
+  return leer<DocumentoCargado>(
+    await fetch(`/documentos/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre }),
+    }),
+  )
+}
+
+export interface EspacioDocumento {
+  bytes: number
+  generaciones: number
+  generaciones_anteriores: number
+  bytes_anteriores: number
+}
+
+export interface Liberado {
+  bytes_liberados: number
+  borradas: number
+}
+
+export async function obtenerEspacio(id: string): Promise<EspacioDocumento> {
+  return leer<EspacioDocumento>(await fetch(`/documentos/${encodeURIComponent(id)}/espacio`))
+}
+
+/** Borra el documento y todo lo que generó; la trazabilidad en Neo4j se conserva. */
+export async function borrarDocumento(id: string): Promise<Liberado> {
+  return leer<Liberado>(
+    await fetch(`/documentos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  )
+}
+
+/** Borra las generaciones de la fase 3 que ya no se usan; la última se conserva. */
+export async function borrarGeneracionesAnteriores(id: string): Promise<Liberado> {
+  return leer<Liberado>(
+    await fetch(`/documentos/${encodeURIComponent(id)}/generaciones-anteriores`, {
+      method: 'DELETE',
+    }),
+  )
+}
+
+/** El mensaje de un error para mostrarlo, o el que se da por defecto si no es un Error. */
+export function mensajeDeError(fallo: unknown, porDefecto: string): string {
+  return fallo instanceof Error ? fallo.message : porDefecto
 }

@@ -29,9 +29,10 @@ from pydantic import (
 
 from orchestrator.ingest.normalizacion import UnidadTexto
 
-VERSION_ESQUEMA = "1.0"
+# 1.1 añade los requisitos de seguridad (RS-NN); los modelos 1.0 se siguen leyendo tal cual.
+VERSION_ESQUEMA = "1.1"
 
-TipoRequisito = Literal["funcional", "no_funcional"]
+TipoRequisito = Literal["funcional", "no_funcional", "seguridad"]
 # Las mismas de evaluation/datasets/vocabulario.yaml (lo comprueba tests/test_requisito.py).
 Etiqueta = Literal[
     "autenticacion",
@@ -44,7 +45,14 @@ Etiqueta = Literal[
     "limite_peticiones",
     "auditoria",
 ]
-PREFIJO_POR_TIPO: dict[str, str] = {"funcional": "RF", "no_funcional": "RNF"}
+NOMBRE_TIPO: dict[str, str] = {
+    "funcional": "funcional",
+    "no_funcional": "no funcional",
+    "seguridad": "de seguridad",
+}
+PREFIJO_POR_TIPO: dict[str, str] = {"funcional": "RF", "no_funcional": "RNF", "seguridad": "RS"}
+# Lo usan también la arquitectura y los prompts de la fase 3: un solo patrón para todos.
+IdRequisito = Annotated[str, StringConstraints(pattern=r"^(RF|RNF|RS)-\d{2,3}$")]
 
 Corto = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Accion = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
@@ -128,7 +136,7 @@ class ClasificacionRequisito(BaseModel):
 class Requisito(_Semantica):
     """Un requisito del modelo estructurado, trazable hasta su frase en el documento."""
 
-    id: Annotated[str, StringConstraints(pattern=r"^(RF|RNF)-\d{2,3}$")]
+    id: IdRequisito
     tipo: TipoRequisito
     texto: Annotated[str, StringConstraints(min_length=10, max_length=2000)] = Field(
         description="Frase literal del documento, tal como quedó tras la normalización"
@@ -139,7 +147,9 @@ class Requisito(_Semantica):
     def _id_segun_tipo(self) -> Self:
         prefijo = self.id.split("-")[0]
         if prefijo != PREFIJO_POR_TIPO[self.tipo]:
-            raise ValueError(f"El id {self.id} no corresponde a un requisito {self.tipo}")
+            raise ValueError(
+                f"El id {self.id} no corresponde a un requisito {NOMBRE_TIPO[self.tipo]}"
+            )
         return self
 
 
@@ -156,7 +166,7 @@ class ModeloRequisitos(BaseModel):
 
     model_config = _ESTRICTO
 
-    version_esquema: Literal["1.0"] = VERSION_ESQUEMA
+    version_esquema: Literal["1.0", "1.1"] = VERSION_ESQUEMA
     documento: DocumentoOrigen
     requisitos: list[Requisito] = Field(min_length=1)
 
@@ -177,7 +187,7 @@ def construir_requisitos(
     Las unidades que el LLM marca como no requisito se descartan. Las tablas solo dan contexto a
     los requisitos que las citan y no se convierten en requisitos por sí mismas.
     """
-    contadores = {"funcional": 0, "no_funcional": 0}
+    contadores = dict.fromkeys(PREFIJO_POR_TIPO, 0)
     requisitos = []
     for unidad, clasificacion in pares:
         if not clasificacion.es_requisito or unidad.bloque == "tabla":

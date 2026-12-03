@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from orchestrator.ingest.requisito import IdRequisito
 from orchestrator.llm.base import Nivel
 from orchestrator.llm.prompts.comun import AVISO_DATOS, Prompt, bloque, nuevo_codigo
 from orchestrator.llm.prompts.logica import (
@@ -39,7 +40,6 @@ METODOS_PRISMA = (
     "deleteMany",
 )
 
-IdRequisito = Annotated[str, StringConstraints(pattern=r"^(RF|RNF)-\d{2,3}$")]
 Frase = Annotated[str, StringConstraints(max_length=300)]
 Nombre = Annotated[
     str, StringConstraints(min_length=5, max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")

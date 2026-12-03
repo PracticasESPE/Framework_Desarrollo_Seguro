@@ -170,6 +170,27 @@ tiene tres páginas, y la dirección dice cuál se ve (enrutado con `#`, porque 
   menos 4,5:1 en el texto. Se quitó el modo oscuro. La letra es la del sistema (Segoe UI en
   Windows): la CSP de la API solo permite recursos propios, así que no se cargan fuentes externas.
 
+## Versión 5: gestionar cada documento y requisitos de seguridad
+
+- **Cambiar el nombre.** «Cambiar nombre», junto al título de la página del documento, llama a
+  `PATCH /documentos/{id}`. Solo cambia la ficha: los archivos conservan el nombre que generó el
+  servidor, y la extensión no puede cambiar porque de ella sale el formato.
+- **Espacio en disco.** Tarjeta al final de la página. Usa `GET /documentos/{id}/espacio` para saber
+  cuánto ocupa el documento (sin las dependencias compartidas de los servicios).
+  «Borrar generaciones anteriores» (`DELETE /documentos/{id}/generaciones-anteriores`) deja solo la
+  última carpeta de la fase 3.
+- **Borrar el documento.** «Borrar documento» pide confirmarlo en su sitio y llama a
+  `DELETE /documentos/{id}`; después vuelve a la lista con un aviso de cuánto se liberó. El motor
+  mueve todo a `salida/.papelera/` y lo vacía. No sigue los enlaces de `node_modules` y no toca la
+  trazabilidad en Neo4j. Si el motor está procesando el documento, o un archivo está abierto en
+  otro programa, responde 409 y no borra nada.
+- **Recargar justo después de lanzar una fase.** `GET /ejecuciones` devuelve `fase`, la fase pedida,
+  desde la creación. El dashboard la sigue aunque el motor aún no haya publicado ningún evento.
+- **Requisitos de seguridad.** «Requisitos identificados» cuenta los de seguridad (ids `RS-NN`, en
+  violeta). Los modelos guardados con el esquema 1.0 no los separaban: la tarjeta lo avisa.
+
+Decisiones y alternativas: `docs/superpowers/specs/2026-12-02-gestion-documentos-y-requisitos-seguridad.md`.
+
 ## Uso
 
 Con la API del motor sirviendo el dashboard compilado:

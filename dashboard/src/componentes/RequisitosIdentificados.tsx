@@ -1,4 +1,4 @@
-import type { ResumenFase1 } from '../api'
+import type { ResumenFase1, TipoRequisito } from '../api'
 import { TarjetaResultado } from './TarjetaResultado'
 
 interface Props {
@@ -6,6 +6,12 @@ interface Props {
   incrustado?: boolean
   /** Reconstruido del disco: no sabe cuántas unidades se descartaron ni si se registró en Neo4j. */
   desdeDisco?: boolean
+}
+
+const NOMBRE_TIPO: Record<TipoRequisito, string> = {
+  funcional: 'Requisito funcional',
+  no_funcional: 'Requisito no funcional',
+  seguridad: 'Requisito de seguridad',
 }
 
 /** Resultado de la fase 1. El texto viene del documento del cliente: React lo escapa al mostrarlo. */
@@ -31,6 +37,12 @@ export function RequisitosIdentificados({ resumen, incrustado = false, desdeDisc
           <dt>No funcionales</dt>
           <dd>{resumen.no_funcionales}</dd>
         </div>
+        {resumen.seguridad !== undefined && (
+          <div>
+            <dt>De seguridad</dt>
+            <dd>{resumen.seguridad}</dd>
+          </div>
+        )}
         {!desdeDisco && (
           <div>
             <dt>Descartados</dt>
@@ -38,6 +50,13 @@ export function RequisitosIdentificados({ resumen, incrustado = false, desdeDisc
           </div>
         )}
       </dl>
+
+      {desdeDisco && resumen.seguridad === undefined && (
+        <p className="tarjeta__intro">
+          Se procesó antes de que la fase 1 separara los requisitos de seguridad: los que haya
+          están entre los no funcionales. Vuelve a procesar el documento para verlos aparte.
+        </p>
+      )}
 
       {etiquetas.length > 0 && (
         <ul className="chips" aria-label="Etiquetas de seguridad">
@@ -63,7 +82,9 @@ export function RequisitosIdentificados({ resumen, incrustado = false, desdeDisc
             {resumen.requisitos.map((requisito) => (
               <tr key={requisito.id}>
                 <td>
-                  <span className={`tipo tipo--${requisito.tipo}`}>{requisito.id}</span>
+                  <span className={`tipo tipo--${requisito.tipo}`} title={NOMBRE_TIPO[requisito.tipo]}>
+                    {requisito.id}
+                  </span>
                 </td>
                 <td className="tabla__texto tabla__requisito">
                   {requisito.texto}

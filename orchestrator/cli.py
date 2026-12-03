@@ -1005,7 +1005,8 @@ def requisitos_clasificar(
     registrar_uso(llm, "clasificar")
     typer.echo(
         f"Requisitos: {len(modelo.requisitos)} (funcionales: {tipos['funcional']}, "
-        f"no funcionales: {tipos['no_funcional']}); unidades descartadas: {descartadas}"
+        f"no funcionales: {tipos['no_funcional']}, de seguridad: {tipos['seguridad']}); "
+        f"unidades descartadas: {descartadas}"
     )
     typer.echo(
         "Etiquetas de seguridad: "
@@ -1081,7 +1082,7 @@ def requisitos_registrar(
     typer.echo(f"Documento: {datos.documento.nombre}")
     typer.echo(
         f"Requisitos registrados: {registrados} (funcionales: {tipos['funcional']}, "
-        f"no funcionales: {tipos['no_funcional']})"
+        f"no funcionales: {tipos['no_funcional']}, de seguridad: {tipos['seguridad']})"
     )
 
 

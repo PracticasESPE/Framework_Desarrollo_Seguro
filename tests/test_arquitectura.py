@@ -61,6 +61,26 @@ def _modelo() -> ModeloRequisitos:
     )
 
 
+def test_la_arquitectura_acepta_requisitos_de_seguridad():
+    """Los ids RS-NN de la fase 1 llegan a la arquitectura igual que los RF y RNF: en un
+    servicio, como transversales y en una decisión."""
+    propuesta = _propuesta(
+        servicios=[_servicio("usuarios", ["RF-01", "RS-01"])],
+        transversales=["RNF-01", "RS-02"],
+        decisiones=[
+            {
+                "id": "D-01",
+                "titulo": "Contraseñas con hash",
+                "decision": "Las contraseñas se guardan con Argon2id en el servicio de usuarios.",
+                "justificacion": "Lo pide el requisito de seguridad RS-01.",
+                "requisitos": ["RS-01"],
+            }
+        ],
+    )
+    assert propuesta.servicios[0].requisitos == ["RF-01", "RS-01"]
+    assert propuesta.transversales == ["RNF-01", "RS-02"]
+
+
 def _servicio(nombre, requisitos, depende_de=()):
     return {
         "nombre": nombre,
