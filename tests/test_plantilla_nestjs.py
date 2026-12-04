@@ -92,6 +92,10 @@ def test_genera_el_esqueleto_del_ejemplo(tmp_path: Path, ejemplo: dict):
         "src/dto/linea-pedido-respuesta.dto.ts",
         "src/dto/pedido-pagina.dto.ts",
         "src/dto/pedido-respuesta.dto.ts",
+        "src/eventos/consumidor.controller.ts",
+        "src/eventos/evento.ts",
+        "src/eventos/publicador.ts",
+        "src/eventos/publicar-eventos.interceptor.ts",
         "src/linea-pedido.controller.ts",
         "src/linea-pedido.service.spec.ts",
         "src/linea-pedido.service.ts",
@@ -567,6 +571,26 @@ CASOS_INVALIDOS = {
         _cambiar(lambda d: _campo(d, 0, 0).update(descripcion="a\n@IsOptional()")),
         "salto de línea",
     ),
+    "eventos: escucharse a sí mismo": (
+        _cambiar(lambda d: d.update(eventos={"publica": False, "consume": ["pedidos"]})),
+        "distinto de este",
+    ),
+    "eventos: un servicio con código en el nombre": (
+        _cambiar(lambda d: d.update(eventos={"publica": False, "consume": ["pagos'); x('"]})),
+        "nombre de servicio válido",
+    ),
+    "eventos: un servicio repetido": (
+        _cambiar(lambda d: d.update(eventos={"publica": False, "consume": ["pagos", "pagos"]})),
+        "repite un servicio",
+    ),
+    "eventos: una clave de más": (
+        _cambiar(lambda d: d.update(eventos={"publica": True, "consume": [], "exchange": "x"})),
+        "solo admite",
+    ),
+    "eventos: publica no es booleano": (
+        _cambiar(lambda d: d.update(eventos={"publica": "si", "consume": []})),
+        "eventos debe tener",
+    ),
 }
 
 
@@ -623,7 +647,7 @@ def test_cli_genera_el_servicio(tmp_path: Path):
     assert "Servicio pedidos generado" in resultado.output
     # El árbol de archivos y el resultado de la validación de la estructura.
     assert "|   |-- dto/\n|   |   |-- actualizar-linea-pedido.dto.ts" in resultado.output
-    assert "8 carpetas, 47 archivos" in resultado.output
+    assert "9 carpetas, 51 archivos" in resultado.output
     assert "Estructura validada; rutas: /api/pedidos/pedido, /api/pedidos/linea-pedido" in (
         resultado.output
     )
@@ -919,3 +943,64 @@ def test_sin_campos_obligatorios_no_genera_la_prueba_del_cuerpo_vacio(tmp_path: 
     e2e = _leer(_generar(tmp_path, datos), "test/notas.e2e-spec.ts")
     assert "sin los campos obligatorios" not in e2e
     assert "decimal" not in e2e  # sin decimales no declara su ayuda
+
+
+# --- Event bus (fase 7, #84) --------------------------------------------------------------------
+
+
+def test_sin_eventos_el_servicio_no_se_conecta_a_rabbitmq(tmp_path: Path, ejemplo: dict):
+    carpeta = _generar(tmp_path, ejemplo)
+
+    modulo = _leer(carpeta, "src/pedidos.module.ts")
+    assert "ConsumidorEventos" not in modulo and "APP_INTERCEPTOR" not in modulo
+    assert "PublicadorEventos" not in modulo
+    main = _leer(carpeta, "src/main.ts")
+    assert "leerEntorno(process.env, 3002);" in main
+    assert "connectMicroservice" not in main
+    assert "RABBITMQ_URL" not in _leer(carpeta, ".env.example")
+
+
+def test_un_productor_publica_despues_de_cambiar_datos(tmp_path: Path, ejemplo: dict):
+    carpeta = _generar(tmp_path, {**ejemplo, "eventos": {"publica": True, "consume": []}})
+
+    modulo = _leer(carpeta, "src/pedidos.module.ts")
+    assert "import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE }" in modulo
+    assert "{ provide: APP_INTERCEPTOR, useClass: PublicarEventosInterceptor }" in modulo
+    assert "ConsumidorEventos" not in modulo
+    assert "leerEntorno(process.env, 3002, { rabbitmq: true })" in _leer(carpeta, "src/main.ts")
+    interceptor = _leer(carpeta, "src/eventos/publicar-eventos.interceptor.ts")
+    # Cada controlador sabe de qué entidad es, sin acceso por clave dinámica.
+    assert "case 'PedidoController':\n      return 'pedido';" in interceptor
+    assert "case 'LineaPedidoController':\n      return 'linea_pedido';" in interceptor
+    publicador = _leer(carpeta, "src/eventos/publicador.ts")
+    assert 'const SERVICIO = "pedidos";' in publicador
+    evento = _leer(carpeta, "src/eventos/evento.ts")
+    # Solo identificadores en el evento, nunca los datos del registro.
+    assert "export class EventoDominio" in evento and "forbidNonWhitelisted: true" in evento
+    assert "RABBITMQ_URL=amqp://eventos:CAMBIAR@localhost:5672" in _leer(carpeta, ".env.example")
+
+
+def test_un_consumidor_escucha_a_cada_productor_de_la_arquitectura(tmp_path: Path, ejemplo: dict):
+    eventos = {"publica": False, "consume": ["inventario", "pagos_web"]}
+    carpeta = _generar(tmp_path, {**ejemplo, "eventos": eventos})
+
+    consumidor = _leer(carpeta, "src/eventos/consumidor.controller.ts")
+    assert "@EventPattern('inventario.#')" in consumidor
+    assert "@EventPattern('pagos_web.#')" in consumidor
+    assert "recibirDePagosWeb(" in consumidor
+    # Un mensaje que no es un evento válido se descarta sin reencolar.
+    assert "canal.nack(mensaje, false, false);" in consumidor
+    modulo = _leer(carpeta, "src/pedidos.module.ts")
+    assert "controllers: [PedidoController, LineaPedidoController, ConsumidorEventos]" in modulo
+    main = _leer(carpeta, "src/main.ts")
+    assert "opcionesConsumidor(entorno.rabbitmq, 'pedidos.eventos')" in main
+    assert "await app.startAllMicroservices();" in main
+
+
+def test_el_guard_y_el_filtro_solo_actuan_en_http(tmp_path: Path, ejemplo: dict):
+    carpeta = _generar(tmp_path, ejemplo)
+
+    guard = _leer(carpeta, "src/seguridad/jwt-auth.guard.ts")
+    assert "if (contexto.getType() !== 'http') return true;" in guard
+    filtro = _leer(carpeta, "src/seguridad/filtro-errores.ts")
+    assert "if (host.getType() !== 'http') {" in filtro

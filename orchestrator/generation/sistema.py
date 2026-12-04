@@ -49,6 +49,7 @@ from orchestrator.generation.logica import (
 )
 from orchestrator.generation.parametros import (
     ErrorParametros,
+    EventosServicio,
     ParametrosServicio,
     especificacion,
     parametros_de_arquitectura,
@@ -115,6 +116,10 @@ class ServicioGenerado(BaseModel):
     compila: bool | None = Field(default=None, description="None si no se compiló")
     errores_tsc: list[str] = Field(default_factory=list)
     error: str | None = Field(default=None, description="Por qué el servicio no se completó")
+    eventos: EventosServicio = Field(
+        default_factory=EventosServicio,
+        description="Si publica eventos y de qué servicios los escucha (RabbitMQ, fase 7)",
+    )
 
     @computed_field
     @property
@@ -282,6 +287,7 @@ def _resumen_inicial(parametros: ParametrosServicio) -> ServicioGenerado:
             EntidadGenerada(nombre=e.nombre, ruta=e.ruta, logica="omitida")
             for e in parametros.entidades
         ],
+        eventos=parametros.eventos,
     )
 
 

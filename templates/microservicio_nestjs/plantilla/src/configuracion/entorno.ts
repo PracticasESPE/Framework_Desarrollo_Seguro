@@ -13,6 +13,8 @@ export interface Entorno {
   documentacion: boolean;
   /** Niveles del registro de Nest. */
   registro: LogLevel[];
+  /** URL de RabbitMQ: solo si el servicio publica o escucha eventos. */
+  rabbitmq?: string;
 }
 
 /** Configuración ausente o inválida: el servicio no arranca. */
@@ -71,6 +73,7 @@ function url(valor: string, protocolos: string[]): URL | undefined {
 export function leerEntorno(
   env: NodeJS.ProcessEnv,
   puertoPorDefecto: number,
+  opciones: { rabbitmq?: boolean } = {},
 ): Entorno {
   const problemas: string[] = [];
 
@@ -125,6 +128,28 @@ export function leerEntorno(
     problemas.push('KEYCLOAK_JWKS_URI debe ser una URL http(s)');
   }
 
+  // RabbitMQ solo si el servicio publica o escucha eventos (lo decide la arquitectura).
+  let rabbitmq: string | undefined;
+  if (opciones.rabbitmq) {
+    if (!env.RABBITMQ_URL) {
+      problemas.push('Falta RABBITMQ_URL');
+    } else {
+      const broker = url(env.RABBITMQ_URL, ['amqp:', 'amqps:']);
+      if (!broker) {
+        problemas.push('RABBITMQ_URL debe ser una URL amqp:// o amqps://');
+      } else if (
+        nombre === 'production' &&
+        ['', CLAVE_DE_EJEMPLO].includes(decodificar(broker.password).toLowerCase())
+      ) {
+        problemas.push(
+          'RABBITMQ_URL no tiene contraseña o usa la de .env.example; en producción hace falta la real',
+        );
+      } else {
+        rabbitmq = env.RABBITMQ_URL;
+      }
+    }
+  }
+
   if (problemas.length > 0) {
     throw new ConfiguracionInvalida(problemas);
   }
@@ -133,5 +158,6 @@ export function leerEntorno(
     puerto,
     documentacion: nombre !== 'production',
     registro: nivelesDeRegistro(nombre),
+    ...(rabbitmq ? { rabbitmq } : {}),
   };
 }

@@ -90,6 +90,9 @@ export class JwtAuthGuard implements CanActivate {
   }
 
   async canActivate(contexto: ExecutionContext): Promise<boolean> {
+    // Este guard protege las rutas HTTP. Un evento de RabbitMQ no trae token: lo autentica el
+    // broker (usuario y contraseña de RABBITMQ_URL) y el consumidor valida su contenido.
+    if (contexto.getType() !== 'http') return true;
     const solicitud = contexto.switchToHttp().getRequest<SolicitudAutenticada>();
     const token = extraerToken(solicitud.headers.authorization);
     if (!token) throw new UnauthorizedException(TOKEN_INVALIDO);

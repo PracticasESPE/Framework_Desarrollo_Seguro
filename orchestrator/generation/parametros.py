@@ -32,6 +32,7 @@ from orchestrator.llm.prompts.especificacion import (
     ENTIDADES_RESERVADAS,
     EntidadesPropuestas,
     EspecificacionServicio,
+    EventosEspecificacion,
     descripcion_de,
     esquema_de_entidades,
     identificador_de_entidad,
@@ -64,6 +65,19 @@ class EntidadDelServicio(BaseModel):
     ruta: str
 
 
+class EventosServicio(BaseModel):
+    """Con quién se habla el servicio por eventos, según las dependencias asíncronas."""
+
+    model_config = ConfigDict(frozen=True)
+
+    publica: bool = False
+    consume: tuple[str, ...] = ()
+
+    @property
+    def usa_eventos(self) -> bool:
+        return self.publica or bool(self.consume)
+
+
 class ParametrosServicio(BaseModel):
     """Lo que la arquitectura fija de un servicio para la plantilla."""
 
@@ -77,6 +91,7 @@ class ParametrosServicio(BaseModel):
     audiencia: str
     entidades: tuple[EntidadDelServicio, ...]
     requisitos: tuple[str, ...]
+    eventos: EventosServicio = EventosServicio()
 
     @property
     def nombres_de_entidades(self) -> list[str]:
@@ -167,6 +182,32 @@ def _advertencias_de_entidades_compartidas(
     return advertencias
 
 
+def _eventos_de(arquitectura: Any) -> dict[str, EventosServicio]:
+    """Quién publica y quién escucha: si C depende de P de forma asíncrona, C escucha a P.
+
+    Solo cuentan los servicios de la propia arquitectura (OPA ya exige que las dependencias
+    existan) y nunca uno mismo.
+    """
+    nombres = {s.nombre for s in arquitectura.servicios}
+    consume = {
+        s.nombre: tuple(
+            sorted(
+                {
+                    d.servicio
+                    for d in s.depende_de
+                    if d.tipo == "asincrona" and d.servicio in nombres and d.servicio != s.nombre
+                }
+            )
+        )
+        for s in arquitectura.servicios
+    }
+    productores = {p for escuchados in consume.values() for p in escuchados}
+    return {
+        nombre: EventosServicio(publica=nombre in productores, consume=escuchados)
+        for nombre, escuchados in consume.items()
+    }
+
+
 def parametros_de_arquitectura(arquitectura: Any) -> ParametrosArquitectura:
     """Los parámetros de la plantilla de cada servicio de `arquitectura` (un Arquitectura).
 
@@ -175,6 +216,7 @@ def parametros_de_arquitectura(arquitectura: Any) -> ParametrosArquitectura:
     problemas: list[str] = []
     advertencias: list[str] = []
     servicios: list[ParametrosServicio] = []
+    eventos = _eventos_de(arquitectura)
     for indice, servicio in enumerate(arquitectura.servicios):
         entidades = _entidades(servicio, problemas)
         if not servicio.entidades:
@@ -192,6 +234,7 @@ def parametros_de_arquitectura(arquitectura: Any) -> ParametrosArquitectura:
                 audiencia=f"{servicio.nombre}-api",
                 entidades=tuple(entidades),
                 requisitos=tuple(servicio.requisitos),
+                eventos=eventos[servicio.nombre],
             )
         )
 
@@ -228,4 +271,7 @@ def especificacion(
         base_datos=parametros.base_datos,
         puerto=parametros.puerto,
         entidades=propuesta.entidades,
+        eventos=EventosEspecificacion(
+            publica=parametros.eventos.publica, consume=list(parametros.eventos.consume)
+        ),
     )

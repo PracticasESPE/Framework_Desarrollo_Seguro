@@ -2530,6 +2530,7 @@ integracion_app = typer.Typer(help="Fase 7: integración de los servicios.", no_
 app.add_typer(integracion_app, name="integracion")
 
 DASHBOARD_TRAEFIK = "http://127.0.0.1:8090"
+CONSOLA_RABBITMQ = "http://127.0.0.1:15673"
 
 
 @integracion_app.command("compose")
@@ -2559,6 +2560,11 @@ def integracion_compose(
         typer.echo(f"  .env: se añadió {variable}, que le faltaba.")
     typer.echo(f"Para levantarlo: cd {carpeta}; docker compose up --build -d")
     typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
+    if resultado.con_eventos:
+        typer.echo(
+            f"Consola de RabbitMQ: {CONSOLA_RABBITMQ} (usuario «eventos», contraseña "
+            "RABBITMQ_PASSWORD del .env)"
+        )
 
 
 if __name__ == "__main__":

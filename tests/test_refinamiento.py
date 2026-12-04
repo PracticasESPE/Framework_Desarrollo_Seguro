@@ -13,9 +13,7 @@ from orchestrator.refinement import (
 from orchestrator.refinement.identificar import SIN_CWE
 
 
-def _hallazgo(
-    huella: str, severidad: Severidad, cwe: list[str] | None = None
-) -> Hallazgo:
+def _hallazgo(huella: str, severidad: Severidad, cwe: list[str] | None = None) -> Hallazgo:
     return Hallazgo(
         herramienta="semgrep",
         regla_id=f"regla-{huella}",
@@ -64,9 +62,7 @@ def test_priorizar_ordena_por_severidad_y_luego_por_numero_de_cwe():
 
 
 def test_priorizar_desempata_por_huella_para_que_el_orden_sea_estable():
-    identificados = identificar(
-        [_hallazgo("z", Severidad.ALTA), _hallazgo("a", Severidad.ALTA)]
-    )
+    identificados = identificar([_hallazgo("z", Severidad.ALTA), _hallazgo("a", Severidad.ALTA)])
 
     assert [p.identificado.huella for p in priorizar(identificados)] == ["a", "z"]
 

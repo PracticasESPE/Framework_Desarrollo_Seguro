@@ -210,6 +210,23 @@ def esquema_de_entidades(esperadas: Sequence[str]) -> type[EntidadesPropuestas]:
     return EntidadesDeLaArquitectura
 
 
+class EventosEspecificacion(BaseModel):
+    """Con quién se habla el servicio por eventos (RabbitMQ). Lo decide la arquitectura: si otro
+    servicio depende de este de forma asíncrona, este publica; si este depende de otro así,
+    escucha sus eventos."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    publica: bool = False
+    consume: list[Identificador] = Field(default_factory=list, max_length=15)
+
+    @model_validator(mode="after")
+    def _sin_repetidos(self) -> EventosEspecificacion:
+        if len(set(self.consume)) != len(self.consume):
+            raise ValueError("eventos.consume repite un servicio")
+        return self
+
+
 class EspecificacionServicio(BaseModel):
     """La especificación completa que recibe la plantilla Copier."""
 
@@ -220,6 +237,13 @@ class EspecificacionServicio(BaseModel):
     base_datos: Identificador
     puerto: int = Field(ge=1024, le=65535)
     entidades: list[Entidad] = Field(min_length=1, max_length=20)
+    eventos: EventosEspecificacion = Field(default_factory=EventosEspecificacion)
+
+    @model_validator(mode="after")
+    def _no_se_escucha_a_si_mismo(self) -> EspecificacionServicio:
+        if self.servicio in self.eventos.consume:
+            raise ValueError("un servicio no puede escuchar sus propios eventos")
+        return self
 
     def para_plantilla(self) -> dict[str, Any]:
         datos = self.model_dump(exclude={"entidades"})
