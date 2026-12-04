@@ -160,6 +160,34 @@ entidades:
     {%- endif -%}
     {{- ns.error -}}
 
+eventos:
+  type: yaml
+  default: {"publica": false, "consume": []}
+  help: >-
+    Con quién se habla el servicio por eventos (RabbitMQ): «publica» (true si otro servicio escucha
+    sus eventos) y «consume» (los servicios cuyos eventos escucha). Lo decide la arquitectura: una
+    dependencia «asincrona» de C hacia P hace que C escuche y P publique.
+  validator: >-
+    {%- set identificador = '^[a-z][a-z0-9_]{1,39}$' -%}
+    {%- set ns = namespace(error="") -%}
+    {%- if eventos is not mapping or eventos.publica is not boolean
+           or eventos.consume is not sequence or eventos.consume is string
+           or eventos.consume is mapping or eventos.consume | length > 15 -%}
+      {%- set ns.error = "eventos debe tener «publica» (true o false) y «consume» (una lista de hasta 15 servicios)" -%}
+    {%- elif eventos.keys() | reject('in', ['publica', 'consume']) | list | length > 0 -%}
+      {%- set ns.error = "eventos solo admite «publica» y «consume»" -%}
+    {%- else -%}
+      {%- for p in eventos.consume if not ns.error -%}
+        {%- if p is not string or not p | regex_search(identificador) or p == servicio -%}
+          {%- set ns.error = "Cada servicio de eventos.consume debe ser un nombre de servicio válido y distinto de este" -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- if not ns.error and eventos.consume | unique | list | length != eventos.consume | length -%}
+        {%- set ns.error = "eventos.consume repite un servicio" -%}
+      {%- endif -%}
+    {%- endif -%}
+    {{- ns.error -}}
+
 # --- Calculado: no se pregunta ni se guarda en las respuestas ------------------------------------
 #
 # Las entidades con los nombres derivados (clase, archivo, propiedad) y los valores por defecto ya

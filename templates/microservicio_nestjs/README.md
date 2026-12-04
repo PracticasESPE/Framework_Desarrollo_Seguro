@@ -89,6 +89,30 @@ entidades:
 Cada entidad lleva además `id` (UUID), `creadoEn` y `actualizadoEn`; esos tres nombres no se pueden
 usar como campos.
 
+### Eventos (RabbitMQ, fase 7)
+
+```yaml
+eventos:
+  publica: true                 # otro servicio escucha los eventos de este
+  consume: [pedidos, pagos]     # servicios cuyos eventos escucha este
+```
+
+Lo calcula el generador desde la arquitectura: si C depende de P de forma `asincrona`, C escucha a
+P y P publica. Sin `eventos` (o con los dos en falso y vacío), el servicio no se conecta a RabbitMQ.
+
+- **Publicar:** un interceptor publica en el exchange `eventos` (topic) después de crear,
+  actualizar o eliminar con éxito, con la clave `<servicio>.<entidad>.<accion>` y solo
+  `{ id, entidad, accion, ocurrido_en }`, nunca los datos del registro. No toca los servicios de
+  entidad. Si el broker no responde, la petición no falla (como mucho una vez; el outbox queda
+  pendiente).
+- **Escuchar:** `ConsumidorEventos` tiene un handler `@EventPattern('<productor>.#')` por servicio
+  de `consume` y su cola durable `<servicio>.eventos`. Valida cada mensaje con lista blanca y, si no
+  es un evento válido, lo descarta sin reencolar; si lo es, lo registra y lo confirma (`ack`
+  manual).
+- **Configuración:** el servicio exige `RABBITMQ_URL` (amqp o amqps) y en producción rechaza la
+  contraseña de ejemplo. El guard de Keycloak y el filtro de errores solo actúan en HTTP: un evento
+  lo autentica el broker.
+
 ### Tipos de campo
 
 | Tipo | Prisma | Validación del DTO | Opciones (valor por defecto) |

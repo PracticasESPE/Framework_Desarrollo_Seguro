@@ -126,4 +126,37 @@ describe('leerEntorno', () => {
     expect(mensaje).toContain('DATABASE_URL');
     expect(mensaje).not.toContain(CLAVE);
   });
+
+  describe('RABBITMQ_URL (servicios con eventos)', () => {
+    const broker = `amqp://eventos:${CLAVE}@rabbitmq:5672`;
+
+    it('solo se exige si el servicio publica o escucha eventos', () => {
+      expect(leerEntorno(valido, 3000).rabbitmq).toBeUndefined();
+      expect(() => leerEntorno(valido, 3000, { rabbitmq: true })).toThrow('Falta RABBITMQ_URL');
+      expect(leerEntorno({ ...valido, RABBITMQ_URL: broker }, 3000, { rabbitmq: true }).rabbitmq).toBe(
+        broker,
+      );
+    });
+
+    it('rechaza lo que no es amqp:// o amqps://', () => {
+      expect(() =>
+        leerEntorno({ ...valido, RABBITMQ_URL: 'http://rabbitmq:15672' }, 3000, { rabbitmq: true }),
+      ).toThrow('RABBITMQ_URL debe ser una URL amqp:// o amqps://');
+    });
+
+    it('en producción rechaza la contraseña de ejemplo sin mostrarla', () => {
+      let mensaje = '';
+      try {
+        leerEntorno(
+          { ...valido, NODE_ENV: 'production', RABBITMQ_URL: 'amqp://eventos:cambiar@rabbitmq:5672' },
+          3000,
+          { rabbitmq: true },
+        );
+      } catch (error) {
+        mensaje = (error as Error).message;
+      }
+      expect(mensaje).toContain('RABBITMQ_URL no tiene contraseña o usa la de .env.example');
+      expect(mensaje).not.toContain('eventos:cambiar');
+    });
+  });
 });

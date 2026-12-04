@@ -1,0 +1,41 @@
+import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
+import { ClientProxyFactory, Transport, type ClientProxy } from '@nestjs/microservices';
+import { type Accion, type EventoDominio, claveDeEvento, opcionesProductor } from './evento';
+
+const SERVICIO = {{ servicio | tojson }};
+
+/**
+ * Publica los eventos de {{ servicio }} en el exchange «eventos» de RabbitMQ. Solo se registra si
+ * otro servicio depende de este de forma asíncrona en la arquitectura.
+ *
+ * Publicar es «como mucho una vez»: si el broker no responde, la petición HTTP que lo provocó no
+ * falla y el fallo queda en el registro (el patrón outbox, para no perder eventos, está pendiente).
+ */
+@Injectable()
+export class PublicadorEventos implements OnApplicationShutdown {
+  private readonly registro = new Logger('Eventos');
+  private readonly cliente: ClientProxy | undefined;
+
+  constructor() {
+    // main.ts ya validó RABBITMQ_URL antes de crear la aplicación.
+    const url = process.env.RABBITMQ_URL;
+    this.cliente = url
+      ? ClientProxyFactory.create({ transport: Transport.RMQ, options: opcionesProductor(url) })
+      : undefined;
+  }
+
+  publicar(entidad: string, accion: Accion, id: string): void {
+    if (!this.cliente) return;
+    const clave = claveDeEvento(SERVICIO, entidad, accion);
+    const evento: EventoDominio = { id, entidad, accion, ocurrido_en: new Date().toISOString() };
+    this.cliente.emit(clave, evento).subscribe({
+      // Sin el mensaje de la librería: podría incluir la URL del broker con su contraseña.
+      error: (error: unknown) =>
+        this.registro.warn(`No se publicó ${clave}: ${error instanceof Error ? error.name : 'error'}`),
+    });
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.cliente?.close();
+  }
+}

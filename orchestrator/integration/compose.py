@@ -18,6 +18,8 @@ from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, S
 
 IMAGEN_TRAEFIK = "traefik:v3.8.0"
 IMAGEN_POSTGRES = "postgres:16-alpine"
+# Event bus (fase 7, #84): la familia del RabbitMQ de docker-compose.dev.yml, con versión fija.
+IMAGEN_RABBITMQ = "rabbitmq:4.3.8-management-alpine"
 # Constantes separadas: la imagen completa en una sola línea la marca Gitleaks como falso positivo.
 REPOSITORIO_VALIDADOR_JWT = "quay.io/oauth2-proxy/oauth2-proxy"
 VERSION_VALIDADOR_JWT = "v7.15.6-alpine"
@@ -33,6 +35,16 @@ SERVICIO_AUTH = "gateway-auth"
 PUERTO_AUTH = 4180
 CLIENTE_GATEWAY = "gateway"
 VARIABLES_GATEWAY = ("GATEWAY_COOKIE_SECRET", "GATEWAY_CLIENT_SECRET")
+
+# Broker de eventos: solo si algún servicio publica o escucha (dependencias asíncronas).
+SERVICIO_RABBITMQ = "rabbitmq"
+USUARIO_RABBITMQ = "eventos"
+VARIABLE_CLAVE_RABBITMQ = "RABBITMQ_PASSWORD"
+PUERTO_AMQP = 5672
+PUERTO_CONSOLA_RABBITMQ = 15672
+# En el equipo: 15673, porque el 15672 lo usa el RabbitMQ de docker-compose.dev.yml.
+PUERTO_CONSOLA_RABBITMQ_LOCAL = 15673
+VOLUMEN_RABBITMQ = "rabbitmq-datos"
 
 # Entradas de Traefik dentro del contenedor: puertos altos, así que no necesita capacidades.
 PUERTO_HTTP = 8000
@@ -155,10 +167,43 @@ def _prueba_de_puerto(puerto: int) -> list[str]:
     return ["CMD", "/nodejs/bin/node", "-e", conexion]
 
 
+def usa_eventos(servicios: Sequence[ServicioGenerado]) -> bool:
+    """Si algún servicio publica o escucha eventos: entonces el Compose lleva RabbitMQ."""
+    return any(s.eventos.usa_eventos for s in servicios)
+
+
+def _rabbitmq() -> dict[str, Any]:
+    """El broker de eventos: la consola de gestión solo en el equipo; el puerto AMQP, en la red
+    interna (los servicios lo usan por su nombre, `rabbitmq`)."""
+    return {
+        "image": IMAGEN_RABBITMQ,
+        "environment": {
+            "RABBITMQ_DEFAULT_USER": USUARIO_RABBITMQ,
+            "RABBITMQ_DEFAULT_PASS": _exigida(VARIABLE_CLAVE_RABBITMQ),
+        },
+        "ports": [
+            f"127.0.0.1:${{RABBITMQ_CONSOLA_PORT:-{PUERTO_CONSOLA_RABBITMQ_LOCAL}}}"
+            f":{PUERTO_CONSOLA_RABBITMQ}"
+        ],
+        "volumes": [f"{VOLUMEN_RABBITMQ}:/var/lib/rabbitmq"],
+        "healthcheck": {
+            "test": ["CMD", "rabbitmq-diagnostics", "-q", "ping"],
+            "interval": "10s",
+            "timeout": "10s",
+            "retries": 10,
+            "start_period": "20s",
+        },
+        # Sin cap_drop: el entrypoint de RabbitMQ necesita cambiar de usuario, como PostgreSQL.
+        "security_opt": list(_SIN_PRIVILEGIOS),
+        "restart": _REINICIO,
+        "networks": [RED],
+    }
+
+
 def _servicio(s: ServicioGenerado) -> dict[str, Any]:
     clave = variable_clave_bd(s.servicio)
     base = f"{s.servicio}-db"
-    return {
+    definicion = {
         "build": {"context": f"./{s.carpeta}"},
         "image": f"{s.servicio}:dev",
         "environment": {
@@ -184,6 +229,14 @@ def _servicio(s: ServicioGenerado) -> dict[str, Any]:
         "restart": _REINICIO,
         "networks": [RED],
     }
+    if s.eventos.usa_eventos:
+        # El servicio publica o escucha eventos: su URL del broker y espera a que esté listo.
+        definicion["environment"]["RABBITMQ_URL"] = (
+            f"amqp://{USUARIO_RABBITMQ}:${{{VARIABLE_CLAVE_RABBITMQ}}}"
+            f"@{SERVICIO_RABBITMQ}:{PUERTO_AMQP}"
+        )
+        definicion["depends_on"][SERVICIO_RABBITMQ] = {"condition": "service_healthy"}
+    return definicion
 
 
 def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
@@ -216,13 +269,17 @@ def construir_compose(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
         "traefik": _traefik(),
         SERVICIO_AUTH: _gateway_auth(completos),
     }
+    volumenes: dict[str, Any] = {_volumen_bd(s.servicio): {} for s in completos}
+    if usa_eventos(completos):
+        definiciones[SERVICIO_RABBITMQ] = _rabbitmq()
+        volumenes[VOLUMEN_RABBITMQ] = {}
     for s in completos:
         definiciones[s.servicio] = _servicio(s)
         definiciones[f"{s.servicio}-db"] = _base_de_datos(s)
     return {
         "services": definiciones,
         "networks": {RED: {}},
-        "volumes": {_volumen_bd(s.servicio): {} for s in completos},
+        "volumes": volumenes,
     }
 
 
@@ -278,6 +335,7 @@ class ResultadoIntegracion(BaseModel):
     archivos: list[str] = []
     env_creado: bool
     variables_nuevas: list[str] = []
+    con_eventos: bool = False
 
 
 _NOMBRE = TypeAdapter(NombreServicio)
@@ -296,6 +354,8 @@ def _motivo_invalido(s: ServicioGenerado) -> str | None:
         return "el nombre del servicio y el de su base deben ser [a-z][a-z0-9_]"
     if s.servicio == NOMBRE_RESERVADO:
         return f"«{NOMBRE_RESERVADO}» es el nombre del gateway"
+    if s.servicio == SERVICIO_RABBITMQ:
+        return f"«{SERVICIO_RABBITMQ}» es el nombre del broker de eventos"
     if s.carpeta != s.servicio:
         return "su carpeta no se llama como el servicio"
     if s.prefijo != f"/api/{s.servicio}":
@@ -363,6 +423,14 @@ def construir_env(servicios: Sequence[ServicioGenerado], con_secretos: bool) -> 
         "GATEWAY_HTTPS_PORT=8443",
         "GATEWAY_DASHBOARD_PORT=8090",
     ]
+    if usa_eventos(servicios):
+        lineas += [
+            "",
+            f"# Event bus: contraseña del usuario «{USUARIO_RABBITMQ}» de RabbitMQ y puerto de su "
+            "consola (solo en 127.0.0.1).",
+            f"{VARIABLE_CLAVE_RABBITMQ}={valor()}",
+            f"RABBITMQ_CONSOLA_PORT={PUERTO_CONSOLA_RABBITMQ_LOCAL}",
+        ]
     return "\n".join(lineas) + "\n"
 
 
@@ -387,6 +455,8 @@ def _completar_env(archivo: Path, servicios: Sequence[ServicioGenerado]) -> list
     texto = archivo.read_text(encoding="utf-8")
     definidas = {linea.split("=", 1)[0].strip() for linea in texto.splitlines()}
     esperadas = [variable_clave_bd(s.servicio) for s in servicios] + list(VARIABLES_GATEWAY)
+    if usa_eventos(servicios):
+        esperadas.append(VARIABLE_CLAVE_RABBITMQ)
     faltan = [v for v in esperadas if v not in definidas]
     if faltan:
         separador = "" if texto.endswith("\n") or not texto else "\n"
@@ -416,6 +486,7 @@ def _escribir_archivos(
         archivos=archivos,
         env_creado=env_creado,
         variables_nuevas=[] if env_creado else _completar_env(env, servicios),
+        con_eventos=usa_eventos(servicios),
     )
 
 

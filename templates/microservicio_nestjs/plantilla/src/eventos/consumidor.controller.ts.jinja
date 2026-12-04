@@ -1,0 +1,60 @@
+{%- if eventos.consume -%}
+import { Controller, Logger } from '@nestjs/common';
+import { Ctx, EventPattern, Payload, type RmqContext } from '@nestjs/microservices';
+import { leerEvento } from './evento';
+
+// Lo que se usa del canal de amqplib: confirmar o descartar un mensaje.
+interface Canal {
+  ack(mensaje: unknown): void;
+  nack(mensaje: unknown, todos?: boolean, reencolar?: boolean): void;
+}
+
+/**
+ * Escucha los eventos de los servicios de los que {{ servicio }} depende de forma asíncrona en la
+ * arquitectura. Su cola es «{{ servicio }}.eventos», enlazada al exchange «eventos» con
+ * «<productor>.#» (un handler por productor).
+ *
+ * Cada mensaje se trata como no confiable: si no es un evento válido, se descarta sin reencolar.
+ * Si lo es, se registra (sin datos) y se confirma.
+ */
+@Controller()
+export class ConsumidorEventos {
+  private readonly registro = new Logger('Eventos');
+{%- for productor in eventos.consume %}
+
+  /** Eventos de {{ productor }}. */
+  @EventPattern('{{ productor }}.#')
+  recibirDe{{ productor.split('_') | map('capitalize') | join }}(
+    @Payload() datos: unknown,
+    @Ctx() contexto: RmqContext,
+  ): void {
+    this.atender('{{ productor }}', datos, contexto);
+  }
+{%- endfor %}
+
+  private atender(productor: string, datos: unknown, contexto: RmqContext): void {
+    const canal = contexto.getChannelRef() as Canal;
+    const mensaje: unknown = contexto.getMessage();
+    const evento = leerEvento(datos);
+    if (!evento) {
+      this.registro.warn(`Evento de ${productor} descartado: no tiene la forma esperada`);
+      canal.nack(mensaje, false, false);
+      return;
+    }
+    this.registro.log(
+      `Evento recibido: ${productor}.${evento.entidad}.${evento.accion} (${evento.id})`,
+    );
+    // Punto de extensión: la reacción de negocio de {{ servicio }} a este evento.
+    canal.ack(mensaje);
+  }
+}
+{%- else -%}
+import { Controller } from '@nestjs/common';
+
+/**
+ * {{ servicio }} no escucha eventos de ningún servicio: en la arquitectura no depende de otro de
+ * forma asíncrona. Este controlador no se registra en el módulo.
+ */
+@Controller()
+export class ConsumidorEventos {}
+{%- endif %}

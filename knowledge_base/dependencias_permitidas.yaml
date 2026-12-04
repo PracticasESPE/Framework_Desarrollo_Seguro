@@ -23,6 +23,9 @@ dependencias:
   - paquete: "@nestjs/core"
     version: "^11.0.1"
     motivo: Núcleo de NestJS
+  - paquete: "@nestjs/microservices"
+    version: "^11.0.1"
+    motivo: Transporte RMQ de NestJS para el event bus con RabbitMQ (fase 7, #84)
   - paquete: "@nestjs/platform-express"
     version: "^11.0.1"
     motivo: Servidor HTTP de NestJS
@@ -35,6 +38,12 @@ dependencias:
   - paquete: "@prisma/client"
     version: "^7.10.0"
     motivo: Acceso tipado y parametrizado a la base de datos (CWE-89)
+  - paquete: amqp-connection-manager
+    version: "^5.0.1"
+    motivo: Reconexión automática a RabbitMQ; la exige el transporte RMQ de NestJS
+  - paquete: amqplib
+    version: "^2.4.3"
+    motivo: Cliente AMQP de RabbitMQ que usa el transporte RMQ de NestJS
   - paquete: class-transformer
     version: "^0.5.1"
     motivo: Conversión de los DTO para la validación

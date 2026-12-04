@@ -1,9 +1,16 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, {{ 'APP_INTERCEPTOR, ' if eventos.publica }}APP_PIPE } from '@nestjs/core';
 import { PrismaService } from './prisma.service';
 import { FiltroErrores } from './seguridad/filtro-errores';
 import { JwtAuthGuard } from './seguridad/jwt-auth.guard';
 import { crearValidacionGlobal } from './seguridad/validacion-global';
+{%- if eventos.consume %}
+import { ConsumidorEventos } from './eventos/consumidor.controller';
+{%- endif %}
+{%- if eventos.publica %}
+import { PublicadorEventos } from './eventos/publicador';
+import { PublicarEventosInterceptor } from './eventos/publicar-eventos.interceptor';
+{%- endif %}
 {%- for e in modelo %}
 import { {{ e.clase }}Controller } from './{{ e.archivo }}.controller';
 import { {{ e.clase }}Service } from './{{ e.archivo }}.service';
@@ -14,9 +21,17 @@ import { {{ e.clase }}Service } from './{{ e.archivo }}.service';
  * transversales se registran aquí, no en main.ts, para que viajen con el módulo (también en las
  * pruebas): token de Keycloak en todas las rutas, validación en lista blanca y errores sin
  * detalles internos.
+{%- if eventos.publica %}
+ *
+ * Publica en RabbitMQ un evento después de crear, actualizar o eliminar (otro servicio lo escucha).
+{%- endif %}
+{%- if eventos.consume %}
+ *
+ * Escucha los eventos de: {{ eventos.consume | join(', ') }} (ConsumidorEventos).
+{%- endif %}
  */
 @Module({
-  controllers: [{% for e in modelo %}{{ e.clase }}Controller{{ ', ' if not loop.last }}{% endfor %}],
+  controllers: [{% for e in modelo %}{{ e.clase }}Controller{{ ', ' if not loop.last }}{% endfor %}{{ ', ConsumidorEventos' if eventos.consume }}],
   providers: [
     PrismaService,
 {%- for e in modelo %}
@@ -25,6 +40,10 @@ import { {{ e.clase }}Service } from './{{ e.archivo }}.service';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_PIPE, useFactory: crearValidacionGlobal },
     { provide: APP_FILTER, useClass: FiltroErrores },
+{%- if eventos.publica %}
+    PublicadorEventos,
+    { provide: APP_INTERCEPTOR, useClass: PublicarEventosInterceptor },
+{%- endif %}
   ],
 })
 export class {{ servicio_clase }}Module {}
