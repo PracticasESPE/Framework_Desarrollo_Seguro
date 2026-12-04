@@ -16,7 +16,8 @@ Cubren lo que Trivy config no analiza en el Gate 1: Trivy solo revisa el Dockerf
 | deny | secretos escritos en el archivo (deben venir de `${VAR}`) | credenciales en Git |
 | deny | `cap_add` peligrosas y `seccomp/apparmor:unconfined` | privilegios del kernel |
 | deny | un servicio apunta a la base de otro (`*-db`) | patrón Database per Service |
-| warn | sin healthcheck, sin `no-new-privileges`, imagen sin digest, Keycloak en `start-dev` | endurecimiento pendiente |
+| deny | una base comparte red con otro servicio que tiene base propia, o con otra base | un servicio comprometido llega a los datos de otro |
+| warn | sin healthcheck, sin `no-new-privileges`, imagen sin digest, Keycloak en `start-dev`, base de un servicio en una red no interna | endurecimiento pendiente |
 
 `deny` bloquea el pipeline; `warn` solo avisa.
 
@@ -25,13 +26,13 @@ Cubren lo que Trivy config no analiza en el Gate 1: Trivy solo revisa el Dockerf
 | Archivo | Qué contiene |
 |---|---|
 | `compose.rego` | Las políticas |
-| `compose_test.rego` | 28 pruebas: cada regla con un caso que la activa y otro que no |
+| `compose_test.rego` | 35 pruebas: cada regla con un caso que la activa y otro que no |
 | `ejemplos/compose-inseguro.yml` | Compose inseguro a propósito, para demostrar que las políticas bloquean |
 
 ## Probar en local (con Docker abierto, desde la raíz del repositorio)
 
 ```powershell
-# Pruebas de las políticas (28 tests, 28 passed)
+# Pruebas de las políticas (35 tests, 35 passed)
 docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 verify --policy policies/integracion
 
 # Compose de desarrollo: 0 failures y avisos de endurecimiento pendiente
@@ -64,3 +65,8 @@ Keycloak del sistema (versión fija, `cap_drop: ALL`, contraseñas de `${...}` y
 `127.0.0.1:8180`). Keycloak deja el aviso «modo start-dev», documentado: el modo producción, con
 base de datos y TLS, queda fuera de la integración local. Quedan solo los avisos de «imagen sin digest», porque las imágenes de
 los servicios se construyen en el equipo y no tienen digest hasta publicarse.
+
+**Database per Service también en la red (#88):** cada base está en una red interna
+`<servicio>-datos` que solo comparte con su servicio; Traefik, Keycloak y el validador van en
+`gateway` y RabbitMQ en `eventos`. Para comprobar en vivo que un servicio no llega a la base de
+otro (ni por nombre ni por IP): `node scripts/probar-aislamiento-bd.mjs <carpeta del sistema>`.

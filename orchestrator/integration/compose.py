@@ -31,7 +31,11 @@ REPOSITORIO_KEYCLOAK = "quay.io/keycloak/keycloak"
 VERSION_KEYCLOAK = "26.7.3"
 IMAGEN_KEYCLOAK = f"{REPOSITORIO_KEYCLOAK}:{VERSION_KEYCLOAK}"
 
-RED = "red"
+# Redes separadas (#88): el gateway, Keycloak y los servicios en «gateway»; el broker solo con los
+# servicios que usan eventos; y cada base en una red interna solo con su servicio.
+RED_GATEWAY = "gateway"
+RED_EVENTOS = "eventos"
+SUFIJO_RED_DATOS = "-datos"
 ARCHIVO_DINAMICO = "/etc/traefik/dynamic.yml"
 
 # Identidad por sistema: su Keycloak con el realm que se genera desde sus servicios.
@@ -92,6 +96,11 @@ def _volumen_bd(servicio: str) -> str:
     return f"{servicio}_db_data"
 
 
+def red_de_datos(servicio: str) -> str:
+    """La red interna que solo comparten un servicio y su base (Database per Service)."""
+    return f"{servicio}{SUFIJO_RED_DATOS}"
+
+
 def _traefik() -> dict[str, Any]:
     return {
         "image": IMAGEN_TRAEFIK,
@@ -121,7 +130,7 @@ def _traefik() -> dict[str, Any]:
         "security_opt": list(_SIN_PRIVILEGIOS),
         "cap_drop": ["ALL"],
         "restart": _REINICIO,
-        "networks": [RED],
+        "networks": [RED_GATEWAY],
     }
 
 
@@ -178,7 +187,7 @@ def _keycloak() -> dict[str, Any]:
         "security_opt": list(_SIN_PRIVILEGIOS),
         "cap_drop": ["ALL"],
         "restart": _REINICIO,
-        "networks": [RED],
+        "networks": [RED_GATEWAY],
     }
 
 
@@ -223,7 +232,7 @@ def _gateway_auth(servicios: Sequence[ServicioGenerado], realm: str) -> dict[str
         "security_opt": list(_SIN_PRIVILEGIOS),
         "cap_drop": ["ALL"],
         "restart": _REINICIO,
-        "networks": [RED],
+        "networks": [RED_GATEWAY],
     }
 
 
@@ -268,7 +277,8 @@ def _rabbitmq() -> dict[str, Any]:
         # Sin cap_drop: el entrypoint de RabbitMQ necesita cambiar de usuario, como PostgreSQL.
         "security_opt": list(_SIN_PRIVILEGIOS),
         "restart": _REINICIO,
-        "networks": [RED],
+        # Solo con los servicios que publican o escuchan: ni el gateway ni Keycloak lo ven.
+        "networks": [RED_EVENTOS],
     }
 
 
@@ -299,7 +309,8 @@ def _servicio(s: ServicioGenerado, realm: str) -> dict[str, Any]:
         "security_opt": list(_SIN_PRIVILEGIOS),
         "cap_drop": ["ALL"],
         "restart": _REINICIO,
-        "networks": [RED],
+        # El gateway le llega por «gateway»; a su base, solo él, por su red de datos.
+        "networks": [RED_GATEWAY, red_de_datos(s.servicio)],
     }
     if s.eventos.usa_eventos:
         # El servicio publica o escucha eventos: su URL del broker y espera a que esté listo.
@@ -308,6 +319,7 @@ def _servicio(s: ServicioGenerado, realm: str) -> dict[str, Any]:
             f"@{SERVICIO_RABBITMQ}:{PUERTO_AMQP}"
         )
         definicion["depends_on"][SERVICIO_RABBITMQ] = {"condition": "service_healthy"}
+        definicion["networks"].append(RED_EVENTOS)
     return definicion
 
 
@@ -330,14 +342,20 @@ def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
         # Sin cap_drop: el entrypoint de PostgreSQL necesita cambiar de usuario.
         "security_opt": list(_SIN_PRIVILEGIOS),
         "restart": _REINICIO,
-        "networks": [RED],
+        # Sin puertos publicados y sin más vecino que su servicio.
+        "networks": [red_de_datos(s.servicio)],
     }
 
 
 def construir_compose(
     servicios: Sequence[ServicioGenerado], realm: str = nombre_de_realm("sistema")
 ) -> dict[str, Any]:
-    """El `docker-compose.yml`: Traefik y, por cada servicio completo, él y su base."""
+    """El `docker-compose.yml`: Traefik y, por cada servicio completo, él y su base.
+
+    Database per Service también en la red: cada base está en una red interna (sin salida y sin
+    puertos publicados) que solo comparte con su servicio, así que ningún otro contenedor la
+    alcanza, ni por su nombre ni por su IP.
+    """
     completos = [s for s in servicios if s.completo]
     definiciones: dict[str, Any] = {
         "traefik": _traefik(),
@@ -345,15 +363,19 @@ def construir_compose(
         SERVICIO_KEYCLOAK: _keycloak(),
     }
     volumenes: dict[str, Any] = {_volumen_bd(s.servicio): {} for s in completos}
+    redes: dict[str, Any] = {RED_GATEWAY: {}}
     if usa_eventos(completos):
         definiciones[SERVICIO_RABBITMQ] = _rabbitmq()
         volumenes[VOLUMEN_RABBITMQ] = {}
+        # No interna: la consola de RabbitMQ se publica en 127.0.0.1.
+        redes[RED_EVENTOS] = {}
     for s in completos:
         definiciones[s.servicio] = _servicio(s, realm)
         definiciones[f"{s.servicio}-db"] = _base_de_datos(s)
+        redes[red_de_datos(s.servicio)] = {"internal": True}
     return {
         "services": definiciones,
-        "networks": {RED: {}},
+        "networks": redes,
         "volumes": volumenes,
     }
 
