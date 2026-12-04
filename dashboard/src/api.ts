@@ -293,6 +293,9 @@ export interface HallazgoGate1 {
   archivo: string | null
   linea: number | null
   mensaje: string
+  /** Para el refinamiento; un gate1.json anterior al 04/12 no los trae. */
+  cwe?: string[]
+  huella?: string | null
 }
 
 export interface ServicioRevisado {

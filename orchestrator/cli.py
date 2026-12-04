@@ -2573,5 +2573,47 @@ def integracion_compose(
         )
 
 
+refinamiento_app = typer.Typer(
+    help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
+)
+app.add_typer(refinamiento_app, name="refinamiento")
+
+
+@refinamiento_app.command("identificar")
+def refinamiento_identificar(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(
+            help="Carpeta de los servicios de la fase 3 que ya pasó el Gate 1 (con sistema.json "
+            "y gate1.json)."
+        ),
+    ],
+) -> None:
+    """Fase 5: junta los hallazgos del Gate 1 y lo pendiente de la lógica, y los prioriza."""
+    from orchestrator.refinement.entrada import (
+        ARCHIVO_REFINAMIENTO,
+        ErrorEntrada,
+        refinar_carpeta,
+    )
+
+    try:
+        resultado = refinar_carpeta(carpeta)
+    except ErrorEntrada as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    entrada = resultado.entrada
+    origenes = ", ".join(f"{origen}: {n}" for origen, n in entrada.por_origen.items())
+    typer.echo(f"{entrada.total} hallazgos en {len(entrada.servicios)} servicios ({origenes})")
+    for prioridad in resultado.priorizados:
+        h = prioridad.identificado.hallazgo
+        lugar = f"{h.archivo}:{h.linea_inicio}" if h.linea_inicio else (h.archivo or "-")
+        typer.echo(
+            f"  {prioridad.puesto}. [{h.severidad.value}] {h.herramienta} {h.regla_id} "
+            f"({', '.join(prioridad.identificado.cwe)}) {lugar}"
+        )
+    typer.echo(f"Guardado en {(carpeta / ARCHIVO_REFINAMIENTO).as_posix()}")
+
+
 if __name__ == "__main__":
     app()
