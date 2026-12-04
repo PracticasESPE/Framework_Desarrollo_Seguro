@@ -59,5 +59,8 @@ docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.
 
 Resultado esperado: 0 fallos (incluye el validador de tokens `gateway-auth` y, si algún servicio
 publica o escucha eventos, el broker `rabbitmq`: imagen con versión fija, `no-new-privileges`,
-`healthcheck`, contraseña de `${RABBITMQ_PASSWORD}` y la consola solo en `127.0.0.1:15673`). Quedan solo los avisos de «imagen sin digest», porque las imágenes de
+`healthcheck`, contraseña de `${RABBITMQ_PASSWORD}` y la consola solo en `127.0.0.1:15673`) y el
+Keycloak del sistema (versión fija, `cap_drop: ALL`, contraseñas de `${...}` y la consola en
+`127.0.0.1:8180`). Keycloak deja el aviso «modo start-dev», documentado: el modo producción, con
+base de datos y TLS, queda fuera de la integración local. Quedan solo los avisos de «imagen sin digest», porque las imágenes de
 los servicios se construyen en el equipo y no tienen digest hasta publicarse.

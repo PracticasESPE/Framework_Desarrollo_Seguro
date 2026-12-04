@@ -2531,6 +2531,7 @@ app.add_typer(integracion_app, name="integracion")
 
 DASHBOARD_TRAEFIK = "http://127.0.0.1:8090"
 CONSOLA_RABBITMQ = "http://127.0.0.1:15673"
+CONSOLA_KEYCLOAK = "http://127.0.0.1:8180"
 
 
 @integracion_app.command("compose")
@@ -2560,6 +2561,11 @@ def integracion_compose(
         typer.echo(f"  .env: se añadió {variable}, que le faltaba.")
     typer.echo(f"Para levantarlo: cd {carpeta}; docker compose up --build -d")
     typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
+    typer.echo(
+        f"Keycloak del sistema: {CONSOLA_KEYCLOAK}/admin, realm «{resultado.realm}» "
+        "(keycloak/realm.json). Tokens de prueba: cliente <servicio>-cli, usuario «prueba» y "
+        "KEYCLOAK_PRUEBA_PASSWORD del .env"
+    )
     if resultado.con_eventos:
         typer.echo(
             f"Consola de RabbitMQ: {CONSOLA_RABBITMQ} (usuario «eventos», contraseña "
