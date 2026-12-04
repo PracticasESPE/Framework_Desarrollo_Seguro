@@ -247,6 +247,10 @@ class EspecificacionServicio(BaseModel):
 
     def para_plantilla(self) -> dict[str, Any]:
         datos = self.model_dump(exclude={"entidades"})
+        # Sin eventos no se escribe la clave: la especificación queda como antes del event bus y
+        # Copier aplica su valor por defecto (ni publica ni escucha).
+        if self.eventos == EventosEspecificacion():
+            del datos["eventos"]
         datos["entidades"] = [
             {
                 **e.model_dump(exclude_none=True, exclude={"campos"}),

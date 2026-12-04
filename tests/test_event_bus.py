@@ -80,10 +80,8 @@ def test_la_especificacion_lleva_los_eventos_a_la_plantilla():
 def test_sin_eventos_la_especificacion_no_publica_ni_escucha():
     datos = _especificacion()
     del datos["eventos"]
-    assert EspecificacionServicio.model_validate(datos).para_plantilla()["eventos"] == {
-        "publica": False,
-        "consume": [],
-    }
+    # Sin eventos la clave no se escribe: Copier aplica su valor por defecto.
+    assert "eventos" not in EspecificacionServicio.model_validate(datos).para_plantilla()
 
 
 @pytest.mark.parametrize(
