@@ -4,6 +4,7 @@ Funciones puras que devuelven diccionarios, sin LLM: Traefik descubre los servic
 proveedor de archivos (`traefik/dynamic.yml`) y no con `docker.sock`, que el Gate 2 prohíbe montar.
 """
 
+import json
 import os
 import secrets
 from collections.abc import Sequence
@@ -15,6 +16,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from orchestrator.architecture.modelo import NombreServicio
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, ServicioGenerado
+from orchestrator.integration.realm import VARIABLE_CLAVE_PRUEBA, construir_realm, nombre_de_realm
 
 IMAGEN_TRAEFIK = "traefik:v3.8.0"
 IMAGEN_POSTGRES = "postgres:16-alpine"
@@ -24,10 +26,23 @@ IMAGEN_RABBITMQ = "rabbitmq:4.3.8-management-alpine"
 REPOSITORIO_VALIDADOR_JWT = "quay.io/oauth2-proxy/oauth2-proxy"
 VERSION_VALIDADOR_JWT = "v7.15.6-alpine"
 IMAGEN_VALIDADOR_JWT = f"{REPOSITORIO_VALIDADOR_JWT}:{VERSION_VALIDADOR_JWT}"
+# Keycloak propio del sistema (#86): la misma versión que docker-compose.dev.yml.
+REPOSITORIO_KEYCLOAK = "quay.io/keycloak/keycloak"
+VERSION_KEYCLOAK = "26.7.3"
+IMAGEN_KEYCLOAK = f"{REPOSITORIO_KEYCLOAK}:{VERSION_KEYCLOAK}"
 
 RED = "red"
 ARCHIVO_DINAMICO = "/etc/traefik/dynamic.yml"
-EMISOR_POR_DEFECTO = "http://host.docker.internal:8080/realms/framework"
+
+# Identidad por sistema: su Keycloak con el realm que se genera desde sus servicios.
+SERVICIO_KEYCLOAK = "keycloak"
+PUERTO_KEYCLOAK = 8080
+PUERTO_GESTION_KEYCLOAK = 9000
+# En el equipo: 8180, porque 8080 y 8081 los puede usar el Keycloak de desarrollo.
+PUERTO_KEYCLOAK_LOCAL = 8180
+VARIABLE_ADMIN_KEYCLOAK = "KEYCLOAK_ADMIN_PASSWORD"
+ARCHIVO_REALM_LOCAL = "keycloak/realm.json"
+RUTA_REALM = "/opt/keycloak/data/import/realm.json"
 PUERTO_POSTGRES = 5432
 
 # Validador de tokens del gateway: Traefik le consulta cada petición (forwardAuth).
@@ -110,14 +125,72 @@ def _traefik() -> dict[str, Any]:
     }
 
 
-def _gateway_auth(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
+def emisor_de(realm: str) -> str:
+    """El emisor de los tokens del sistema. Keycloak lo fija con KC_HOSTNAME, así que es el mismo
+    aunque el token se pida desde un contenedor: es lo que comparan los servicios con `iss`."""
+    return f"http://localhost:${{KEYCLOAK_PORT:-{PUERTO_KEYCLOAK_LOCAL}}}/realms/{realm}"
+
+
+def _interno(realm: str) -> str:
+    """El realm visto desde la red del Compose: para descargar las claves y nada más."""
+    return f"http://{SERVICIO_KEYCLOAK}:{PUERTO_KEYCLOAK}/realms/{realm}"
+
+
+def claves_de(realm: str) -> str:
+    return f"{_interno(realm)}/protocol/openid-connect/certs"
+
+
+def _keycloak() -> dict[str, Any]:
+    """El Keycloak del sistema, con su realm importado al arrancar (solo si aún no existe).
+
+    `start-dev` (el Gate 2 lo marca como aviso): sin base de datos externa ni TLS, que es lo que
+    necesita la integración en local. La consola solo escucha en 127.0.0.1.
+    """
+    return {
+        "image": IMAGEN_KEYCLOAK,
+        "command": ["start-dev", "--import-realm"],
+        "environment": {
+            "KC_BOOTSTRAP_ADMIN_USERNAME": "admin",
+            "KC_BOOTSTRAP_ADMIN_PASSWORD": _exigida(VARIABLE_ADMIN_KEYCLOAK),
+            # La contraseña del usuario de prueba: el realm la toma de aquí al importarse.
+            VARIABLE_CLAVE_PRUEBA: _exigida(VARIABLE_CLAVE_PRUEBA),
+            # Emisor fijo y canal interno dinámico: los tokens dicen siempre localhost, y los
+            # servicios descargan las claves por http://keycloak:8080.
+            "KC_HOSTNAME": f"http://localhost:${{KEYCLOAK_PORT:-{PUERTO_KEYCLOAK_LOCAL}}}",
+            "KC_HOSTNAME_BACKCHANNEL_DYNAMIC": "true",
+            "KC_HEALTH_ENABLED": "true",
+        },
+        "ports": [f"127.0.0.1:${{KEYCLOAK_PORT:-{PUERTO_KEYCLOAK_LOCAL}}}:{PUERTO_KEYCLOAK}"],
+        "volumes": [f"./{ARCHIVO_REALM_LOCAL}:{RUTA_REALM}:ro"],
+        "healthcheck": {
+            # La imagen no trae curl: se consulta /health/ready del puerto de gestión con bash.
+            "test": [
+                "CMD-SHELL",
+                f"exec 3<>/dev/tcp/127.0.0.1/{PUERTO_GESTION_KEYCLOAK} && "
+                "printf 'GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 && "
+                "grep -q UP <&3",
+            ],
+            "interval": "15s",
+            "timeout": "5s",
+            "retries": 20,
+            "start_period": "30s",
+        },
+        "security_opt": list(_SIN_PRIVILEGIOS),
+        "cap_drop": ["ALL"],
+        "restart": _REINICIO,
+        "networks": [RED],
+    }
+
+
+def _gateway_auth(servicios: Sequence[ServicioGenerado], realm: str) -> dict[str, Any]:
     """oauth2-proxy solo para validar el JWT (firma, emisor, vigencia y audiencia).
 
     Sin descubrimiento OIDC: arranca aunque Keycloak aún no esté y, si no responde, Traefik rechaza
     las peticiones (falla cerrado). Las audiencias admitidas son las de los servicios; cada
     servicio sigue exigiendo la suya.
     """
-    emisor = f"${{KEYCLOAK_ISSUER:-{EMISOR_POR_DEFECTO}}}"
+    emisor = emisor_de(realm)
+    interno = _interno(realm)
     audiencias = ",".join(f"{s.servicio}-api" for s in servicios)
     return {
         "image": IMAGEN_VALIDADOR_JWT,
@@ -126,9 +199,9 @@ def _gateway_auth(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
             f"--client-id={CLIENTE_GATEWAY}",
             f"--oidc-issuer-url={emisor}",
             "--skip-oidc-discovery=true",
-            f"--oidc-jwks-url={emisor}/protocol/openid-connect/certs",
-            f"--login-url={emisor}/protocol/openid-connect/auth",
-            f"--redeem-url={emisor}/protocol/openid-connect/token",
+            f"--oidc-jwks-url={claves_de(realm)}",
+            f"--login-url={interno}/protocol/openid-connect/auth",
+            f"--redeem-url={interno}/protocol/openid-connect/token",
             f"--oidc-extra-audience={audiencias}",
             "--oidc-email-claim=sub",
             "--skip-jwt-bearer-tokens=true",
@@ -141,7 +214,6 @@ def _gateway_auth(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
             "OAUTH2_PROXY_COOKIE_SECRET": _exigida("GATEWAY_COOKIE_SECRET"),
             "OAUTH2_PROXY_CLIENT_SECRET": _exigida("GATEWAY_CLIENT_SECRET"),
         },
-        "extra_hosts": ["host.docker.internal:host-gateway"],
         "healthcheck": {
             "test": ["CMD", "wget", "-q", "--spider", f"http://127.0.0.1:{PUERTO_AUTH}/ping"],
             "interval": "30s",
@@ -200,7 +272,7 @@ def _rabbitmq() -> dict[str, Any]:
     }
 
 
-def _servicio(s: ServicioGenerado) -> dict[str, Any]:
+def _servicio(s: ServicioGenerado, realm: str) -> dict[str, Any]:
     clave = variable_clave_bd(s.servicio)
     base = f"{s.servicio}-db"
     definicion = {
@@ -212,10 +284,10 @@ def _servicio(s: ServicioGenerado) -> dict[str, Any]:
             "DATABASE_URL": (
                 f"postgresql://{s.servicio}:${{{clave}}}@{base}:{PUERTO_POSTGRES}/{s.base_datos}"
             ),
-            "KEYCLOAK_ISSUER": f"${{KEYCLOAK_ISSUER:-{EMISOR_POR_DEFECTO}}}",
+            "KEYCLOAK_ISSUER": emisor_de(realm),
             "KEYCLOAK_AUDIENCE": f"{s.servicio}-api",
+            "KEYCLOAK_JWKS_URI": claves_de(realm),
         },
-        "extra_hosts": ["host.docker.internal:host-gateway"],
         "depends_on": {base: {"condition": "service_healthy"}},
         "healthcheck": {
             "test": _prueba_de_puerto(s.puerto),
@@ -262,19 +334,22 @@ def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
     }
 
 
-def construir_compose(servicios: Sequence[ServicioGenerado]) -> dict[str, Any]:
+def construir_compose(
+    servicios: Sequence[ServicioGenerado], realm: str = nombre_de_realm("sistema")
+) -> dict[str, Any]:
     """El `docker-compose.yml`: Traefik y, por cada servicio completo, él y su base."""
     completos = [s for s in servicios if s.completo]
     definiciones: dict[str, Any] = {
         "traefik": _traefik(),
-        SERVICIO_AUTH: _gateway_auth(completos),
+        SERVICIO_AUTH: _gateway_auth(completos, realm),
+        SERVICIO_KEYCLOAK: _keycloak(),
     }
     volumenes: dict[str, Any] = {_volumen_bd(s.servicio): {} for s in completos}
     if usa_eventos(completos):
         definiciones[SERVICIO_RABBITMQ] = _rabbitmq()
         volumenes[VOLUMEN_RABBITMQ] = {}
     for s in completos:
-        definiciones[s.servicio] = _servicio(s)
+        definiciones[s.servicio] = _servicio(s, realm)
         definiciones[f"{s.servicio}-db"] = _base_de_datos(s)
     return {
         "services": definiciones,
@@ -336,6 +411,7 @@ class ResultadoIntegracion(BaseModel):
     env_creado: bool
     variables_nuevas: list[str] = []
     con_eventos: bool = False
+    realm: str = ""
 
 
 _NOMBRE = TypeAdapter(NombreServicio)
@@ -356,6 +432,8 @@ def _motivo_invalido(s: ServicioGenerado) -> str | None:
         return f"«{NOMBRE_RESERVADO}» es el nombre del gateway"
     if s.servicio == SERVICIO_RABBITMQ:
         return f"«{SERVICIO_RABBITMQ}» es el nombre del broker de eventos"
+    if s.servicio == SERVICIO_KEYCLOAK:
+        return f"«{SERVICIO_KEYCLOAK}» es el nombre del servidor de identidad"
     if s.carpeta != s.servicio:
         return "su carpeta no se llama como el servicio"
     if s.prefijo != f"/api/{s.servicio}":
@@ -415,8 +493,11 @@ def construir_env(servicios: Sequence[ServicioGenerado], con_secretos: bool) -> 
         "# Secretos del validador de tokens del gateway (oauth2-proxy).",
         *[f"{variable}={valor()}" for variable in VARIABLES_GATEWAY],
         "",
-        "# Emisor de Keycloak que valida los tokens (vacío: el Keycloak de desarrollo del equipo).",
-        "KEYCLOAK_ISSUER=",
+        "# Keycloak del sistema: contraseña de «admin», la del usuario «prueba» del realm y el",
+        "# puerto de su consola (solo en 127.0.0.1).",
+        f"{VARIABLE_ADMIN_KEYCLOAK}={valor()}",
+        f"{VARIABLE_CLAVE_PRUEBA}={valor()}",
+        f"KEYCLOAK_PORT={PUERTO_KEYCLOAK_LOCAL}",
         "",
         "# Puertos del gateway en el equipo (solo escuchan en 127.0.0.1).",
         "GATEWAY_HTTP_PORT=8088",
@@ -454,7 +535,12 @@ def _completar_env(archivo: Path, servicios: Sequence[ServicioGenerado]) -> list
     """Añade al `.env` existente los secretos que aún no tiene (servicios nuevos, gateway)."""
     texto = archivo.read_text(encoding="utf-8")
     definidas = {linea.split("=", 1)[0].strip() for linea in texto.splitlines()}
-    esperadas = [variable_clave_bd(s.servicio) for s in servicios] + list(VARIABLES_GATEWAY)
+    esperadas = [
+        *[variable_clave_bd(s.servicio) for s in servicios],
+        *VARIABLES_GATEWAY,
+        VARIABLE_ADMIN_KEYCLOAK,
+        VARIABLE_CLAVE_PRUEBA,
+    ]
     if usa_eventos(servicios):
         esperadas.append(VARIABLE_CLAVE_RABBITMQ)
     faltan = [v for v in esperadas if v not in definidas]
@@ -466,16 +552,38 @@ def _completar_env(archivo: Path, servicios: Sequence[ServicioGenerado]) -> list
     return faltan
 
 
+def _documento(carpeta: Path) -> str:
+    """El nombre del documento del que salió el sistema, para el título del realm."""
+    try:
+        resultado = ResultadoSistema.model_validate_json(
+            (carpeta / ARCHIVO_RESUMEN).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return ""
+    return resultado.documento
+
+
 def _escribir_archivos(
     carpeta: Path, servicios: Sequence[ServicioGenerado]
 ) -> ResultadoIntegracion:
     (carpeta / "traefik").mkdir(exist_ok=True)
-    _escribir_yaml(carpeta / ARCHIVO_COMPOSE, construir_compose(servicios))
+    (carpeta / "keycloak").mkdir(exist_ok=True)
+    realm = nombre_de_realm(carpeta.name)
+    _escribir_yaml(carpeta / ARCHIVO_COMPOSE, construir_compose(servicios, realm))
+    contenido_realm = construir_realm(carpeta.name, servicios, _documento(carpeta))
+    (carpeta / ARCHIVO_REALM_LOCAL).write_text(
+        json.dumps(contenido_realm, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     _escribir_yaml(carpeta / ARCHIVO_DINAMICO_LOCAL, construir_dinamico(servicios))
     (carpeta / ARCHIVO_ENV_EJEMPLO).write_text(
         construir_env(servicios, con_secretos=False), encoding="utf-8"
     )
-    archivos = [ARCHIVO_COMPOSE, ARCHIVO_DINAMICO_LOCAL, ARCHIVO_ENV_EJEMPLO]
+    archivos = [
+        ARCHIVO_COMPOSE,
+        ARCHIVO_DINAMICO_LOCAL,
+        ARCHIVO_REALM_LOCAL,
+        ARCHIVO_ENV_EJEMPLO,
+    ]
     env = carpeta / ARCHIVO_ENV
     env_creado = _crear_env(env, construir_env(servicios, con_secretos=True))
     if env_creado:
@@ -487,6 +595,7 @@ def _escribir_archivos(
         env_creado=env_creado,
         variables_nuevas=[] if env_creado else _completar_env(env, servicios),
         con_eventos=usa_eventos(servicios),
+        realm=realm,
     )
 
 
