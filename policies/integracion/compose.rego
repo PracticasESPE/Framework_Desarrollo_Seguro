@@ -34,6 +34,20 @@ origen_volumen(v) := v.source if is_object(v)
 
 texto_puerto(p) := sprintf("%v", [p])
 
+# Redes de un servicio (lista o mapa). Sin "networks", Compose lo pone en la red "default".
+redes(svc) := {r | some r in svc.networks} if is_array(svc.networks)
+
+redes(svc) := {r | some r, _ in svc.networks} if is_object(svc.networks)
+
+redes(svc) := {"default"} if not svc.networks
+
+# Otra base, u otro servicio que tiene su propia base "<servicio>-db".
+con_datos_propios(nombre) if endswith(nombre, "-db")
+
+con_datos_propios(nombre) if sprintf("%s-db", [nombre]) in object.keys(input.services)
+
+red_interna(red) if input.networks[red].internal == true
+
 # ---------- Reglas que bloquean ----------
 
 deny contains msg if {
@@ -146,6 +160,19 @@ deny contains msg if {
 	msg := sprintf("[%s] la variable %s apunta a la base '%s' de otro servicio (Database per Service)", [nombre, k, bd])
 }
 
+# Y tampoco puede llegar a ella por la red: cada base comparte red solo con su servicio. Las
+# credenciales distintas no bastan (un servicio comprometido podría atacar la base de otro).
+deny contains msg if {
+	some bd, base in input.services
+	endswith(bd, "-db")
+	some otro, svc in input.services
+	otro != bd
+	otro != trim_suffix(bd, "-db")
+	con_datos_propios(otro)
+	some red in redes(base) & redes(svc)
+	msg := sprintf("[%s] comparte la red '%s' con la base '%s' de otro servicio; cada base va en una red solo con su servicio (Database per Service)", [otro, red, bd])
+}
+
 # ---------- Avisos (no bloquean) ----------
 
 warn contains msg if {
@@ -165,6 +192,16 @@ warn contains msg if {
 	svc.image
 	not contains(svc.image, "@sha256:")
 	msg := sprintf("[%s] imagen sin digest sha256: la etiqueta puede cambiar de contenido", [nombre])
+}
+
+# La base de un servicio del Compose, en una red con salida (no "internal: true").
+warn contains msg if {
+	some bd, base in input.services
+	endswith(bd, "-db")
+	trim_suffix(bd, "-db") in object.keys(input.services)
+	some red in redes(base)
+	not red_interna(red)
+	msg := sprintf("[%s] la red '%s' no es interna (internal: true): la base podría salir a Internet", [bd, red])
 }
 
 warn contains msg if {
