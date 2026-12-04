@@ -27,6 +27,10 @@ class HallazgoServicio(BaseModel):
     archivo: str | None = None
     linea: int | None = None
     mensaje: str
+    # Para el refinamiento (fase 5): la debilidad y la huella que sigue al hallazgo entre
+    # iteraciones. Un gate1.json guardado antes no las trae y se sigue leyendo.
+    cwe: list[str] = Field(default_factory=list)
+    huella: str | None = None
 
 
 class ServicioRevisado(BaseModel):
@@ -101,6 +105,8 @@ def _leer_herramienta(sarif: Path) -> list[HallazgoServicio] | str:
                 archivo=h.archivo,
                 linea=h.linea_inicio,
                 mensaje=h.mensaje[:MAXIMO_MENSAJE],
+                cwe=h.cwe,
+                huella=h.huella,
             )
             for h in leer_sarif(sarif)
         ]
