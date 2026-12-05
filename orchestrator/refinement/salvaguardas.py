@@ -35,10 +35,12 @@ class Veredicto(BaseModel):
     aceptado: bool
     salvaguarda: int | None = None
     motivo: str
+    # Un rechazo por integridad va a revisión humana: el parche cambia lo que el servicio expone.
+    escalar: bool = False
 
     @staticmethod
-    def rechazo(salvaguarda: int, motivo: str) -> Veredicto:
-        return Veredicto(aceptado=False, salvaguarda=salvaguarda, motivo=motivo)
+    def rechazo(salvaguarda: int, motivo: str, escalar: bool = False) -> Veredicto:
+        return Veredicto(aceptado=False, salvaguarda=salvaguarda, motivo=motivo, escalar=escalar)
 
 
 def _bloques(diff: str) -> list[tuple[list[str], list[str]]]:
@@ -107,9 +109,15 @@ def validar_parche(
     despues: list[Hallazgo],
     compilador: Callable[[Path], list[str]] = compilar,
     ejecutor: Callable[[Path, str], ResultadoJest] = ejecutar_jest,
+    endpoints: Callable[[Path], set[str]] | None = None,
 ) -> Veredicto:
-    """Aplica el parche en la copia y lo pasa por las cuatro salvaguardas, en orden."""
+    """Aplica el parche en la copia y lo pasa por las salvaguardas, en orden.
+
+    `endpoints` (opcional) lista los endpoints HTTP de un servicio. Si se pasa, la quinta
+    salvaguarda rechaza el parche que quite alguno y lo escala a revisión humana.
+    """
     ruta = copia / parche.archivo
+    endpoints_antes = endpoints(copia) if endpoints else set()
     try:
         nuevo = aplicar_diff(ruta.read_text(encoding="utf-8"), parche.diff)
     except (OSError, ErrorDiff) as error:
@@ -132,4 +140,13 @@ def validar_parche(
         return Veredicto.rechazo(
             4, f"{len(nuevos)} hallazgo(s) nuevo(s) tras el parche: {nuevos[0].regla_id}"
         )
-    return Veredicto(aceptado=True, motivo="pasa las cuatro salvaguardas")
+
+    if endpoints:
+        quitados = sorted(endpoints_antes - endpoints(copia))
+        if quitados:
+            return Veredicto.rechazo(
+                5,
+                f"el parche quita {len(quitados)} endpoint(s): {', '.join(quitados)}",
+                escalar=True,
+            )
+    return Veredicto(aceptado=True, motivo="pasa las salvaguardas 1 a 5")
