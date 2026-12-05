@@ -11,6 +11,7 @@ from orchestrator.refinement.maquina import (
     MaquinaRefinamiento,
 )
 from orchestrator.refinement.priorizar import Prioridad, priorizar
+from orchestrator.refinement.seleccionar_control import Seleccion, seleccionar_control
 
 __all__ = [
     "ErrorTransicion",
@@ -18,6 +19,8 @@ __all__ = [
     "Identificado",
     "MaquinaRefinamiento",
     "Prioridad",
+    "Seleccion",
     "identificar",
     "priorizar",
+    "seleccionar_control",
 ]
