@@ -147,3 +147,44 @@ def test_acepta_un_parche_que_pasa_las_cuatro_salvaguardas(tmp_path: Path):
 
     assert veredicto.aceptado
     assert veredicto.salvaguarda is None
+
+
+def test_rechaza_en_la_salvaguarda_5_y_escala_si_el_parche_quita_un_endpoint(tmp_path: Path):
+    (tmp_path / "app.ts").write_text(ORIGINAL, encoding="utf-8")
+    parche = Parche(archivo="app.ts", diff=DIFF_BUENO, explicacion="x")
+    listas = iter([{"GET /pagos", "POST /pagos"}, {"GET /pagos"}])
+
+    veredicto = validar_parche(
+        tmp_path,
+        parche,
+        "app.spec.ts",
+        [],
+        [],
+        compilador=lambda _: [],
+        ejecutor=lambda *_: _jest({1: "passed"}),
+        endpoints=lambda _: next(listas),
+    )
+
+    assert veredicto.salvaguarda == 5
+    assert veredicto.escalar
+    assert "POST /pagos" in veredicto.motivo
+
+
+def test_acepta_si_no_se_quita_ningun_endpoint(tmp_path: Path):
+    (tmp_path / "app.ts").write_text(ORIGINAL, encoding="utf-8")
+    parche = Parche(archivo="app.ts", diff=DIFF_BUENO, explicacion="x")
+    lista = {"GET /pagos", "POST /pagos"}
+
+    veredicto = validar_parche(
+        tmp_path,
+        parche,
+        "app.spec.ts",
+        [],
+        [],
+        compilador=lambda _: [],
+        ejecutor=lambda *_: _jest({1: "passed"}),
+        endpoints=lambda _: lista,
+    )
+
+    assert veredicto.aceptado
+    assert not veredicto.escalar
