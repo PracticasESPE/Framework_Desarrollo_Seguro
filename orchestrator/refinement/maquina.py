@@ -1,8 +1,8 @@
 """Máquina de estados del refinamiento de identificar y priorizar.
 
-    PENDIENTE --> IDENTIFICANDO --> PRIORIZANDO --> LISTO
-                       |                |
-                       +----> FALLIDO <-+
+    PENDIENTE --> IDENTIFICANDO --> PRIORIZANDO --> LISTO --> SELECCIONANDO_CONTROL --> CONTROLADO
+                       |                |                          |
+                       +----> FALLIDO <-+--------------------------+
 
 Solo se avanza por los caminos de arriba. Cualquier otro cambio se rechaza, para que el
 refinamiento no salte un paso sin que quede registrado.
@@ -13,8 +13,13 @@ from __future__ import annotations
 from enum import StrEnum
 
 from orchestrator.gates.hallazgos import Hallazgo
+from orchestrator.knowledge.base_conocimiento import BaseConocimiento
 from orchestrator.refinement.identificar import Identificado, identificar
 from orchestrator.refinement.priorizar import Prioridad, priorizar
+from orchestrator.refinement.seleccionar_control import Seleccion
+from orchestrator.refinement.seleccionar_control import (
+    seleccionar_control as _seleccionar_control,
+)
 
 
 class EstadoRefinamiento(StrEnum):
@@ -22,6 +27,8 @@ class EstadoRefinamiento(StrEnum):
     IDENTIFICANDO = "identificando"
     PRIORIZANDO = "priorizando"
     LISTO = "listo"
+    SELECCIONANDO_CONTROL = "seleccionando_control"
+    CONTROLADO = "controlado"
     FALLIDO = "fallido"
 
 
@@ -33,7 +40,11 @@ _TRANSICIONES: dict[EstadoRefinamiento, frozenset[EstadoRefinamiento]] = {
     EstadoRefinamiento.PRIORIZANDO: frozenset(
         {EstadoRefinamiento.LISTO, EstadoRefinamiento.FALLIDO}
     ),
-    EstadoRefinamiento.LISTO: frozenset(),
+    EstadoRefinamiento.LISTO: frozenset({EstadoRefinamiento.SELECCIONANDO_CONTROL}),
+    EstadoRefinamiento.SELECCIONANDO_CONTROL: frozenset(
+        {EstadoRefinamiento.CONTROLADO, EstadoRefinamiento.FALLIDO}
+    ),
+    EstadoRefinamiento.CONTROLADO: frozenset(),
     EstadoRefinamiento.FALLIDO: frozenset(),
 }
 
@@ -49,6 +60,7 @@ class MaquinaRefinamiento:
         self.estado = EstadoRefinamiento.PENDIENTE
         self.identificados: list[Identificado] = []
         self.priorizados: list[Prioridad] = []
+        self.seleccionados: list[Seleccion] = []
         self.motivo: str | None = None
 
     def _pasar(self, destino: EstadoRefinamiento) -> None:
@@ -68,6 +80,12 @@ class MaquinaRefinamiento:
         self.priorizados = priorizar(self.identificados)
         self._pasar(EstadoRefinamiento.LISTO)
         return self.priorizados
+
+    def seleccionar_control(self, base: BaseConocimiento) -> list[Seleccion]:
+        self._pasar(EstadoRefinamiento.SELECCIONANDO_CONTROL)
+        self.seleccionados = _seleccionar_control(self.priorizados, base)
+        self._pasar(EstadoRefinamiento.CONTROLADO)
+        return self.seleccionados
 
     def fallar(self, motivo: str) -> None:
         """Marca el refinamiento como fallido desde cualquier paso en curso."""
