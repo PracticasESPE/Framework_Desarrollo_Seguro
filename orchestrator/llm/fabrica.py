@@ -187,10 +187,22 @@ def crear_adaptador(
             modelos=modelos,
             max_intentos=intentos,
         )
+    if elegido == "opencode":
+        from orchestrator.llm.opencode import ProveedorOpenCode, localizar_opencode
+
+        return ProveedorOpenCode(
+            ejecutable=localizar_opencode(config.opencode_bin) or config.opencode_bin or "opencode",
+            modelos=modelos or _modelos(config.opencode_modelo, config.opencode_modelo),
+            max_intentos=intentos,
+        )
     if elegido == "ollama":
         from orchestrator.llm.ollama import ProveedorOllama
 
-        return ProveedorOllama(host=config.ollama_host, modelos=modelos, max_intentos=intentos)
+        return ProveedorOllama(
+            host=config.ollama_host,
+            modelos=modelos or _modelos(config.ollama_modelo, config.ollama_modelo),
+            max_intentos=intentos,
+        )
 
     # Sin repetir el valor recibido, por si es una clave pegada en la variable equivocada.
     raise ErrorLLM(

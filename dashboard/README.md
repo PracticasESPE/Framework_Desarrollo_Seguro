@@ -1,8 +1,10 @@
 # Dashboard del framework
 
-Interfaz web del framework de desarrollo seguro, hecha con React + Vite (plan técnico, 4.3). Se
-compila a archivos estáticos que sirve la propia API del motor (`orchestrator/api.py`), así que no
-necesita servidor propio ni CORS. No forma parte de lo que genera el framework.
+Interfaz web del framework de desarrollo seguro, hecha con React, Vite y PrimeReact. El panel
+adapta la cabecera, el menú, la barra lateral, el pie y el panel de preferencias de
+[Sakai](https://github.com/primefaces/sakai-react/tree/cef0db5), con su
+[licencia MIT](public/LICENSE-SAKAI.md). Se compila a archivos estáticos y los sirve la API del
+motor (`orchestrator/api.py`).
 
 ## Versión 0 (sprint 3, #49)
 
@@ -204,7 +206,7 @@ uv run framework api  # http://127.0.0.1:8000
 ```
 
 En desarrollo, con recarga automática: `uv run framework api` en una terminal y `npm run dev` en
-otra (http://127.0.0.1:5173). Vite reenvía a la API las rutas `/salud`, `/fases`, `/configuracion`,
+otra (http://127.0.0.1:5173). Vite reenvía las rutas `/acceso`, `/salud`, `/fases`, `/configuracion`,
 `/documentos` y `/ejecuciones`.
 
 | Comando | Qué hace |
@@ -230,7 +232,8 @@ El archivo viaja como cuerpo binario (`application/octet-stream`) y no como form
 `multipart`. Así no hace falta otra dependencia para interpretar formularios, y el tamaño se
 controla mientras llega el cuerpo.
 
-La API escucha solo en `127.0.0.1` porque aún no tiene autenticación.
+El panel exige una cuenta con el rol `operador`. Tras iniciar sesión, la barra lateral muestra
+las opciones asignadas al usuario. La API comprueba el rol en las rutas del motor.
 
 ## Seguridad de las ejecuciones
 

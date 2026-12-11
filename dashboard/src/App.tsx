@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Login } from './Acceso'
+import { Layout } from './sakai/Layout'
 import {
   cancelarEjecucion,
   iniciarEjecucion,
@@ -13,12 +15,15 @@ import {
   type Ejecucion,
   type Fase,
   type Salud,
+  type Sesion,
 } from './api'
 import { Documento } from './paginas/Documento'
 import { Documentos } from './paginas/Documentos'
+import { ArchivosGenerados } from './paginas/ArchivosGenerados'
 import { Inicio } from './paginas/Inicio'
 import { ejecucionARecuperar, finDe, useEventosEjecucion, type EjecucionSeguida } from './progreso'
-import { enlace, navegar, useRuta, type Ruta } from './ruta'
+import { proveedorAcceso } from './proveedorAcceso'
+import { enlace, navegar, useRuta } from './ruta'
 import { formatearTamano } from './validacion'
 
 type Conexion = { tipo: 'conectando' } | { tipo: 'conectado'; salud: Salud } | { tipo: 'sin-conexion' }
@@ -38,7 +43,51 @@ const INICIAR = new Map<number, (documento: string, reanudar: boolean) => Promis
   [4, (documento) => iniciarFase4(documento)],
 ])
 
+function useSesion() {
+  const [sesion, setSesion] = useState<Sesion | null | undefined>(undefined)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let vigente = true
+    proveedorAcceso.sesionActual()
+      .then((actual) => { if (vigente) setSesion(actual) })
+      .catch(() => {
+        if (vigente) {
+          setError('No se pudo comprobar la sesión. Puedes intentar iniciar sesión.')
+          setSesion(null)
+        }
+      })
+    const vencida = () => {
+      setSesion(null)
+      setError('Tu sesión terminó. Vuelve a iniciar sesión.')
+    }
+    window.addEventListener('sesion-vencida', vencida)
+    return () => {
+      vigente = false
+      window.removeEventListener('sesion-vencida', vencida)
+    }
+  }, [])
+  return { sesion, setSesion, error }
+}
+
 export default function App() {
+  const { sesion, setSesion, error } = useSesion()
+  if (sesion === undefined) return <main className="pantalla-acceso">Comprobando sesión…</main>
+  if (!sesion) return <Login error={error} onSesion={setSesion} />
+  const salir = () => setSesion(null)
+  if (!sesion.roles.includes('operador')) {
+    return (
+      <Layout sesion={sesion} actual="" onSalir={salir}>
+        <section className="tarjeta">
+          <h1>Acceso restringido</h1>
+          <p>Se requiere el rol operador.</p>
+        </section>
+      </Layout>
+    )
+  }
+  return <Panel sesion={sesion} onSalir={salir} />
+}
+
+function Panel({ sesion, onSalir }: { sesion: Sesion; onSalir: () => void }) {
   const ruta = useRuta()
   const [conexion, setConexion] = useState<Conexion>({ tipo: 'conectando' })
   const [fases, setFases] = useState<Fase[]>([])
@@ -138,6 +187,11 @@ export default function App() {
         )
       case 'documentos':
         return <Documentos documentos={documentos} version={version} aviso={avisoBorrado} />
+      case 'archivos-generados':
+        return (
+          <ArchivosGenerados documentos={documentos} version={version}
+            cargando={conexion.tipo === 'conectando'} />
+        )
       case 'documento': {
         const documento = documentos.find((d) => d.id === ruta.id)
         if (!documento) return <DocumentoAusente conexion={conexion} />
@@ -164,45 +218,16 @@ export default function App() {
   }
 
   return (
-    <div className="pagina">
-      <Cabecera ruta={ruta} conexion={conexion} />
+    <Layout sesion={sesion} onSalir={onSalir} estado={<EstadoMotor conexion={conexion} />}
+      actual={enlace(ruta.pagina === 'documento' ? { pagina: 'documentos' } : ruta)}>
       {conexion.tipo === 'sin-conexion' && (
         <p className="aviso aviso--error" role="alert">
           No se pudo conectar con la API del motor. Levántala desde la carpeta del proyecto con{' '}
           <code>uv run python -m orchestrator.cli api</code>.
         </p>
       )}
-      <main>{pagina()}</main>
-      <footer className="pie">ESPE, Ingeniería de Software</footer>
-    </div>
-  )
-}
-
-function Cabecera({ ruta, conexion }: { ruta: Ruta; conexion: Conexion }) {
-  const actual = (pagina: Ruta['pagina']) =>
-    ruta.pagina === pagina || (pagina === 'documentos' && ruta.pagina === 'documento')
-  return (
-    <header className="cabecera">
-      <a className="marca" href={enlace({ pagina: 'inicio' })}>
-        <img className="marca__logo" src="/escudo.svg" alt="" width="40" height="40" />
-        <span>
-          <span className="marca__nombre">Framework de desarrollo seguro</span>
-          <span className="marca__lema">Del documento de requisitos a microservicios seguros</span>
-        </span>
-      </a>
-      <nav className="navegacion" aria-label="Secciones">
-        <a href={enlace({ pagina: 'inicio' })} aria-current={actual('inicio') ? 'page' : undefined}>
-          Inicio
-        </a>
-        <a
-          href={enlace({ pagina: 'documentos' })}
-          aria-current={actual('documentos') ? 'page' : undefined}
-        >
-          Documentos
-        </a>
-      </nav>
-      <EstadoMotor conexion={conexion} />
-    </header>
+      {pagina()}
+    </Layout>
   )
 }
 

@@ -1,7 +1,7 @@
 # Políticas de integración (Conftest)
 
 Revisan los archivos Docker Compose antes de levantar nada. Las ejecuta `scripts/gate2.sh`
-(fase 8 del workflow, Security Gate 2) sobre `docker-compose.dev.yml` y publican
+(fase 8 del workflow, Security Gate 2) sobre `docker-compose.yml` y publican
 `conftest.sarif` en la pestaña Security. Paquete Rego: `integracion.compose`.
 
 Cubren lo que Trivy config no analiza en el Gate 1: Trivy solo revisa el Dockerfile.
@@ -36,13 +36,13 @@ Cubren lo que Trivy config no analiza en el Gate 1: Trivy solo revisa el Dockerf
 docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 verify --policy policies/integracion
 
 # Compose de desarrollo: 0 failures y avisos de endurecimiento pendiente
-docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test docker-compose.dev.yml --policy policies/integracion --namespace integracion.compose
+docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test docker-compose.yml --policy policies/integracion --namespace integracion.compose
 
 # Compose inseguro de ejemplo: varias reglas deny en FAIL
 docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test policies/integracion/ejemplos/compose-inseguro.yml --policy policies/integracion --namespace integracion.compose
 ```
 
-## Avisos pendientes en docker-compose.dev.yml
+## Avisos pendientes en docker-compose.yml
 
 Los 10 avisos actuales son endurecimiento que no rompe el entorno local y se resolverá al generar
 el Compose del sistema (fase 7, sprint 5): `no-new-privileges` en los cuatro servicios, imágenes

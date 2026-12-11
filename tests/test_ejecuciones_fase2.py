@@ -31,6 +31,8 @@ from orchestrator.llm import ErrorProveedorLLM
 from tests.test_arquitectura import _servicio
 from tests.test_ejecuciones import TEXTO, LLMSimulado, eventos
 
+pytestmark = pytest.mark.usefixtures("acceso_motor_simulado")
+
 con_opa = pytest.mark.skipif(shutil.which("opa") is None, reason="Requiere el ejecutable opa")
 
 DECISION = {

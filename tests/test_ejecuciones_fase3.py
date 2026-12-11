@@ -35,6 +35,8 @@ from tests.test_ejecuciones import TEXTO, eventos
 from tests.test_parametros_estructura import _tienda
 from tests.test_sistema_fase3 import LLMSimulado
 
+pytestmark = pytest.mark.usefixtures("acceso_motor_simulado")
+
 
 @pytest.fixture
 def entorno(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

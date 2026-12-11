@@ -18,6 +18,8 @@ from orchestrator.generation.sistema import enlazar_directorio
 from tests.test_ejecuciones_fase3 import _fase_1_y_2, _lanzar
 from tests.test_ejecuciones_fase3 import entorno as entorno  # fixture compartida
 
+pytestmark = pytest.mark.usefixtures("acceso_motor_simulado")
+
 # --- Cambiar el nombre -------------------------------------------------------------------------
 
 

@@ -65,7 +65,7 @@ Se introduce a propósito un fallo que solo ve el Gate 2. Dura unos 3 minutos y 
 
 ```bash
 git checkout -b feature/demo-gate2-rechazado
-# En docker-compose.dev.yml, servicio neo4j, debajo de "restart: unless-stopped":
+# En docker-compose.yml, servicio neo4j, debajo de "restart: unless-stopped":
 #     privileged: true
 git commit -am "demo: Gate 2 rechazado (no fusionar)"
 git push -u origin feature/demo-gate2-rechazado
@@ -110,7 +110,7 @@ resultados de ejemplo de `tests/datos/gates/`. Requiere Docker Desktop en marcha
 (`winget install open-policy-agent.opa`) y `NEO4J_PASSWORD` en el `.env`.
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d neo4j
 uv run framework grafo esquema
 uv run framework gates decidir --gate 1 --salida tests/datos/gates --compilacion-ok --no-bloquear --grafo
 uv run framework gates decidir --gate 2 --salida tests/datos/gates --no-bloquear --grafo

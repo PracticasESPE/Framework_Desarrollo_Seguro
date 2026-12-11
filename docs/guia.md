@@ -111,7 +111,7 @@ Cierra y abre otra terminal para que lo encuentre.
 **6. Levanta Neo4j y cárgale el conocimiento. Este paso es el que más errores evita:**
 
 ```powershell
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d neo4j
 python -m uv run python -m orchestrator.cli grafo esquema
 python -m uv run python -m orchestrator.cli conocimiento embeddings
 ```
@@ -157,7 +157,7 @@ opa version
 node --version
 & "C:\Program Files\Git\bin\bash.exe" --version
 docker info --format "{{.ServerVersion}}"
-docker compose -f docker-compose.dev.yml ps
+docker compose ps
 python -m uv run python -m orchestrator.cli grafo estado
 python -m uv run python -m orchestrator.cli grafo resumen
 python -m uv run python -m orchestrator.cli llm estado
@@ -172,7 +172,7 @@ Test-Path eslint\node_modules\eslint\bin\eslint.js
 | `node --version`  | `v22` o superior                                                                                                        | Instala Node 22 o superior                                                      |
 | Git Bash          | `GNU bash, version 5…`                                                                                                  | Instala Git for Windows                                                         |
 | Docker            | Un número de versión, sin errores                                                                                       | Abre Docker Desktop y espera a «Engine running»                                 |
-| `compose ps`      | `fw-neo4j` con `Up … (healthy)`                                                                                         | Paso 6                                                                          |
+| `compose ps`      | `framework-geo-neo4j-1` con `Up … (healthy)`                                                                                         | Paso 6                                                                          |
 | `grafo estado`    | La línea **`fragmento_embedding: VECTOR ['Fragmento'] ['embedding'] ONLINE`**                                           | `conocimiento embeddings` (paso 6). Si dice `POPULATING`, espera un momento     |
 | `grafo resumen`   | `Control`, `CWE` y **`Fragmento` con números mayores que 0** (hoy: 27, 49 y 98)                                         | `conocimiento embeddings` (paso 6)                                              |
 | `llm estado`      | `Proveedor principal: groq`, los respaldos y «clave definida» en cada uno                                               | Revisa las claves del `.env`                                                    |
@@ -200,7 +200,7 @@ Haz una vez todo el recorrido de la Parte 2 con un documento pequeño (el docume
 Solo hace falta una terminal:
 
 ```powershell
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d neo4j
 python -m uv run python -m orchestrator.cli api
 ```
 
@@ -605,7 +605,7 @@ En http://127.0.0.1:8000/docs está la documentación interactiva de esa API (gr
 | La insignia dice **«Motor sin conexión»**                                       | La API no está levantada: ejecuta `python -m uv run python -m orchestrator.cli api` desde la carpeta del proyecto y recarga                                                                                                                                                                           |
 | El dashboard no muestra un botón o una tarjeta que debería (la pista de fases, «Generar los microservicios», el panel del Gate 1…) | No lo volviste a compilar: `npm run build` dentro de `dashboard` y **reinicia la API**                                                                                                                                                                              |
 | `npm ci` falla o se queda esperando                                             | Sin internet o con el registro de npm caído. Con una compilación anterior en `dashboard\dist` el dashboard funciona, pero sin los cambios nuevos                                                                                                                                                       |
-| **«Neo4j rechazó el usuario o la contraseña»**                                  | El contenedor sigue con la contraseña de cuando se creó su volumen: `NEO4J_AUTH` solo se aplica la primera vez. Prueba la contraseña vieja en `.env`. Si no la recuerdas y **no necesitas los datos**: `docker compose -f docker-compose.dev.yml rm -sf neo4j`, luego `docker volume rm framework-dev_neo4j_data`, levanta Neo4j de nuevo y repite `grafo esquema` y `conocimiento embeddings`. **No uses `down -v`:** borra también los datos de los otros servicios |
+| **«Neo4j rechazó el usuario o la contraseña»**                                  | El contenedor sigue con la contraseña de cuando se creó su volumen: `NEO4J_AUTH` solo se aplica la primera vez. Prueba la contraseña vieja en `.env`. Si no la recuerdas y **no necesitas los datos**: `docker compose rm -sf neo4j`, luego `docker volume rm framework-geo_neo4j`, levanta Neo4j de nuevo y repite `grafo esquema` y `conocimiento embeddings`. **No uses `down -v`:** borra también los datos de los otros servicios |
 | Neo4j o Docker no levantan                                                      | Las fases 1 y 2 terminan igual y avisan «No se registraron en Neo4j»; la fase 3 sigue sin el contexto de seguridad. Cuando Neo4j vuelva, repite lo que quieras que quede registrado                                                                                                                   |
 | `opa` no se reconoce, o la fase 2 falla con «No se encontró OPA»                | `winget install open-policy-agent.opa`, abre otra terminal y **reinicia la API**. Después pulsa «Proponer la arquitectura» en la fase 2 del documento                                                                                                                                                                         |
 | **La fase 3 dice «Sin contexto GraphRAG…»** (o antes, «Error interno del motor») | Falta el conocimiento en Neo4j o su índice vectorial. Ejecuta `python -m uv run python -m orchestrator.cli conocimiento embeddings`, comprueba con `grafo estado` que `fragmento_embedding` esté `ONLINE`, y vuelve a lanzar la fase 3 (la API no hace falta reiniciarla) |
@@ -650,8 +650,8 @@ En http://127.0.0.1:8000/docs está la documentación interactiva de esa API (gr
 **2. Apagar los contenedores.**
 
 ```powershell
-docker compose -f docker-compose.dev.yml down
-docker ps        # no debe aparecer fw-neo4j
+docker compose down
+docker ps        # no debe aparecer framework-geo-neo4j-1
 ```
 
 ⚠️ **No uses `down -v`:** la opción `-v` borra los volúmenes y con ellos todos los datos de Neo4j, incluido el conocimiento que cargaste en la Parte 0. Con `down` a secas los datos se conservan y la próxima vez seguirán ahí.

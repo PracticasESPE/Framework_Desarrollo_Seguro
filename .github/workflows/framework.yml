@@ -261,7 +261,7 @@ jobs:
           uv run python -m orchestrator.notify.cli ejecutar "Fase 10: Contenedores" -- docker build -t fw-usuarios:ci services/usuarios
 
       # Gate 3 inicial: Trivy image y SBOM con Syft sobre la imagen de la fase 10, y DAST con
-      # ZAP y Nuclei, autenticados, contra un entorno desechable (docker-compose.dast.yml).
+      # ZAP y Nuclei, autenticados, contra un entorno desechable (docker-compose.yml).
       - name: "Fase 11: DAST y Security Gate 3"
         run: |
           uv run python -m orchestrator.notify.cli ejecutar "Fase 11: DAST y Security Gate 3" -- bash scripts/gate3.sh

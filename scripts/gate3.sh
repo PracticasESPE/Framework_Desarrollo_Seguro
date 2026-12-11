@@ -3,7 +3,7 @@
 #   1. Exporta la imagen a un archivo, para analizarla sin dar acceso al socket de Docker.
 #   2. Trivy image: vulnerabilidades del sistema operativo y de las librerías (SARIF).
 #   3. Syft: SBOM en CycloneDX, el inventario verificable de componentes (sbom.json).
-#   4. Levanta un entorno desechable (docker-compose.dast.yml) y comprueba la autenticación.
+#   4. Levanta un entorno desechable (docker-compose.yml) y comprueba la autenticación.
 #   5. OWASP ZAP: ataca la API a partir de su contrato OpenAPI, con token y límite de tiempo.
 #      Su reporte se convierte a SARIF (dast/zap-a-sarif.mjs).
 #   6. Nuclei: plantillas de CVE conocidas, configuraciones erróneas y paneles expuestos.
@@ -31,7 +31,7 @@ NUCLEI_IMG=projectdiscovery/nuclei:v3.11.1
 NUCLEI_PLANTILLAS=v10.5.2
 DIR_PLANTILLAS=.nuclei-templates
 HALLAZGO=10   # codigo de salida propio para "hay hallazgos"
-COMPOSE_DAST=docker-compose.dast.yml
+COMPOSE_DAST=docker-compose.yml
 RED_DAST=framework-dast
 OBJETIVO=http://usuarios:3000
 DIR_DAST=salida/dast
@@ -99,7 +99,7 @@ sin_reintento() {
 
 trivy() { docker run --rm -v "$PWD:/work" -v "$PWD/$CACHE:/root/.cache/trivy" -w /work "$TRIVY_IMG" "$@"; }
 syft() { docker run --rm -v "$PWD:/work" -w /work "$SYFT_IMG" "$@"; }
-dc() { docker compose -f "$COMPOSE_DAST" "$@"; }
+dc() { docker compose -p framework-dast --profile dast -f "$COMPOSE_DAST" "$@"; }
 
 apagar_entorno() { dc down --volumes --remove-orphans >/dev/null 2>&1; }
 
@@ -109,19 +109,19 @@ levantar_entorno() {
   DAST_DB_PASSWORD=$(openssl rand -hex 24)
   DAST_KEYCLOAK_ADMIN_PASSWORD=$(openssl rand -hex 24)
   KEYCLOAK_PRUEBA_PASSWORD=$(openssl rand -hex 24)
-  if ! dc up -d --wait --wait-timeout 240; then
+  if ! dc up -d --wait --wait-timeout 240 dast-usuarios; then
     dc logs --tail 30
     return 1
   fi
   cat "$SVC"/prisma/migrations/*/migration.sql \
-    | dc exec -T usuarios-db psql -q -v ON_ERROR_STOP=1 -U usuarios -d usuarios
+    | dc exec -T dast-usuarios-db psql -q -v ON_ERROR_STOP=1 -U usuarios -d usuarios
 }
 
 # Pide un token a Keycloak desde dentro de la red, para que su emisor coincida con el del
 # servicio, y exige un 200: sin autenticación el escaneo solo vería 401 y saldría "limpio".
 obtener_token() {
   local token
-  token=$(dc exec -T -e "CLAVE=$KEYCLOAK_PRUEBA_PASSWORD" usuarios /nodejs/bin/node -e "
+  token=$(dc exec -T -e "CLAVE=$KEYCLOAK_PRUEBA_PASSWORD" dast-usuarios /nodejs/bin/node -e "
     (async () => {
       const r = await fetch('http://keycloak:8080/realms/framework/protocol/openid-connect/token', {
         method: 'POST',

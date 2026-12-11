@@ -200,8 +200,6 @@ def test_el_gate_2_avisa_si_la_red_de_una_base_no_es_interna():
 
 
 @con_opa
-@pytest.mark.parametrize("archivo", ["docker-compose.dev.yml", "docker-compose.dast.yml"])
-def test_las_reglas_nuevas_no_bloquean_los_compose_del_repositorio(archivo):
-    # Tienen una sola base y ningún otro servicio con base propia: nada que aislar entre servicios.
-    compose = yaml.safe_load(Path(archivo).read_text(encoding="utf-8"))
+def test_las_reglas_nuevas_no_bloquean_los_compose_del_repositorio():
+    compose = yaml.safe_load(Path("docker-compose.yml").read_text(encoding="utf-8"))
     assert not [d for d in _deny(compose) if "Database per Service" in d]
