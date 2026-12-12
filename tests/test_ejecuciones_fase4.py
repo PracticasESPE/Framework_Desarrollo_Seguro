@@ -65,6 +65,8 @@ def _simular_gate1(entorno, monkeypatch, codigo: int = 1, lento: bool = False):
             (destino / "gate1.json").write_text(json.dumps({"decision": decision}), "utf-8")
         return []
 
+    # Estas pruebas simulan el script: no dependen de que esta máquina tenga Docker.
+    monkeypatch.setitem(api.app.dependency_overrides, api.gate1_disponible_aqui, lambda: True)
     monkeypatch.setattr(
         api,
         "trabajo_fase4",

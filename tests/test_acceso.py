@@ -6,6 +6,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 
+from orchestrator import acceso as modulo_acceso
 from orchestrator.acceso import COOKIE_SESION, crear_operador, inicializar_acceso
 from orchestrator.api import app
 from orchestrator.documentos import guardar_documento
@@ -16,9 +17,11 @@ CLAVE = "frase-larga-de-prueba"
 @pytest.fixture
 def acceso(tmp_path, monkeypatch):
     monkeypatch.setenv("DIRECTORIO_SALIDA", str(tmp_path))
+    monkeypatch.setenv("DIRECTORIO_DATOS", str(tmp_path / "datos"))
+    modulo_acceso.reiniciar_limites()  # los límites de intentos viven en memoria
     crear_operador("ana", CLAVE)
     with TestClient(app, base_url="http://localhost") as cliente:
-        yield cliente, tmp_path / "acceso.sqlite3"
+        yield cliente, tmp_path / "datos" / "acceso.sqlite3"
 
 
 def test_protege_motor_y_entrega_el_menu_al_operador(acceso):
@@ -68,7 +71,7 @@ def test_actualiza_el_titulo_del_submenu_existente(acceso):
 
 def test_lista_solo_las_salidas_existentes_del_documento(acceso):
     cliente, base = acceso
-    salida = base.parent
+    salida = base.parent.parent
     documento = guardar_documento(b"# Requisitos", "requisitos.md", salida / "documentos")
     url = f"/documentos/{documento.id}/archivos"
     assert cliente.get(url).status_code == 401
@@ -91,7 +94,7 @@ def test_lista_solo_las_salidas_existentes_del_documento(acceso):
 
 def test_descarga_y_borra_solo_el_elemento_seleccionado(acceso):
     cliente, base = acceso
-    salida = base.parent
+    salida = base.parent.parent
     documento = guardar_documento(b"# Requisitos", "requisitos.md", salida / "documentos")
     assert cliente.post("/acceso/login", json={"usuario": "ana", "clave": CLAVE}).status_code == 200
     url = f"/documentos/{documento.id}/archivos"
@@ -107,7 +110,8 @@ def test_descarga_y_borra_solo_el_elemento_seleccionado(acceso):
     assert vista_archivo.json()["texto"] == "{}"
     vista_carpeta = cliente.get(f"{url}/vista", params={"ruta": ruta_carpeta})
     assert vista_carpeta.json()["entradas"] == ["decision.md"]
-    assert cliente.get(f"{url}/vista", params={"ruta": "../acceso.sqlite3"}).status_code == 404
+    base_de_cuentas = {"ruta": "../datos/acceso.sqlite3"}
+    assert cliente.get(f"{url}/vista", params=base_de_cuentas).status_code == 404
     descarga = cliente.get(f"{url}/descarga", params={"ruta": ruta_archivo})
     assert descarga.content == b"{}"
     assert "attachment" in descarga.headers["content-disposition"]
@@ -116,7 +120,7 @@ def test_descarga_y_borra_solo_el_elemento_seleccionado(acceso):
     assert descarga_zip.headers["content-type"] == "application/zip"
     with ZipFile(BytesIO(descarga_zip.content)) as zip_:
         assert zip_.namelist() == [f"{carpeta.name}/", f"{carpeta.name}/decision.md"]
-    assert cliente.delete(url, params={"ruta": "../acceso.sqlite3"}).status_code == 404
+    assert cliente.delete(url, params=base_de_cuentas).status_code == 404
     assert cliente.delete(url, params={"ruta": ruta_archivo}).status_code == 200
     assert [item["ruta"] for item in cliente.get(url).json()] == [ruta_carpeta]
     assert cliente.get(f"{url}/descarga", params={"ruta": ruta_archivo}).status_code == 404
@@ -127,7 +131,7 @@ def test_descarga_y_borra_solo_el_elemento_seleccionado(acceso):
 
 def test_explora_subdirectorios_y_limita_las_acciones_al_documento(acceso):
     cliente, base = acceso
-    salida = base.parent
+    salida = base.parent.parent
     documento = guardar_documento(b"# Requisitos", "requisitos.md", salida / "documentos")
     assert cliente.post("/acceso/login", json={"usuario": "ana", "clave": CLAVE}).status_code == 200
     raiz = salida / "arquitectura" / f"{documento.id}.adr"

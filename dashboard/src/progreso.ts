@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  avisarSiLaSesionVencio,
   rutaEventos,
   type Ejecucion,
   type EstadoEjecucion,
@@ -134,6 +135,7 @@ export function useEventosEjecucion(idEjecucion: string | null): Omit<Seguimient
     fuente.onerror = () => {
       const cerrada = fuente.readyState === EventSource.CLOSED
       actualizar(() => ({ conexion: cerrada ? 'perdida' : 'reconectando' }))
+      if (cerrada) void avisarSiLaSesionVencio()
     }
     return () => fuente.close()
   }, [idEjecucion])

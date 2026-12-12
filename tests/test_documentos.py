@@ -242,7 +242,10 @@ def test_cabeceras_de_seguridad(cliente: TestClient):
     assert respuesta.headers["X-Content-Type-Options"] == "nosniff"
     assert respuesta.headers["X-Frame-Options"] == "DENY"
     assert "frame-ancestors 'none'" in respuesta.headers["Content-Security-Policy"]
-    assert "Content-Security-Policy" not in cliente.get("/docs").headers
+    # La documentación lleva su propia política: Swagger UI se carga de una CDN con huella.
+    politica_docs = cliente.get("/docs").headers["Content-Security-Policy"]
+    assert "cdn.jsdelivr.net" in politica_docs
+    assert "cdn.jsdelivr.net" not in respuesta.headers["Content-Security-Policy"]
 
 
 def test_montar_dashboard(tmp_path: Path):

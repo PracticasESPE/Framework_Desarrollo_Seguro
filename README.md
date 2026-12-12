@@ -106,7 +106,9 @@ uv run pytest               # pruebas del motor
 ### Arranque con Docker Compose
 
 Copia `.env.example` a `.env` si aún no tienes uno y configura las credenciales de
-Neo4j, RabbitMQ, Keycloak y PostgreSQL. Desde la raíz del proyecto ejecuta:
+Neo4j, RabbitMQ, Keycloak y PostgreSQL. **Todas son obligatorias:** si falta alguna,
+`docker compose` se detiene y nombra la variable, en lugar de arrancar con una
+contraseña conocida. Desde la raíz del proyecto ejecuta:
 
 ```powershell
 docker compose up -d --build --wait
@@ -117,6 +119,12 @@ El mismo archivo inicia Neo4j y carga la base de conocimiento antes de arrancar 
 También inicia RabbitMQ, Keycloak y el PostgreSQL de usuarios. Los puertos se publican en
 `127.0.0.1`. Las salidas generadas y las cuentas del panel se conservan en el volumen de Docker.
 
+El contenedor del motor solo recibe del `.env` lo que usa (claves de LLM, Neo4j y Telegram), no
+las contraseñas de RabbitMQ, Keycloak ni las bases, y arranca sin capacidades añadidas. Las
+imágenes de terceros van fijadas por digest. **El Gate 1 (fase 4) no corre dentro de ese
+contenedor**: necesita Docker y los scripts del repositorio, y el panel lo avisa; pásalo con el
+motor local (`uv run python -m orchestrator.cli api`).
+
 La base de evaluación se inicia solo cuando la necesitas con `docker compose up -d benchmark-db`.
 El entorno temporal de DAST se encuentra en el perfil `dast`, que usa su propio proyecto y su
 propia red cuando lo invoca el flujo de evaluación.
@@ -124,7 +132,7 @@ propia red cuando lo invoca el flujo de evaluación.
 ### API del motor
 
 `uv run framework api` levanta la API en `127.0.0.1:8000` y sirve el dashboard compilado.
-La documentación interactiva está en `/docs`. El acceso a documentos, fases y ejecuciones
+La documentación interactiva está en `/docs` (tras iniciar sesión). El acceso a documentos, fases y ejecuciones
 requiere una sesión con el rol `operador`. La ruta `/salud` sigue disponible para Docker.
 
 Para crear una cuenta de operador en la instalación personal con Docker:
@@ -136,14 +144,30 @@ docker compose exec api python -m orchestrator.cli acceso crear-operador mi_usua
 El comando solicita y confirma la contraseña sin mostrarla. Luego inicia sesión en
 [el dashboard local](http://127.0.0.1:8001/). Para una instalación directa, usa
 `uv run python -m orchestrator.cli acceso crear-operador mi_usuario`.
-Las cuentas, los roles, el menú y las sesiones se almacenan en `salida/acceso.sqlite3`,
-dentro del volumen persistente en Docker.
+Las cuentas, los roles, el menú y las sesiones se almacenan en `datos/acceso.sqlite3` (volumen
+`datos` en Docker), **fuera de `salida/`**: el código que genera el LLM en la fase 3 corre dentro de
+`salida/` y no debe poder leer las cuentas. Si una versión anterior la dejó en `salida/`, se mueve
+sola la primera vez. Una sesión vence a las 12 horas o tras una hora sin usarse; el inicio de
+sesión admite 20 intentos por minuto desde un mismo cliente y 10 por cuenta. Cada inicio de
+sesión, bloqueo y borrado deja una línea JSON en el registro `framework.auditoria` (sin
+contraseñas ni tokens).
+
+Solo son públicas `GET /salud`, `/acceso/*` y el dashboard. Todo lo demás, incluida la
+documentación interactiva (`/docs`, con Swagger en una versión fija y con huella de integridad),
+exige la cookie de sesión del operador, y las peticiones que cambian algo
+solo se aceptan desde el mismo origen del dashboard.
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /salud`, `GET /fases`, `GET /configuracion` | Estado del motor, las 11 fases y la configuración sin secretos |
+| `GET /salud` | Estado del motor (pública, la usa Docker) |
+| `GET /acceso/sesion`, `POST /acceso/login`, `POST /acceso/logout` | Sesión del operador (pública; el inicio de sesión se limita a 20 intentos por minuto) |
+| `GET /fases`, `GET /configuracion` | Las 11 fases (con `disponible_aqui`: false si esta instalación no puede ejecutarla) y la configuración sin secretos |
 | `POST /documentos?nombre=` | Carga el documento de requisitos (PDF, DOCX, TXT o MD, hasta 10 MB) como cuerpo binario |
 | `GET /documentos` | Documentos cargados |
+| `PATCH /documentos/{id}`, `DELETE /documentos/{id}` | Cambia el nombre o borra el documento (pasa por `salida/.papelera`). Responde 409 si el documento está procesándose |
+| `GET /documentos/{id}/archivos` | Inventario de lo generado, sin dependencias, datos de Git ni credenciales |
+| `GET /documentos/{id}/archivos/vista`, `…/descarga` | Ver o descargar un archivo o una carpeta en ZIP. **Solo leen**: funcionan aunque el motor esté procesando ese documento |
+| `DELETE /documentos/{id}/archivos` | Borra un archivo o una carpeta generada. No deja borrar `sistema.json` suelto: borra la generación entera |
 | `GET /documentos/{id}/requisitos` | `modelo_requisitos.json` del documento, si ya se procesó |
 | `POST /ejecuciones` | Lanza la fase 1 con un documento cargado (`{"documento": "<id>"}`); una a la vez |
 | `GET /ejecuciones?estado=` | Ejecuciones recientes, con filtro opcional por estado |

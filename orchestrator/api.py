@@ -1,37 +1,57 @@
 """API del motor del framework. También sirve el dashboard compilado (dashboard/dist).
 
-La documentación interactiva está en `/docs` (Swagger UI) y `/redoc`. La API escucha solo en
+La documentación interactiva está en `/docs` (Swagger UI) y exige sesión. La API escucha solo en
 127.0.0.1 por defecto. Las operaciones del panel requieren una sesión de operador.
 """
 
 import asyncio
 import ipaddress
-import os
 import secrets
-import stat
-from base64 import b64encode
-from codecs import getincrementaldecoder
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
-from itertools import islice
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
-from tempfile import TemporaryFile
-from typing import Annotated, BinaryIO, Literal
-from urllib.parse import quote, urlsplit
-from zipfile import ZIP_DEFLATED, ZipFile
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi import Path as ParametroRuta
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from orchestrator import __version__
-from orchestrator.acceso import exigir_operador, inicializar_acceso
+from orchestrator.acceso import (
+    activar_registro_de_auditoria,
+    auditar,
+    exigir_operador,
+    inicializar_acceso,
+)
 from orchestrator.acceso import router as router_acceso
+
+# Las pruebas y quien sobrescribe dependencias importan desde aquí las que llevan «as».
+from orchestrator.api_comun import (
+    Carpeta,
+    CarpetaArquitectura,
+    CarpetaRequisitos,
+    CarpetaServicios,
+    IdDocumento,
+    Registro,
+    respuesta_de_error,
+)
+from orchestrator.api_comun import carpeta_arquitectura as carpeta_arquitectura
+from orchestrator.api_comun import carpeta_documentos as carpeta_documentos
+from orchestrator.api_comun import carpeta_requisitos as carpeta_requisitos
+from orchestrator.api_comun import carpeta_servicios as carpeta_servicios
+from orchestrator.api_comun import registro_ejecuciones as registro_ejecuciones
 from orchestrator.architecture import Arquitectura
+from orchestrator.archivos_generados import router as router_archivos
 from orchestrator.config import obtener_configuracion
+from orchestrator.documentacion import (
+    POLITICA_DE_DOCUMENTACION,
+    RUTA_DOCUMENTACION,
+)
+from orchestrator.documentacion import router as router_documentacion
 from orchestrator.documentos import (
     ID_DOCUMENTO,
     TAMANO_MAXIMO,
@@ -41,7 +61,6 @@ from orchestrator.documentos import (
     ErrorDocumento,
     FormatoNoPermitido,
     NombreNoValido,
-    candado_documentos,
     detectar_formato,
     guardar_documento,
     listar_documentos,
@@ -61,7 +80,6 @@ from orchestrator.ejecuciones import (
     Evento,
     RegistrarDecisiones,
     RegistrarEnNeo4j,
-    RegistroEjecuciones,
     ResumenFase2,
     contexto_graphrag_en_neo4j,
     nombre_arquitectura,
@@ -76,17 +94,10 @@ from orchestrator.ejecuciones import (
     ultima_fase3,
 )
 from orchestrator.fases import FASES, Fase
+from orchestrator.gates.ejecucion import gate1_disponible
 from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
-from orchestrator.limpieza import (
-    ArchivoEnUso,
-    Carpetas,
-    archivos_del_documento,
-    borrar,
-    espacio_del_documento,
-    generaciones_anteriores,
-)
 from orchestrator.llm import ProveedorLLM, crear_proveedor
 
 DASHBOARD = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
@@ -102,8 +113,6 @@ CABECERAS_DE_SEGURIDAD = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
 }
-# La documentación interactiva de FastAPI carga Swagger UI y ReDoc desde una CDN.
-RUTAS_DE_DOCUMENTACION = {"/docs", "/docs/oauth2-redirect", "/redoc"}
 
 DESCRIPCION = """
 API del motor del framework de desarrollo seguro guiado por conocimiento.
@@ -143,6 +152,7 @@ ETIQUETAS = [
 
 @asynccontextmanager
 async def iniciar_panel(_: FastAPI) -> AsyncIterator[None]:
+    activar_registro_de_auditoria()
     inicializar_acceso()
     yield
 
@@ -153,20 +163,13 @@ app = FastAPI(
     version=__version__,
     openapi_tags=ETIQUETAS,
     lifespan=iniciar_panel,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
 motor = APIRouter(dependencies=[Depends(exigir_operador)])
-
-
-class Error(BaseModel):
-    """Cuerpo de las respuestas de error."""
-
-    detail: str
-
-
-def _error(descripcion: str) -> dict[str, object]:
-    return {"model": Error, "description": descripcion}
 
 
 METODOS_QUE_CAMBIAN = {"POST", "PUT", "PATCH", "DELETE"}
@@ -210,8 +213,8 @@ async def cabeceras_de_seguridad(
     respuesta = await siguiente(request)
     for cabecera, valor in CABECERAS_DE_SEGURIDAD.items():
         respuesta.headers.setdefault(cabecera, valor)
-    if request.url.path not in RUTAS_DE_DOCUMENTACION:
-        respuesta.headers.setdefault("Content-Security-Policy", POLITICA_DE_CONTENIDO)
+    politica = POLITICA_DE_DOCUMENTACION if request.url.path == RUTA_DOCUMENTACION else None
+    respuesta.headers.setdefault("Content-Security-Policy", politica or POLITICA_DE_CONTENIDO)
     recurso = request.url.path.removeprefix("/").partition("/")[0]
     if recurso in {"acceso", "documentos", "ejecuciones", "configuracion", "fases"}:
         cache = respuesta.headers.get("Cache-Control")
@@ -227,9 +230,16 @@ def salud() -> dict[str, str]:
     return {"estado": "ok", "version": __version__}
 
 
+def gate1_disponible_aqui() -> bool:
+    return gate1_disponible()
+
+
 @motor.get("/fases", tags=["motor"], summary="Las 11 fases del pipeline")
-def listar_fases() -> list[Fase]:
-    return list(FASES)
+def listar_fases(gate1: Annotated[bool, Depends(gate1_disponible_aqui)]) -> list[Fase]:
+    return [
+        fase.model_copy(update={"disponible_aqui": gate1}) if fase.numero == 4 else fase
+        for fase in FASES
+    ]
 
 
 @motor.get("/configuracion", tags=["motor"], summary="Configuración activa, sin secretos")
@@ -240,40 +250,15 @@ def ver_configuracion() -> dict[str, object]:
 # --- Documentos ------------------------------------------------------------------------------
 
 
-def carpeta_documentos() -> Path:
-    return obtener_configuracion().directorio_salida / "documentos"
-
-
-def carpeta_requisitos() -> Path:
-    return obtener_configuracion().directorio_salida / "requisitos"
-
-
-def carpeta_arquitectura() -> Path:
-    return obtener_configuracion().directorio_salida / "arquitectura"
-
-
-def carpeta_servicios() -> Path:
-    return obtener_configuracion().directorio_salida / "servicios"
-
-
-Carpeta = Annotated[Path, Depends(carpeta_documentos)]
-CarpetaRequisitos = Annotated[Path, Depends(carpeta_requisitos)]
-CarpetaArquitectura = Annotated[Path, Depends(carpeta_arquitectura)]
-CarpetaServicios = Annotated[Path, Depends(carpeta_servicios)]
-IdDocumento = Annotated[
-    str, ParametroRuta(pattern=ID_DOCUMENTO, description="Id que devolvió la carga")
-]
-
-
 @motor.post(
     "/documentos",
     tags=["documentos"],
     status_code=201,
     summary="Cargar el documento de requisitos",
     responses={
-        400: _error("El contenido no corresponde al formato"),
-        413: _error("El documento supera el tamaño máximo"),
-        415: _error("Formato no permitido"),
+        400: respuesta_de_error("El contenido no corresponde al formato"),
+        413: respuesta_de_error("El documento supera el tamaño máximo"),
+        415: respuesta_de_error("Formato no permitido"),
     },
     openapi_extra={
         "requestBody": {
@@ -339,7 +324,7 @@ def ver_documentos(carpeta: Carpeta) -> list[DocumentoCargado]:
     "/documentos/{id_documento}/requisitos",
     tags=["documentos"],
     summary="Modelo de requisitos generado por la fase 1",
-    responses={404: _error("El documento no existe o todavía no se ha procesado")},
+    responses={404: respuesta_de_error("El documento no existe o todavía no se ha procesado")},
 )
 def ver_requisitos(
     id_documento: IdDocumento, carpeta: Carpeta, destino: CarpetaRequisitos
@@ -370,7 +355,7 @@ def ver_requisitos(
     "/documentos/{id_documento}/arquitectura",
     tags=["documentos"],
     summary="Arquitectura de la fase 2: intentos con OPA, servicios, decisiones, ADR y diagrama",
-    responses={404: _error("El documento no existe o la fase 2 todavía no se ejecutó")},
+    responses={404: respuesta_de_error("El documento no existe o la fase 2 todavía no se ejecutó")},
 )
 def ver_arquitectura(
     id_documento: IdDocumento, carpeta: Carpeta, destino: CarpetaArquitectura
@@ -392,13 +377,8 @@ def ver_arquitectura(
 
 # --- Ejecuciones -----------------------------------------------------------------------------
 
-REGISTRO = RegistroEjecuciones()
 # Cada cuánto se revisan los eventos nuevos de una ejecución mientras hay un navegador conectado.
 INTERVALO_EVENTOS_S = 0.25
-
-
-def registro_ejecuciones() -> RegistroEjecuciones:
-    return REGISTRO
 
 
 def fabrica_llm() -> Callable[[], ProveedorLLM]:
@@ -418,9 +398,6 @@ def registrador_decisiones() -> RegistrarDecisiones | None:
 def fabrica_contexto() -> CrearContexto | None:
     """En la fase 3, el contexto de seguridad de cada servicio sale de GraphRAG (Neo4j)."""
     return contexto_graphrag_en_neo4j
-
-
-Registro = Annotated[RegistroEjecuciones, Depends(registro_ejecuciones)]
 
 
 class FaseDelDocumento(BaseModel):
@@ -456,397 +433,29 @@ class SolicitudRenombrar(BaseModel):
     tags=["documentos"],
     summary="Cambiar el nombre que se muestra del documento",
     responses={
-        404: _error("El documento no existe"),
-        422: _error("El nombre queda vacío o cambia la extensión"),
+        404: respuesta_de_error("El documento no existe"),
+        422: respuesta_de_error("El nombre queda vacío o cambia la extensión"),
     },
 )
 def cambiar_nombre_del_documento(
-    id_documento: IdDocumento, solicitud: SolicitudRenombrar, carpeta: Carpeta
+    id_documento: IdDocumento, solicitud: SolicitudRenombrar, carpeta: Carpeta, request: Request
 ) -> DocumentoCargado:
     """Solo cambia la ficha: los archivos en disco conservan el nombre que generó el servidor."""
     try:
-        return renombrar_documento(carpeta, id_documento, solicitud.nombre)
+        documento = renombrar_documento(carpeta, id_documento, solicitud.nombre)
+        auditar(request, "documento_renombrado", documento=id_documento)
+        return documento
     except DocumentoNoEncontrado as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except NombreNoValido as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-class EspacioDocumento(BaseModel):
-    bytes: int = Field(description="Todo lo del documento: original, fases y generaciones")
-    generaciones: int = Field(description="Veces que se generaron los microservicios")
-    generaciones_anteriores: int = Field(description="Las que ya no se usan: todas menos la última")
-    bytes_anteriores: int
-
-
-class Liberado(BaseModel):
-    bytes_liberados: int
-    borradas: int = Field(default=0, description="Generaciones anteriores borradas")
-
-
-def _carpetas(
-    carpeta: Carpeta,
-    destino: CarpetaRequisitos,
-    destino_arquitectura: CarpetaArquitectura,
-    destino_servicios: CarpetaServicios,
-) -> Carpetas:
-    return Carpetas(carpeta, destino, destino_arquitectura, destino_servicios)
-
-
-CarpetasSalida = Annotated[Carpetas, Depends(_carpetas)]
-
-
-def _exigir_documento(carpetas: Carpetas, id_documento: str) -> None:
-    try:
-        obtener_documento(carpetas.documentos, id_documento)
-    except DocumentoNoEncontrado as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-
-
-class ArchivoGenerado(BaseModel):
-    ruta: str
-    fase: int
-    carpeta: bool
-
-
-@motor.get(
-    "/documentos/{id_documento}/archivos",
-    tags=["documentos"],
-    summary="Archivos y carpetas generados para un documento",
-)
-def listar_archivos_generados(
-    id_documento: IdDocumento,
-    carpetas: CarpetasSalida,
-    carpeta: Annotated[str | None, Query(min_length=1, max_length=1024)] = None,
-) -> list[ArchivoGenerado]:
-    if carpeta is None:
-        return [archivo for archivo, _ in _archivos_generados(id_documento, carpetas)]
-    padre, ubicacion = _encontrar_archivo(id_documento, carpetas, carpeta)
-    if not padre.carpeta:
-        raise HTTPException(404, "La carpeta no existe para este documento")
-    try:
-        hijos = list(_hijos_generados(padre, ubicacion))
-    except FileNotFoundError as error:
-        raise HTTPException(404, "La carpeta ya no está disponible") from error
-    return sorted(hijos, key=lambda hijo: (not hijo.carpeta, hijo.ruta.casefold(), hijo.ruta))
-
-
-def _nombre_explorable(nombre: str) -> bool:
-    """Omite dependencias, datos de Git y credenciales locales del inventario."""
-    nombre = nombre.casefold()
-    if nombre in {"", ".", "..", "node_modules", ".git"} or any(
-        separador in nombre for separador in ("/", "\\", ":", "\x00")
-    ):
-        return False
-    if nombre.endswith((" ", ".")):
-        return False
-    es_entorno = nombre == ".env" or nombre.startswith(".env.")
-    return not es_entorno or nombre == ".env.example" or nombre.endswith(".jinja")
-
-
-def _describir_archivo(ubicacion: Path, ruta: str, fase: int) -> ArchivoGenerado | None:
-    try:
-        modo = ubicacion.lstat().st_mode
-    except FileNotFoundError:
-        return None
-    if ubicacion.is_junction() or not (stat.S_ISDIR(modo) or stat.S_ISREG(modo)):
-        return None
-    return ArchivoGenerado(ruta=ruta, fase=fase, carpeta=stat.S_ISDIR(modo))
-
-
-def _hijos_generados(padre: ArchivoGenerado, ubicacion: Path) -> Iterator[ArchivoGenerado]:
-    for hijo in ubicacion.iterdir():
-        if _nombre_explorable(hijo.name):
-            archivo = _describir_archivo(hijo, f"{padre.ruta}/{hijo.name}", padre.fase)
-            if archivo is not None:
-                yield archivo
-
-
-def _archivos_generados(
-    id_documento: str, carpetas: Carpetas
-) -> list[tuple[ArchivoGenerado, Path]]:
-    _exigir_documento(carpetas, id_documento)
-    fases = {carpetas.requisitos: 1, carpetas.arquitectura: 2, carpetas.servicios: 3}
-    salida = carpetas.documentos.parent.name
-    archivos = []
-    for ruta in archivos_del_documento(carpetas, id_documento):
-        fase = fases.get(ruta.parent)
-        if fase is None or ruta.parent.is_symlink() or ruta.parent.is_junction():
-            continue
-        archivo = _describir_archivo(ruta, f"{salida}/{ruta.parent.name}/{ruta.name}", fase)
-        if archivo is not None:
-            archivos.append((archivo, ruta))
-    return sorted(archivos, key=lambda par: (par[0].fase, par[0].ruta))
-
-
-def _encontrar_archivo(
-    id_documento: str, carpetas: Carpetas, ruta: str
-) -> tuple[ArchivoGenerado, Path]:
-    for archivo, ubicacion in _archivos_generados(id_documento, carpetas):
-        if archivo.ruta == ruta:
-            return archivo, ubicacion
-        if not archivo.carpeta or not ruta.startswith(f"{archivo.ruta}/"):
-            continue
-        for nombre in ruta[len(archivo.ruta) + 1 :].split("/"):
-            if not archivo.carpeta or not _nombre_explorable(nombre):
-                break
-            destino = ubicacion / nombre
-            if os.name == "nt" and not any(
-                entrada.name == nombre for entrada in ubicacion.iterdir()
-            ):
-                break
-            hijo = _describir_archivo(destino, f"{archivo.ruta}/{nombre}", archivo.fase)
-            if hijo is None:
-                break
-            ubicacion = destino
-            archivo = hijo
-        else:
-            return archivo, ubicacion
-    raise HTTPException(404, "El archivo generado no existe para este documento")
-
-
-def _zip_generado(carpeta: Path) -> BinaryIO:
-    temporal = TemporaryFile()
-    try:
-        with ZipFile(temporal, "w", compression=ZIP_DEFLATED) as comprimido:
-            for raiz, directorios, archivos in os.walk(carpeta):
-                directorio = Path(raiz)
-                directorios[:] = [
-                    nombre
-                    for nombre in directorios
-                    if _nombre_explorable(nombre)
-                    and not (directorio / nombre).is_symlink()
-                    and not (directorio / nombre).is_junction()
-                ]
-                comprimido.write(directorio, directorio.relative_to(carpeta.parent))
-                for nombre in archivos:
-                    hijo = directorio / nombre
-                    if _nombre_explorable(nombre) and stat.S_ISREG(hijo.lstat().st_mode):
-                        comprimido.write(hijo, hijo.relative_to(carpeta.parent))
-        temporal.seek(0)
-        return temporal
-    except BaseException:
-        temporal.close()
-        raise
-
-
-def _bloques(archivo: BinaryIO) -> Iterator[bytes]:
-    with archivo:
-        yield from iter(lambda: archivo.read(64 * 1024), b"")
-
-
-class VistaArchivo(BaseModel):
-    tipo: Literal["texto", "carpeta", "imagen", "sin_vista"]
-    texto: str = ""
-    entradas: list[str] = Field(default_factory=list)
-    truncado: bool = False
-    imagen: str | None = None
-
-
-_LIMITE_VISTA = 256 * 1024
-_ENTRADAS_VISTA = 200
-_LIMITE_IMAGEN = 4 * 1024 * 1024
-_FORMATOS_IMAGEN = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
-}
-_FORMATOS_VISTA = {
-    ".json",
-    ".jsonl",
-    ".md",
-    ".markdown",
-    ".txt",
-    ".log",
-    ".csv",
-    ".tsv",
-    ".xml",
-    ".html",
-    ".svg",
-    ".yml",
-    ".yaml",
-    ".ts",
-    ".tsx",
-    ".js",
-    ".py",
-    ".css",
-    ".rego",
-    ".sql",
-    ".prisma",
-    ".toml",
-}
-
-
-@motor.get("/documentos/{id_documento}/archivos/vista", tags=["documentos"])
-def visualizar_archivo_generado(
-    id_documento: IdDocumento,
-    carpetas: CarpetasSalida,
-    registro: Registro,
-    ruta: Annotated[str, Query(min_length=1, max_length=1024)],
-) -> VistaArchivo:
-    try:
-        with _sin_ejecutar(registro, id_documento):
-            archivo, ubicacion = _encontrar_archivo(id_documento, carpetas, ruta)
-            if archivo.carpeta:
-                entradas = list(islice(_hijos_generados(archivo, ubicacion), _ENTRADAS_VISTA + 1))
-                return VistaArchivo(
-                    tipo="carpeta",
-                    entradas=sorted(
-                        hijo.ruta.rsplit("/", 1)[-1] + ("/" if hijo.carpeta else "")
-                        for hijo in entradas[:_ENTRADAS_VISTA]
-                    ),
-                    truncado=len(entradas) > _ENTRADAS_VISTA,
-                )
-            mime = _FORMATOS_IMAGEN.get(ubicacion.suffix.lower())
-            if mime:
-                with ubicacion.open("rb") as lectura:
-                    imagen = lectura.read(_LIMITE_IMAGEN + 1)
-                if len(imagen) > _LIMITE_IMAGEN:
-                    return VistaArchivo(tipo="sin_vista")
-                return VistaArchivo(
-                    tipo="imagen", imagen=f"data:{mime};base64,{b64encode(imagen).decode('ascii')}"
-                )
-            if ubicacion.suffix.lower() not in _FORMATOS_VISTA and ubicacion.name not in {
-                "Dockerfile",
-                ".env.example",
-                ".gitignore",
-            }:
-                return VistaArchivo(tipo="sin_vista")
-            with ubicacion.open("rb") as lectura:
-                datos = lectura.read(_LIMITE_VISTA + 1)
-    except FileNotFoundError as error:
-        raise HTTPException(404, "El archivo generado ya no está disponible") from error
-    truncado = len(datos) > _LIMITE_VISTA
-    try:
-        decodificador = getincrementaldecoder("utf-8-sig")()
-        texto = decodificador.decode(datos[:_LIMITE_VISTA], final=not truncado)
-    except UnicodeDecodeError:
-        return VistaArchivo(tipo="sin_vista")
-    return VistaArchivo(tipo="texto", texto=texto, truncado=truncado)
-
-
-@motor.get("/documentos/{id_documento}/archivos/descarga", tags=["documentos"])
-def descargar_archivo_generado(
-    id_documento: IdDocumento,
-    carpetas: CarpetasSalida,
-    registro: Registro,
-    ruta: Annotated[str, Query(min_length=1, max_length=1024)],
-) -> StreamingResponse:
-    try:
-        with _sin_ejecutar(registro, id_documento):
-            archivo, ubicacion = _encontrar_archivo(id_documento, carpetas, ruta)
-            contenido = _zip_generado(ubicacion) if archivo.carpeta else ubicacion.open("rb")
-    except FileNotFoundError as error:
-        raise HTTPException(404, "El archivo generado ya no está disponible") from error
-    nombre = ubicacion.name + (".zip" if archivo.carpeta else "")
-    return StreamingResponse(
-        _bloques(contenido),
-        media_type="application/zip" if archivo.carpeta else "application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nombre, safe='')}"},
-    )
-
-
-@motor.delete("/documentos/{id_documento}/archivos", tags=["documentos"])
-def borrar_archivo_generado(
-    id_documento: IdDocumento,
-    carpetas: CarpetasSalida,
-    registro: Registro,
-    ruta: Annotated[str, Query(min_length=1, max_length=1024)],
-) -> Liberado:
-    with candado_documentos, _sin_ejecutar(registro, id_documento):
-        _, ubicacion = _encontrar_archivo(id_documento, carpetas, ruta)
-        liberados = _borrar([ubicacion], carpetas)
-    return Liberado(bytes_liberados=liberados, borradas=1)
-
-
-@motor.get(
-    "/documentos/{id_documento}/espacio",
-    tags=["documentos"],
-    summary="Cuánto ocupa en disco lo que generó el documento",
-    responses={404: _error("El documento no existe")},
-)
-def ver_espacio_del_documento(
-    id_documento: IdDocumento, carpetas: CarpetasSalida
-) -> EspacioDocumento:
-    """No cuenta las dependencias compartidas de los servicios: son de todos los documentos."""
-    _exigir_documento(carpetas, id_documento)
-    espacio = espacio_del_documento(carpetas, id_documento)
-    return EspacioDocumento(**vars(espacio))
-
-
-@motor.delete(
-    "/documentos/{id_documento}",
-    tags=["documentos"],
-    summary="Borrar el documento y todo lo que generó",
-    responses={
-        404: _error("El documento no existe"),
-        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
-    },
-)
-def borrar_documento(
-    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
-) -> Liberado:
-    """Borra el original, los requisitos, la arquitectura y todas las generaciones de la fase 3.
-
-    No toca la trazabilidad en Neo4j ni las dependencias compartidas de los servicios.
-    """
-    # Bajo el candado: un segundo DELETE simultáneo encuentra el documento ya borrado (404).
-    with candado_documentos, _sin_ejecutar(registro, id_documento) as olvidar:
-        _exigir_documento(carpetas, id_documento)
-        liberados = _borrar(archivos_del_documento(carpetas, id_documento), carpetas)
-        olvidar()
-    return Liberado(bytes_liberados=liberados)
-
-
-@motor.delete(
-    "/documentos/{id_documento}/generaciones-anteriores",
-    tags=["documentos"],
-    summary="Borrar las generaciones de la fase 3 que ya no se usan",
-    responses={
-        404: _error("El documento no existe"),
-        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
-    },
-)
-def borrar_generaciones_anteriores(
-    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
-) -> Liberado:
-    """Deja solo la última: es la que usan el estado del documento, el Gate 1 y la reanudación."""
-    with candado_documentos, _sin_ejecutar(registro, id_documento):
-        _exigir_documento(carpetas, id_documento)
-        anteriores = generaciones_anteriores(carpetas.servicios, id_documento)
-        liberados = _borrar(anteriores, carpetas)
-    return Liberado(bytes_liberados=liberados, borradas=len(anteriores))
-
-
-@contextmanager
-def _sin_ejecutar(registro: RegistroEjecuciones, id_documento: str) -> Iterator[Callable[[], None]]:
-    try:
-        with registro.sin_ejecutar(id_documento) as olvidar:
-            yield olvidar
-    except EjecucionEnCurso as error:
-        raise HTTPException(
-            status_code=409,
-            detail="El motor está procesando este documento: espera a que termine o cancélalo",
-        ) from error
-    except DocumentoEnBorrado as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-
-def _borrar(rutas: list[Path], carpetas: Carpetas) -> int:
-    try:
-        return borrar(rutas, carpetas.papelera)
-    except ArchivoEnUso as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-
 @motor.get(
     "/documentos/{id_documento}/estado",
     tags=["documentos"],
     summary="Qué fases se completaron con el documento y cuáles faltan",
-    responses={404: _error("El documento no existe")},
+    responses={404: respuesta_de_error("El documento no existe")},
 )
 def ver_estado_del_documento(
     id_documento: IdDocumento,
@@ -1010,8 +619,8 @@ class SolicitudEjecucion(BaseModel):
     status_code=201,
     summary="Lanzar la fase 1, la 2 o la 3 con un documento cargado",
     responses={
-        404: _error("No existe el documento"),
-        409: _error(
+        404: respuesta_de_error("No existe el documento"),
+        409: respuesta_de_error(
             "Ya hay una ejecución en curso (el motor procesa un documento a la vez) o falta la "
             "fase anterior: la 2 parte de los requisitos de la 1 y la 3 de la arquitectura de la 2"
         ),
@@ -1029,6 +638,7 @@ def iniciar_ejecucion(
     registrar: Annotated[RegistrarEnNeo4j | None, Depends(registrador_neo4j)],
     registrar_arquitectura: Annotated[RegistrarDecisiones | None, Depends(registrador_decisiones)],
     crear_contexto: Annotated[CrearContexto | None, Depends(fabrica_contexto)],
+    gate1: Annotated[bool, Depends(gate1_disponible_aqui)],
 ) -> EstadoEjecucion:
     """Lanza la ejecución en segundo plano y responde enseguida.
 
@@ -1056,6 +666,12 @@ def iniciar_ejecucion(
     if solicitud.reanudar and solicitud.fase != 3:
         raise HTTPException(status_code=422, detail="«reanudar» solo vale para la fase 3")
     if solicitud.fase == 4:
+        if not gate1:
+            raise HTTPException(
+                status_code=409,
+                detail="El Gate 1 necesita Docker y los scripts del repositorio, que no están "
+                "dentro del contenedor del motor: pásalo desde tu equipo con el motor local",
+            )
         if ultima_fase3(destino_servicios, documento.id) is None:
             raise HTTPException(
                 status_code=409,
@@ -1133,7 +749,7 @@ EjecucionExistente = Annotated[Ejecucion, Depends(ejecucion_existente)]
     "/ejecuciones/{id_ejecucion}",
     tags=["ejecuciones"],
     summary="Estado de una ejecución y de cada fase",
-    responses={404: _error("No existe la ejecución")},
+    responses={404: respuesta_de_error("No existe la ejecución")},
 )
 def ver_ejecucion(ejecucion: EjecucionExistente) -> DetalleEjecucion:
     """Estado en este momento: el de la ejecución, el de cada una de las 11 fases y, cuando
@@ -1148,8 +764,8 @@ def ver_ejecucion(ejecucion: EjecucionExistente) -> DetalleEjecucion:
     status_code=202,
     summary="Pedir que se cancele una ejecución",
     responses={
-        404: _error("No existe la ejecución"),
-        409: _error("La ejecución ya terminó"),
+        404: respuesta_de_error("No existe la ejecución"),
+        409: respuesta_de_error("La ejecución ya terminó"),
     },
 )
 def cancelar_ejecucion(ejecucion: EjecucionExistente) -> EstadoEjecucion:
@@ -1168,7 +784,7 @@ def cancelar_ejecucion(ejecucion: EjecucionExistente) -> EstadoEjecucion:
     tags=["ejecuciones"],
     response_class=EventSourceResponse,
     summary="Progreso de una ejecución en tiempo real (Server-Sent Events)",
-    responses={404: _error("No existe la ejecución")},
+    responses={404: respuesta_de_error("No existe la ejecución")},
 )
 async def eventos_de_ejecucion(
     ejecucion: EjecucionExistente,
@@ -1223,4 +839,6 @@ def montar_dashboard(aplicacion: FastAPI, carpeta: Path = DASHBOARD) -> bool:
 
 app.include_router(router_acceso)
 app.include_router(motor)
+app.include_router(router_archivos)
+app.include_router(router_documentacion)
 montar_dashboard(app)

@@ -25,6 +25,12 @@ Cancelacion = Callable[[], None]
 CorrerGate = Callable[[Path, AlLinea, Cancelacion], int]
 
 
+def gate1_disponible(raiz: Path = RAIZ) -> bool:
+    """El Gate 1 necesita el script del repositorio y Docker. La imagen del motor no trae ni uno
+    ni otro (sus herramientas corren en contenedores propios), así que ahí no puede lanzarse."""
+    return (raiz / SCRIPT).is_file() and shutil.which("docker") is not None
+
+
 def bash() -> str:
     """Git Bash en Windows (el «bash» de PowerShell es el de WSL); bash en los demás."""
     if os.name == "nt":

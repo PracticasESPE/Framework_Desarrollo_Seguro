@@ -8,16 +8,47 @@ x-framework: &framework
   build:
     context: .
     dockerfile: Dockerfile
-  env_file:
-    - path: .env
-      required: false
+  # Solo lo que el motor lee, con `${X:-}`: el .env completo tiene también las contraseñas de
+  # RabbitMQ, Keycloak y las bases, y el motor ejecuta código generado por el LLM en la fase 3.
   environment:
     NEO4J_URI: bolt://neo4j:7687
     NEO4J_USER: neo4j
-    NEO4J_PASSWORD: ${NEO4J_PASSWORD:-}
+    NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Falta NEO4J_PASSWORD en .env}
     OLLAMA_HOST: ${FRAMEWORK_OLLAMA_HOST:-${GEO_OLLAMA_HOST:-http://host.docker.internal:11434}}
+    LLM_PROVIDER: ${LLM_PROVIDER:-}
+    LLM_RESPALDO: ${LLM_RESPALDO:-}
+    LLM_CACHE: ${LLM_CACHE:-}
+    LLM_MAX_INTENTOS: ${LLM_MAX_INTENTOS:-}
+    LLM_MODELO_RAPIDO: ${LLM_MODELO_RAPIDO:-}
+    LLM_MODELO_RAZONAMIENTO: ${LLM_MODELO_RAZONAMIENTO:-}
+    LLM_ESFUERZO_RAZONAMIENTO: ${LLM_ESFUERZO_RAZONAMIENTO:-}
+    LLM_NIVEL_PRUEBAS: ${LLM_NIVEL_PRUEBAS:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GEMINI_API_KEY_2: ${GEMINI_API_KEY_2:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    GROQ_API_KEY_2: ${GROQ_API_KEY_2:-}
+    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    OPENROUTER_API_KEY_2: ${OPENROUTER_API_KEY_2:-}
+    OPENROUTER_MODELO_RAPIDO: ${OPENROUTER_MODELO_RAPIDO:-}
+    OPENROUTER_MODELO_RAZONAMIENTO: ${OPENROUTER_MODELO_RAZONAMIENTO:-}
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    DEEPSEEK_API_KEY_2: ${DEEPSEEK_API_KEY_2:-}
+    OPENCODE_MODELO: ${OPENCODE_MODELO:-}
+    OLLAMA_MODELO: ${OLLAMA_MODELO:-}
+    EMBEDDINGS_MODELO: ${EMBEDDINGS_MODELO:-}
+    TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    MAX_ITERACIONES: ${MAX_ITERACIONES:-}
+  # Sin privilegios añadidos: el motor no necesita nada del kernel que no tenga un proceso normal.
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  pids_limit: 1024
   volumes:
     - salida:/app/salida
+    - datos:/app/datos
     - cache:/app/.cache
 
 services:
@@ -52,10 +83,10 @@ services:
         condition: service_healthy
 
   neo4j:
-    image: neo4j:5.26-community
+    image: neo4j:5.26-community@sha256:11840c0d05d796e092205eea604aec64d447e3f259fb7bde105d0adc14c8dd4f
     restart: unless-stopped
     environment:
-      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-}
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Falta NEO4J_PASSWORD en .env}
       NEO4J_server_memory_heap_initial__size: 512m
       NEO4J_server_memory_heap_max__size: 1g
       NEO4J_server_memory_pagecache_size: 512m
@@ -72,12 +103,12 @@ services:
       start_period: 40s
 
   rabbitmq:
-    image: rabbitmq:4.3-management
+    image: rabbitmq:4.3-management@sha256:232bd41fe23db3dc49f27eb78b978d67e0a1dfd05375a1334a2093df44fee701
     container_name: fw-rabbitmq
     restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Falta RABBITMQ_USER en .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Falta RABBITMQ_PASSWORD en .env}
     ports:
       - '127.0.0.1:5672:5672'
       - '127.0.0.1:15672:15672'
@@ -91,7 +122,7 @@ services:
       start_period: 30s
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7.3
+    image: quay.io/keycloak/keycloak:26.7.3@sha256:29be7252db0a106f1cd2ac17b9a56ff2668073da645638a38b9fc67deeb2d6c4
     container_name: fw-keycloak
     restart: unless-stopped
     # Importa keycloak/realm-framework.json si el realm todavía no existe.
@@ -103,10 +134,10 @@ services:
       retries: 15
       start_period: 20s
     environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:?Falta KEYCLOAK_ADMIN en .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Falta KEYCLOAK_ADMIN_PASSWORD en .env}
       # Contraseña del usuario de prueba "ana"; el realm la toma de aquí al importarse.
-      KEYCLOAK_PRUEBA_PASSWORD: ${KEYCLOAK_PRUEBA_PASSWORD:-}
+      KEYCLOAK_PRUEBA_PASSWORD: ${KEYCLOAK_PRUEBA_PASSWORD:?Falta KEYCLOAK_PRUEBA_PASSWORD en .env}
     ports:
       - '127.0.0.1:${KEYCLOAK_PORT:-8080}:8080'
     volumes:
@@ -114,13 +145,13 @@ services:
       - ./keycloak/realm-framework.json:/opt/keycloak/data/import/realm-framework.json:ro
 
   usuarios-db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: fw-usuarios-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: usuarios
       POSTGRES_USER: usuarios
-      POSTGRES_PASSWORD: ${USUARIOS_DB_PASSWORD:-}
+      POSTGRES_PASSWORD: ${USUARIOS_DB_PASSWORD:?Falta USUARIOS_DB_PASSWORD en .env}
     ports:
       - '127.0.0.1:${USUARIOS_DB_PORT:-5433}:5432'
     networks: [datos-usuarios]
@@ -135,7 +166,7 @@ services:
   # Entorno temporal y privado del servicio de referencia.
   dast-usuarios-db:
     profiles: [dast]
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     environment:
       POSTGRES_DB: usuarios
       POSTGRES_USER: usuarios
@@ -153,7 +184,7 @@ services:
 
   dast-keycloak:
     profiles: [dast]
-    image: quay.io/keycloak/keycloak:26.7.3
+    image: quay.io/keycloak/keycloak:26.7.3@sha256:29be7252db0a106f1cd2ac17b9a56ff2668073da645638a38b9fc67deeb2d6c4
     command: ['start-dev', '--import-realm']
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -206,7 +237,7 @@ services:
   # Base aislada para la evaluación comparativa.
   benchmark-db:
     profiles: [benchmark]
-    image: pgvector/pgvector:0.8.1-pg17
+    image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
     container_name: fw-benchmark-pg
     environment:
       POSTGRES_DB: benchmark
@@ -233,6 +264,7 @@ networks:
 
 volumes:
   salida:
+  datos:
   cache:
   neo4j:
   rabbitmq_data:

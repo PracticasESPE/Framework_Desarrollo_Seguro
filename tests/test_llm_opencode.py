@@ -1,4 +1,5 @@
 import json
+import subprocess
 from subprocess import CompletedProcess
 
 import pytest
@@ -72,3 +73,28 @@ def test_opencode_usa_su_modelo_cuando_es_respaldo():
     config = Configuracion(_env_file=None, opencode_modelo="opencode/otro-modelo")
     proveedor = crear_adaptador("opencode", config, modelos_configurados=False)
     assert proveedor.modelos == dict.fromkeys(("rapido", "razonamiento"), "opencode/otro-modelo")
+
+
+@pytest.mark.parametrize(
+    ("stderr", "error"),
+    [
+        ("free usage limit reached", ErrorLimiteLLM),
+        (b"Free usage limit reached", ErrorLimiteLLM),
+        ("", ErrorProveedorLLM),
+        (None, ErrorProveedorLLM),
+    ],
+    ids=["texto", "bytes", "vacio", "sin_salida"],
+)
+def test_opencode_al_agotar_el_tiempo_acepta_la_salida_como_texto_o_bytes(
+    monkeypatch, stderr, error
+):
+    """En Windows el stderr parcial llega como texto y en Linux como bytes: ninguno rompe."""
+
+    def agotar(argv, **opciones):
+        raise subprocess.TimeoutExpired(argv, opciones["timeout"], stderr=stderr)
+
+    monkeypatch.setattr("orchestrator.llm.opencode.subprocess.run", agotar)
+    proveedor = ProveedorOpenCode("opencode", max_intentos=1)
+    with pytest.raises(error) as capturado:
+        proveedor.generar_estructurado("Prueba", ClasificacionSeccion)
+    assert not isinstance(capturado.value, AttributeError)
