@@ -2,13 +2,12 @@
 
 import hashlib
 import hmac
+import json
+import logging
 import secrets
 import sqlite3
 import time
-from collections import deque
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import closing, contextmanager
-from threading import Lock
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -17,55 +16,28 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
-from orchestrator.config import obtener_configuracion
+from orchestrator.acceso_bd import OPERADOR, base, inicializar_acceso
+from orchestrator.limite_intentos import LimiteIntentos
 
-OPERADOR = "operador"
 COOKIE_SESION = "framework_sesion"
 DURACION_SESION = 12 * 60 * 60
+INACTIVIDAD_MAXIMA = 60 * 60
+ACTUALIZAR_USO_CADA = 60
 USUARIO = r"^[a-z0-9][a-z0-9._-]{0,63}$"
 MINIMO_CLAVE = 12
+INTENTOS_POR_MINUTO_Y_CLIENTE = 20
+INTENTOS_POR_MINUTO_Y_USUARIO = 10
 
-_ESQUEMA = """
-CREATE TABLE IF NOT EXISTS usuario (
-    id INTEGER PRIMARY KEY,
-    nombre TEXT NOT NULL UNIQUE,
-    sal BLOB NOT NULL,
-    clave BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS rol (
-    id INTEGER PRIMARY KEY,
-    nombre TEXT NOT NULL UNIQUE
-);
-CREATE TABLE IF NOT EXISTS usuario_rol (
-    usuario_id INTEGER NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
-    rol_id INTEGER NOT NULL REFERENCES rol(id) ON DELETE CASCADE,
-    PRIMARY KEY (usuario_id, rol_id)
-);
-CREATE TABLE IF NOT EXISTS menu (
-    id INTEGER PRIMARY KEY,
-    codigo TEXT NOT NULL UNIQUE,
-    titulo TEXT NOT NULL,
-    url TEXT,
-    orden INTEGER NOT NULL DEFAULT 0,
-    padre_id INTEGER,
-    nivel INTEGER NOT NULL DEFAULT 1 CHECK (nivel BETWEEN 1 AND 3),
-    nivel_padre INTEGER GENERATED ALWAYS AS (nivel - 1) STORED,
-    CHECK ((nivel = 1) = (padre_id IS NULL)),
-    UNIQUE (id, nivel),
-    FOREIGN KEY (padre_id, nivel_padre) REFERENCES menu(id, nivel)
-);
-CREATE TABLE IF NOT EXISTS rol_menu (
-    rol_id INTEGER NOT NULL REFERENCES rol(id) ON DELETE CASCADE,
-    menu_id INTEGER NOT NULL REFERENCES menu(id) ON DELETE CASCADE,
-    PRIMARY KEY (rol_id, menu_id)
-);
-CREATE TABLE IF NOT EXISTS sesion (
-    token BLOB PRIMARY KEY,
-    usuario_id INTEGER NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
-    vence INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS sesion_vence ON sesion(vence);
-"""
+auditoria = logging.getLogger("framework.auditoria")
+
+
+def activar_registro_de_auditoria() -> None:
+    """Uvicorn solo configura sus registros: sin esto, los INFO de auditoría se perderían."""
+    if not auditoria.handlers:
+        manejador = logging.StreamHandler()
+        manejador.setFormatter(logging.Formatter("%(asctime)s %(name)s %(message)s"))
+        auditoria.addHandler(manejador)
+    auditoria.setLevel(logging.INFO)
 
 
 class RutaAcceso(APIRoute):
@@ -84,8 +56,20 @@ class RutaAcceso(APIRoute):
 
 
 router = APIRouter(prefix="/acceso", tags=["acceso"], route_class=RutaAcceso)
-_intentos: deque[float] = deque()
-_candado_intentos = Lock()
+_limite_por_cliente = LimiteIntentos(INTENTOS_POR_MINUTO_Y_CLIENTE)
+_limite_por_usuario = LimiteIntentos(INTENTOS_POR_MINUTO_Y_USUARIO)
+
+
+def reiniciar_limites() -> None:
+    _limite_por_cliente.reiniciar()
+    _limite_por_usuario.reiniciar()
+
+
+def auditar(request: Request, evento: str, **datos: object) -> None:
+    """Deja una línea JSON por evento de seguridad. Nunca recibe contraseñas ni tokens."""
+    cliente = request.client.host if request.client else None
+    registro = {"evento": evento, "usuario": getattr(request.state, "usuario", None)}
+    auditoria.info(json.dumps({**registro, **datos, "cliente": cliente}, ensure_ascii=False))
 
 
 class Credenciales(BaseModel):
@@ -106,61 +90,6 @@ class Sesion(BaseModel):
     menu: list[OpcionMenu]
 
 
-@contextmanager
-def _base() -> Iterator[sqlite3.Connection]:
-    archivo = obtener_configuracion().directorio_salida / "acceso.sqlite3"
-    archivo.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(archivo)) as conexion, conexion:
-        conexion.row_factory = sqlite3.Row
-        conexion.execute("PRAGMA foreign_keys = ON")
-        yield conexion
-
-
-def inicializar_acceso() -> None:
-    with _base() as conexion:
-        conexion.executescript(_ESQUEMA)
-        creado = conexion.execute("INSERT OR IGNORE INTO rol (nombre) VALUES (?)", (OPERADOR,))
-        if creado.rowcount:
-            conexion.execute(
-                "INSERT OR IGNORE INTO menu (codigo, titulo) VALUES ('framework', 'Framework')"
-            )
-            conexion.execute("""
-                INSERT OR IGNORE INTO menu (codigo, titulo, url, orden, padre_id, nivel)
-                SELECT 'usar_framework', 'Usar el framework', '#/', 1, id, 2
-                FROM menu WHERE codigo = 'framework'
-                UNION ALL
-                SELECT 'gestion_documentos', 'Gestión de documentos', '#/documentos', 2, id, 2
-                FROM menu WHERE codigo = 'framework'
-            """)
-            conexion.execute(
-                """
-                INSERT OR IGNORE INTO rol_menu
-                SELECT rol.id, menu.id FROM rol CROSS JOIN menu
-                WHERE rol.nombre = ?
-                  AND menu.codigo IN ('framework', 'usar_framework', 'gestion_documentos')
-            """,
-                (OPERADOR,),
-            )
-        submenu = conexion.execute(
-            """
-            INSERT OR IGNORE INTO menu (codigo, titulo, url, orden, padre_id, nivel)
-            SELECT 'archivos_generados', 'Repositorio de archivos',
-                   '#/documentos/archivos', 1, id, 3
-            FROM menu WHERE codigo = 'gestion_documentos'
-            RETURNING id, padre_id
-            """
-        ).fetchone()
-        if submenu:
-            conexion.execute(
-                "INSERT INTO rol_menu SELECT rol_id, ? FROM rol_menu WHERE menu_id = ?",
-                (submenu["id"], submenu["padre_id"]),
-            )
-        conexion.execute("""
-            UPDATE menu SET titulo = 'Repositorio de archivos'
-            WHERE codigo = 'archivos_generados' AND titulo = 'Archivos generados'
-        """)
-
-
 def _derivar_clave(clave: str, sal: bytes) -> bytes:
     return hashlib.pbkdf2_hmac("sha256", clave.encode(), sal, 600_000)
 
@@ -173,7 +102,7 @@ def crear_operador(usuario: str, clave: str) -> None:
     sal = secrets.token_bytes(16)
     derivada = _derivar_clave(datos.clave, sal)
     inicializar_acceso()
-    with _base() as conexion:
+    with base() as conexion:
         nuevo = conexion.execute(
             "INSERT INTO usuario (nombre, sal, clave) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (datos.usuario, sal, derivada),
@@ -230,8 +159,15 @@ def comprobar_origen(request: Request) -> None:
         raise HTTPException(403, "Petición rechazada: viene de otro sitio web")
 
 
+def _nombre_cookie(request: Request) -> str:
+    """Las cookies no distinguen puertos: el panel de Docker (8001) y el local (8000) pisarían la
+    sesión del otro si se llamaran igual."""
+    puerto = request.url.port
+    return f"{COOKIE_SESION}_{puerto}" if puerto else COOKIE_SESION
+
+
 def _token(request: Request) -> bytes | None:
-    token = request.cookies.get(COOKIE_SESION, "")
+    token = request.cookies.get(_nombre_cookie(request), "")
     if len(token) != 43 or not token.isascii():
         return None
     return hashlib.sha256(token.encode()).digest()
@@ -242,17 +178,23 @@ def sesion_actual(request: Request) -> Sesion:
     token = _token(request)
     if token is None:
         raise HTTPException(401, "Inicia sesión para continuar")
-    with _base() as conexion:
+    ahora = int(time.time())
+    with base() as conexion:
         usuario = conexion.execute(
             """
             SELECT usuario.id, usuario.nombre FROM usuario
             JOIN sesion ON usuario.id = sesion.usuario_id
-            WHERE sesion.token = ? AND sesion.vence > ?
+            WHERE sesion.token = ? AND sesion.vence > ? AND sesion.ultimo_uso > ?
         """,
-            (token, int(time.time())),
+            (token, ahora, ahora - INACTIVIDAD_MAXIMA),
         ).fetchone()
         if usuario is None:
             raise HTTPException(401, "Inicia sesión para continuar")
+        conexion.execute(
+            "UPDATE sesion SET ultimo_uso = ? WHERE token = ? AND ultimo_uso < ?",
+            (ahora, token, ahora - ACTUALIZAR_USO_CADA),
+        )
+        request.state.usuario = usuario["nombre"]
         return _sesion(conexion, usuario["id"], usuario["nombre"])
 
 
@@ -263,22 +205,24 @@ def exigir_operador(request: Request, sesion: Annotated[Sesion, Depends(sesion_a
         raise HTTPException(403, "Esta operación requiere el rol operador")
 
 
+def _limitar_intentos(request: Request, usuario: str) -> None:
+    cliente = request.client.host if request.client else ""
+    if not (_limite_por_cliente.registrar(cliente) and _limite_por_usuario.registrar(usuario)):
+        auditar(request, "login_bloqueado", usuario_probado=usuario)
+        raise HTTPException(429, "Demasiados intentos. Intenta de nuevo en un minuto.")
+
+
 @router.post("/login")
 def iniciar_sesion(datos: Credenciales, request: Request, respuesta: Response) -> Sesion:
     comprobar_origen(request)
-    with _candado_intentos:
-        momento = time.monotonic()
-        while _intentos and _intentos[0] <= momento - 60:
-            _intentos.popleft()
-        if len(_intentos) >= 20:
-            raise HTTPException(429, "Demasiados intentos. Intenta de nuevo en un minuto.")
-        _intentos.append(momento)
-    with _base() as conexion:
+    _limitar_intentos(request, datos.usuario)
+    with base() as conexion:
         usuario = conexion.execute(
             "SELECT id, sal, clave FROM usuario WHERE nombre = ?", (datos.usuario,)
         ).fetchone()
         derivada = _derivar_clave(datos.clave, usuario["sal"] if usuario else bytes(16))
         if usuario is None or not hmac.compare_digest(derivada, usuario["clave"]):
+            auditar(request, "login_fallido", usuario_probado=datos.usuario)
             raise HTTPException(401, "Usuario o contraseña incorrectos")
         token = secrets.token_urlsafe(32)
         ahora = int(time.time())
@@ -286,12 +230,19 @@ def iniciar_sesion(datos: Credenciales, request: Request, respuesta: Response) -
         if (previo := _token(request)) is not None:
             conexion.execute("DELETE FROM sesion WHERE token = ?", (previo,))
         conexion.execute(
-            "INSERT INTO sesion VALUES (?, ?, ?)",
-            (hashlib.sha256(token.encode()).digest(), usuario["id"], ahora + DURACION_SESION),
+            "INSERT INTO sesion (token, usuario_id, vence, ultimo_uso) VALUES (?, ?, ?, ?)",
+            (
+                hashlib.sha256(token.encode()).digest(),
+                usuario["id"],
+                ahora + DURACION_SESION,
+                ahora,
+            ),
         )
         sesion = _sesion(conexion, usuario["id"], datos.usuario)
+    request.state.usuario = datos.usuario
+    auditar(request, "login_correcto")
     respuesta.set_cookie(
-        COOKIE_SESION,
+        _nombre_cookie(request),
         token,
         max_age=DURACION_SESION,
         httponly=True,
@@ -305,6 +256,7 @@ def iniciar_sesion(datos: Credenciales, request: Request, respuesta: Response) -
 def cerrar_sesion(request: Request, respuesta: Response) -> None:
     comprobar_origen(request)
     if (token := _token(request)) is not None:
-        with _base() as conexion:
+        with base() as conexion:
             conexion.execute("DELETE FROM sesion WHERE token = ?", (token,))
-    respuesta.delete_cookie(COOKIE_SESION, httponly=True, samesite="strict")
+        auditar(request, "logout")
+    respuesta.delete_cookie(_nombre_cookie(request), httponly=True, samesite="strict")

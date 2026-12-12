@@ -109,6 +109,15 @@ function Acciones({ documento, fase, estado, ocupado, onLanzar }: Props) {
       </p>
     )
   }
+  if (fase.disponible_aqui === false) {
+    return (
+      <p className="panel__bloqueo">
+        Esta fase no corre dentro del contenedor del motor: necesita Docker y los scripts del
+        repositorio. Pásala desde tu equipo con el motor local (
+        <code>uv run python -m orchestrator.cli api</code>).
+      </p>
+    )
+  }
   const libre = !ocupado && deDisco.estado !== 'en_curso'
   const botones = botonesDe(numero, deDisco.estado, estado)
   if (botones.length === 0) return null

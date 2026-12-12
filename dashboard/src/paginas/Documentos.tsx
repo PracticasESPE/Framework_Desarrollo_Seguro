@@ -54,9 +54,8 @@ export function Documentos({ documentos, version, aviso = null }: Props) {
       ) : (
         <DataTable value={filas} dataKey="id" size="small" stripedRows
           className="sakai-documentos" pt={{ table: { 'aria-labelledby': 'titulo-documentos' } }}>
-          <Column header="Documento" body={(documento: DocumentoCargado) => (
-            <NombreEnTabla documento={documento} />
-          )} />
+          <Column header="Documento" pt={{ bodyCell: { role: 'rowheader' } }}
+            body={(documento: DocumentoCargado) => <NombreEnTabla documento={documento} />} />
           <Column header="Cargado" body={(documento: DocumentoCargado) => formatearFecha(documento.fecha)} />
           <Column header="Tamaño" body={(documento: DocumentoCargado) => formatearTamano(documento.tamano)} />
           <Column header="Avance" body={({ estado }: FilaDocumento) => estado && <MiniPista estado={estado} />} />

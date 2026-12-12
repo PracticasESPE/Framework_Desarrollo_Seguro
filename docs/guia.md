@@ -204,12 +204,20 @@ docker compose up -d neo4j
 python -m uv run python -m orchestrator.cli api
 ```
 
+**Inicio de sesión (nuevo):** el dashboard y la API piden una cuenta de operador. Se crea una vez por persona, con una contraseña de al menos 12 caracteres, sin escribirla en el comando (la pide y no la muestra):
+
+```powershell
+python -m uv run python -m orchestrator.cli acceso crear-operador tu_usuario
+```
+
+Con Docker Compose en la raíz (`docker compose up -d --build --wait`) el comando es `docker compose exec api python -m orchestrator.cli acceso crear-operador tu_usuario` y el panel queda en http://127.0.0.1:8001. Ese Compose exige el `.env` **completo** (cópialo de `.env.example`): si falta una contraseña, se detiene y dice cuál. Las cuentas viven en `datos\acceso.sqlite3` (fuera de `salida\`, que es donde corre el código generado); **no compartas una cuenta** entre varias personas. La sesión dura 12 horas o una hora sin usarla, y el panel de cada puerto tiene su propia cookie, así que puedes tener abiertos el de Docker (8001) y el local (8000) a la vez.
+
 La segunda línea levanta la API **y sirve el dashboard**. Déjala abierta. **Si compilaste el dashboard después de arrancarla, reiníciala** (`Ctrl + C` y otra vez el comando).
 
 Pestañas que conviene tener abiertas:
 
 - **Dashboard:** http://127.0.0.1:8000
-- **La API por dentro:** http://127.0.0.1:8000/docs
+- **La API por dentro:** http://127.0.0.1:8000/docs (solo con la sesión iniciada en ese panel)
 - **Neo4j:** http://localhost:7474 (usuario `neo4j`, con la contraseña de tu `.env`), solo si preguntan por el grafo
 - **La carpeta `salida\`** en el explorador, para enseñar lo que se guarda en disco: `requisitos\`, `arquitectura\` y `servicios\`
 
@@ -686,6 +694,7 @@ docker ps        # no debe aparecer framework-geo-neo4j-1
 | 04/12      | (sin PR)    | Base PostgreSQL por servicio y redes separadas (#88): cada base va en una red interna `<servicio>-datos` solo con su servicio; Traefik, Keycloak y el validador en `gateway` y RabbitMQ en `eventos`. El Gate 2 bloquea que una base comparta red con otro servicio con datos y avisa si su red no es interna; `scripts/probar-aislamiento-bd.mjs` lo prueba en vivo | Antes todos estaban en una sola red y `usuarios` conectaba con `avisos-db`: solo lo frenaba la contraseña. Ahora el nombre no se resuelve y la IP no responde |
 | 02/12      | #246        | Dashboard rediseñado: paleta clara, «Documentos recientes» (los 3 últimos) con «Ver todos los documentos», una página por documento con su propia pista horizontal de fases y el panel de la fase elegida; la dirección guarda documento y fase | Todo se desplegaba hacia abajo en una sola lista y la lista «Fases del pipeline» era la misma para todos los documentos, aunque cada uno iba en una fase distinta |
 | 02/12      | (sin PR)    | Cambiar el nombre de un documento, tarjeta «Espacio en disco» con «Borrar generaciones anteriores» y «Borrar documento» (`salida/.papelera`, sin seguir enlaces, la trazabilidad en Neo4j se conserva); requisitos de seguridad (RS) en la fase 1, esquema 1.1; la ejecución recuerda la fase pedida para recuperarla al recargar | Cada fase 3 deja una carpeta nueva y ocupaba espacio sin uso; los nombres se repetían; los requisitos de seguridad iban mezclados con los no funcionales; y al recargar justo tras lanzar la fase 3 el dashboard la seguía como fase 1 |
+| 11/12      | (sin PR)    | Correcciones tras revisar el panel con inicio de sesión (#257): ver y descargar archivos ya no reserva el documento (antes dos lecturas seguidas daban un 409 falso); `sistema.json` no se borra suelto; el Compose raíz vuelve a exigir sus contraseñas (`${X:?}`); la fase 3 ya no hereda las claves del `.env` en `npm`, `tsc` y `jest`; y pruebas de rutas protegidas, rutas de archivos y límite de inicios de sesión. También: las cuentas pasan a `datos/` (fuera de `salida/`), límite de intentos por cliente y por cuenta, sesión que vence a la hora sin uso, cookie por puerto, registro de auditoría, `/docs` con sesión y Swagger con huella, `api.py` dividido, imágenes por digest, el contenedor del motor solo recibe lo que usa y un job de CI para su imagen; el Gate 1 avisa que no corre en el contenedor | La revisión encontró que un clic en «Ver» bloqueaba el borrado y el resto de las lecturas, que el Compose arrancaba con contraseñas por defecto y que el código generado por el LLM se ejecutaba con todas las claves. **Nota de migración:** el proyecto del Compose pasó de `framework-dev` a `framework-geo`, con volúmenes y contenedores nuevos; los datos del proyecto anterior siguen en sus volúmenes viejos |
 
 **Pendiente de la fase 7:** botón en el dashboard y endpoint de la API (hoy solo existe el comando), aislar los servicios entre sí (hoy comparten la red `gateway`; cada uno exige su token), usuario y permisos de RabbitMQ por servicio y el patrón outbox, Keycloak en modo producción (hoy `start-dev`) (el gateway solo se prueba de punta a punta con `usuarios`) y migraciones de Prisma (las bases arrancan vacías).
 

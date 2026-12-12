@@ -757,3 +757,61 @@ jobs:
           semgrep scan --config p/typescript --config p/react --metrics=off --error
           --severity ERROR --severity WARNING
           --exclude "*.test.ts" --exclude "*.test.tsx" dashboard/src
+
+  # La imagen del motor (Dockerfile de la raíz) y el Compose de la raíz son lo que usa quien
+  # levanta el panel con Docker: se revisan, se construyen y se escanean como cualquier otra
+  # imagen del proyecto. Trivy lee la imagen desde un archivo: no se monta el socket de Docker.
+  contenedor-del-motor:
+    name: Contenedor del motor (Dockerfile y Compose)
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+
+      - name: Hadolint (buenas prácticas del Dockerfile)
+        run: >-
+          docker run --rm -i hadolint/hadolint:v2.15.1
+          hadolint --failure-threshold warning - < Dockerfile
+
+      # Sin las contraseñas, `docker compose config` debe fallar: así no arranca con valores
+      # por defecto. Con ellas, el archivo debe ser válido.
+      - name: Compose de la raíz (exige sus contraseñas)
+        run: |
+          if docker compose config -q 2>/dev/null; then
+            echo "::error::El Compose arrancaría sin sus contraseñas"
+            exit 1
+          fi
+          NEO4J_PASSWORD=x RABBITMQ_USER=x RABBITMQ_PASSWORD=x KEYCLOAK_ADMIN=x \
+            KEYCLOAK_ADMIN_PASSWORD=x KEYCLOAK_PRUEBA_PASSWORD=x USUARIOS_DB_PASSWORD=x \
+            docker compose config -q
+
+      - name: Construir la imagen del motor
+        run: docker build -t framework-geo:ci .
+
+      - name: Probar que el motor responde con el sistema de archivos de solo lectura
+        run: |
+          docker run -d --name motor --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs /tmp --tmpfs /home/framework:uid=10001,gid=10001 \
+            -v motor_salida:/app/salida -v motor_datos:/app/datos \
+            -p 127.0.0.1:8000:8000 framework-geo:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/salud && exit 0
+            sleep 2
+          done
+          docker logs motor
+          exit 1
+
+      # Informativo en la primera ejecución: no se pudo ver el resultado de base antes de subirlo.
+      # Cuando salga limpio (o con las excepciones justificadas en .trivyignore.yaml), se quita
+      # `continue-on-error` para que bloquee.
+      - name: Trivy image (vulnerabilidades altas y críticas con corrección)
+        continue-on-error: true
+        run: |
+          docker save framework-geo:ci -o "$RUNNER_TEMP/motor.tar"
+          docker run --rm -v "$RUNNER_TEMP:/work" aquasec/trivy:0.71.1 image \
+            --input /work/motor.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1

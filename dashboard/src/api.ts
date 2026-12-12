@@ -10,6 +10,8 @@ export interface Fase {
   numero: number
   nombre: string
   es_gate: boolean
+  /** False si esta instalación no puede ejecutarla (el Gate 1 dentro del contenedor). */
+  disponible_aqui?: boolean
 }
 
 export type Formato = 'pdf' | 'docx' | 'txt' | 'md'
@@ -53,6 +55,18 @@ export interface Sesion {
 export async function obtenerSesion(): Promise<Sesion | null> {
   const respuesta = await fetch('/acceso/sesion')
   return respuesta.status === 401 ? null : leer<Sesion>(respuesta)
+}
+
+/**
+ * Un EventSource que recibe un 401 solo se cierra, sin decir por qué. Esta comprobación distingue
+ * una sesión vencida de una caída del motor: si venció, avisa para volver al inicio de sesión.
+ */
+export async function avisarSiLaSesionVencio(): Promise<void> {
+  try {
+    if ((await obtenerSesion()) === null) window.dispatchEvent(new Event('sesion-vencida'))
+  } catch {
+    // Sin respuesta del motor: es una caída, no una sesión vencida.
+  }
 }
 
 export async function iniciarSesion(usuario: string, clave: string): Promise<Sesion> {

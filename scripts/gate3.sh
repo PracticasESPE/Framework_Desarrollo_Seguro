@@ -32,6 +32,12 @@ NUCLEI_PLANTILLAS=v10.5.2
 DIR_PLANTILLAS=.nuclei-templates
 HALLAZGO=10   # codigo de salida propio para "hay hallazgos"
 COMPOSE_DAST=docker-compose.yml
+# Compose interpola todo el archivo aunque solo se levante el perfil dast, y los servicios de
+# desarrollo exigen sus contraseñas (${X:?}). Este gate no los levanta: basta un valor de relleno.
+for variable in NEO4J_PASSWORD RABBITMQ_USER RABBITMQ_PASSWORD KEYCLOAK_ADMIN \
+  KEYCLOAK_ADMIN_PASSWORD USUARIOS_DB_PASSWORD; do
+  export "$variable=${!variable:-sin-uso-en-este-gate}"
+done
 RED_DAST=framework-dast
 OBJETIVO=http://usuarios:3000
 DIR_DAST=salida/dast

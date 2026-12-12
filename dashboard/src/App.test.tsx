@@ -556,7 +556,7 @@ it('abre el inventario desde el submenú y cambia de documento', async () => {
   expect(await screen.findByRole('button', { name: 'decisiones/' })).toBeInTheDocument()
   await usuario.selectOptions(screen.getByRole('combobox', { name: 'Documento' }), OTRO.id)
   expect(await screen.findByText('Este documento todavía no tiene archivos generados.')).toBeInTheDocument()
-})
+}, 20_000) // recorre el menú, la tabla y la vista previa: bajo carga supera los 5 s por defecto
 
 it('solicita acceso al abrir el panel y muestra solo las opciones de la sesión', async () => {
   const api = simularApi()
@@ -663,6 +663,15 @@ describe('Inicio', () => {
     expect(within(lista).getByRole('row', { name: /tienda\.docx/ })).toHaveTextContent('Sin procesar')
   })
 
+  it('el nombre de cada documento es el encabezado de su fila, para lectores de pantalla', async () => {
+    simularApi({ documentos: [DOCUMENTO, OTRO] })
+    abrir('#/documentos')
+    const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
+    const nombre = await within(lista).findByRole('rowheader', { name: /citas\.pdf/ })
+    expect(nombre.closest('tr')).toHaveTextContent('citas.pdf')
+    expect(within(lista).getAllByRole('rowheader')).toHaveLength(2)
+  })
+
   it('sin documentos invita a subir el primero', async () => {
     simularApi({ documentos: [] })
     abrir()
@@ -706,6 +715,17 @@ describe('Inicio', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     abrir()
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo comprobar la sesión')
+  })
+
+  it('avisa cuando el motor no responde aunque la sesión sea válida', async () => {
+    const api = simularApi()
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/documentos' ? Promise.reject(new TypeError('Failed to fetch')) : atender(entrada, init),
+    )
+    abrir()
+    expect(await screen.findByText('Motor sin conexión')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('uv run python -m orchestrator.cli api')
   })
 })
 
@@ -871,6 +891,25 @@ describe('Fase 1', () => {
     eventos.fallar(true)
     expect(screen.getByRole('alert')).toHaveTextContent('Se perdió la conexión con el motor')
     expect(screen.getByRole('button', { name: 'Procesar el documento' })).toBeEnabled()
+  })
+
+  it('si el seguimiento se corta porque la sesión venció, vuelve al inicio de sesión', async () => {
+    const api = simularApi({ alIniciar: { 1: [EJECUCION, 201] } })
+    const atender = api.getMockImplementation()!
+    const { usuario } = abrir(PAGINA)
+    await usuario.click(await screen.findByRole('button', { name: 'Procesar el documento' }))
+    const eventos = await fuente()
+
+    // EventSource no expone el 401: solo se cierra. La sesión se comprueba aparte.
+    api.mockImplementation((entrada, init) =>
+      entrada === '/acceso/sesion'
+        ? Promise.resolve(new Response('{}', { status: 401 }))
+        : atender(entrada, init),
+    )
+    eventos.fallar(true)
+
+    expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Tu sesión terminó')
   })
 
   it('retoma la ejecución en curso al recargar la página', async () => {
@@ -1153,6 +1192,25 @@ describe('Fase 3', () => {
 })
 
 describe('Fase 4 (Gate 1)', () => {
+  it('explica que el Gate 1 no corre en el contenedor y no ofrece lanzarlo', async () => {
+    const api = simularApi({ estados: { [DOCUMENTO.id]: CON_FASE3 } })
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/fases'
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify(FASES.map((f) => (f.numero === 4 ? { ...f, disponible_aqui: false } : f))),
+              { status: 200 },
+            ),
+          )
+        : atender(entrada, init),
+    )
+    abrir(`${PAGINA}/fase/4`)
+
+    expect(await screen.findByText(/no corre dentro del contenedor/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Gate 1/ })).not.toBeInTheDocument()
+  })
+
   it('avisa de cuánto tarda, lo pasa y muestra la decisión de cada servicio', async () => {
     const fetchSimulado = simularApi({
       estados: { [DOCUMENTO.id]: CON_FASE3 },

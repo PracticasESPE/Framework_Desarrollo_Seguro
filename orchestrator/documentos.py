@@ -21,7 +21,7 @@ import re
 import threading
 import uuid
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 from typing import Literal
 
@@ -137,6 +137,19 @@ def _validar_docx(datos: bytes) -> None:
         raise ContenidoNoValido("El archivo no es un DOCX válido")
 
 
+_ultima_fecha = datetime.min.replace(tzinfo=UTC)
+_candado_fecha = threading.Lock()
+
+
+def _fecha_creciente() -> datetime:
+    """Ahora, sin repetir nunca la fecha anterior: el reloj de Windows avanza cada ~15 ms y dos
+    cargas seguidas empatarían, con lo que «del más reciente al más antiguo» quedaría al azar."""
+    global _ultima_fecha
+    with _candado_fecha:
+        _ultima_fecha = max(datetime.now(UTC), _ultima_fecha + timedelta(microseconds=1))
+        return _ultima_fecha
+
+
 def guardar_documento(datos: bytes, nombre: str, carpeta: Path) -> DocumentoCargado:
     """Valida el documento y lo guarda en la carpeta con un nombre generado por el servidor."""
     formato = detectar_formato(nombre)
@@ -147,7 +160,7 @@ def guardar_documento(datos: bytes, nombre: str, carpeta: Path) -> DocumentoCarg
         formato=formato,
         tamano=len(datos),
         sha256=hashlib.sha256(datos).hexdigest(),
-        fecha=datetime.now(UTC),
+        fecha=_fecha_creciente(),
     )
     carpeta.mkdir(parents=True, exist_ok=True)
     # Modo «x»: nunca sobrescribe un archivo existente.

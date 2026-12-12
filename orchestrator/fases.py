@@ -7,6 +7,8 @@ class Fase(BaseModel):
     numero: int
     nombre: str
     es_gate: bool = False
+    # False cuando esta instalación no puede ejecutarla (el Gate 1 dentro del contenedor).
+    disponible_aqui: bool = True
 
 
 FASES: tuple[Fase, ...] = (

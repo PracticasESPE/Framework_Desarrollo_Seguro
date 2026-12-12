@@ -78,6 +78,9 @@ class Configuracion(BaseSettings):
 
     max_iteraciones: int = Field(default=5, ge=1, le=20)
     directorio_salida: Path = Path("salida")
+    # Cuentas y sesiones del panel. Va fuera de directorio_salida: el código que genera el LLM
+    # en la fase 3 se ejecuta dentro de esa carpeta.
+    directorio_datos: Path = Path("datos")
 
     def resumen(self) -> dict[str, object]:
         """Valores visibles de la configuración; de los secretos solo indica si están definidos."""

@@ -17,6 +17,14 @@ from orchestrator.llm.base import (
     error_de_limite,
 )
 
+
+def _como_texto(salida: str | bytes | None) -> str:
+    """El stderr parcial de un tiempo agotado llega como texto o como bytes según el sistema."""
+    if isinstance(salida, bytes):
+        return salida.decode("utf-8", errors="replace")
+    return salida or ""
+
+
 MODELO_PREDETERMINADO = "opencode/deepseek-v4.1-flash-free"
 TIEMPO_MAXIMO = 90
 VARIABLES_SISTEMA = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "HOME"}
@@ -91,7 +99,7 @@ class ProveedorOpenCode(ProveedorBase):
                     check=False,
                 )
             except subprocess.TimeoutExpired as error:
-                salida_error = (error.stderr or b"").decode("utf-8", errors="replace")
+                salida_error = _como_texto(error.stderr)
                 if "free usage limit reached" in salida_error.lower():
                     raise error_de_limite(self.nombre, salida_error, None) from error
                 raise ErrorProveedorLLM("opencode: se agotó el tiempo de respuesta") from error
