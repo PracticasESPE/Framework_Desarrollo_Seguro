@@ -13,6 +13,7 @@ PROVEEDORES_LLM: tuple[str, ...] = (
     "claude",
     "openrouter",
     "deepseek",
+    "opencode",
     "ollama",
 )
 
@@ -42,7 +43,10 @@ class Configuracion(BaseSettings):
     # del adaptador (orchestrator/llm/openrouter.py). Se usan también cuando es de respaldo.
     openrouter_modelo_rapido: str | None = None
     openrouter_modelo_razonamiento: str | None = None
+    opencode_bin: str | None = None
+    opencode_modelo: str | None = None
     ollama_host: str = "http://localhost:11434"
+    ollama_modelo: str | None = None
     # Si no se definen, cada adaptador usa sus modelos por defecto.
     llm_modelo_rapido: str | None = None
     llm_modelo_razonamiento: str | None = None

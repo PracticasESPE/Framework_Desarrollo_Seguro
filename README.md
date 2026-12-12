@@ -98,16 +98,46 @@ uv sync                     # crea el entorno e instala las dependencias
 uv run framework --help     # comandos disponibles
 uv run framework fases      # fases del pipeline
 uv run framework api        # API del motor en http://127.0.0.1:8000/docs
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d neo4j
 uv run framework grafo esquema   # restricciones e índices de graph/ en Neo4j
 uv run pytest               # pruebas del motor
 ```
 
+### Arranque con Docker Compose
+
+Copia `.env.example` a `.env` si aún no tienes uno y configura las credenciales de
+Neo4j, RabbitMQ, Keycloak y PostgreSQL. Desde la raíz del proyecto ejecuta:
+
+```powershell
+docker compose up -d --build --wait
+```
+
+El [dashboard](http://127.0.0.1:8001/) y la API comparten el puerto `FRAMEWORK_PORT`.
+El mismo archivo inicia Neo4j y carga la base de conocimiento antes de arrancar la API.
+También inicia RabbitMQ, Keycloak y el PostgreSQL de usuarios. Los puertos se publican en
+`127.0.0.1`. Las salidas generadas y las cuentas del panel se conservan en el volumen de Docker.
+
+La base de evaluación se inicia solo cuando la necesitas con `docker compose up -d benchmark-db`.
+El entorno temporal de DAST se encuentra en el perfil `dast`, que usa su propio proyecto y su
+propia red cuando lo invoca el flujo de evaluación.
+
 ### API del motor
 
-`uv run framework api` levanta la API en `127.0.0.1:8000`. Escucha solo en local porque todavía
-no tiene autenticación. También sirve el dashboard compilado ([dashboard/](dashboard/README.md)).
-La documentación interactiva está en `/docs`.
+`uv run framework api` levanta la API en `127.0.0.1:8000` y sirve el dashboard compilado.
+La documentación interactiva está en `/docs`. El acceso a documentos, fases y ejecuciones
+requiere una sesión con el rol `operador`. La ruta `/salud` sigue disponible para Docker.
+
+Para crear una cuenta de operador en la instalación personal con Docker:
+
+```powershell
+docker compose exec api python -m orchestrator.cli acceso crear-operador mi_usuario
+```
+
+El comando solicita y confirma la contraseña sin mostrarla. Luego inicia sesión en
+[el dashboard local](http://127.0.0.1:8001/). Para una instalación directa, usa
+`uv run python -m orchestrator.cli acceso crear-operador mi_usuario`.
+Las cuentas, los roles, el menú y las sesiones se almacenan en `salida/acceso.sqlite3`,
+dentro del volumen persistente en Docker.
 
 | Método y ruta | Qué hace |
 |---|---|

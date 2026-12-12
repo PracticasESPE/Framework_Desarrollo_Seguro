@@ -23,6 +23,8 @@ from orchestrator.documentos import (
     validar_contenido,
 )
 
+pytestmark = pytest.mark.usefixtures("acceso_motor_simulado")
+
 RAIZ = Path(__file__).resolve().parent.parent
 DATASETS = RAIZ / "evaluation" / "datasets"
 VALIDACION_TS = RAIZ / "dashboard" / "src" / "validacion.ts"
@@ -251,10 +253,19 @@ def test_montar_dashboard(tmp_path: Path):
         return {"estado": "ok"}
 
     assert montar_dashboard(aplicacion, tmp_path) is False
-    (tmp_path / "index.html").write_text("<h1>dashboard</h1>", encoding="utf-8")
+    (tmp_path / "index.html").write_text(
+        '<meta name="estilos-nonce" content="__NONCE_ESTILOS__"><h1>dashboard</h1>',
+        encoding="utf-8",
+    )
     assert montar_dashboard(aplicacion, tmp_path) is True
 
     cliente = TestClient(aplicacion)
-    assert "dashboard" in cliente.get("/").text
+    portada = cliente.get("/")
+    assert "dashboard" in portada.text
+    nonce = portada.text.split('content="')[1].split('"')[0]
+    assert f"'nonce-{nonce}'" in portada.headers["content-security-policy"]
+    assert "'unsafe-inline'" not in portada.headers["content-security-policy"]
+    assert nonce not in cliente.get("/index.html").text
+    assert portada.headers["cache-control"] == "no-store"
     assert cliente.get("/salud").json() == {"estado": "ok"}
     assert cliente.get("/../pyproject.toml").status_code == 404

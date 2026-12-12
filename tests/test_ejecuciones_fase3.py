@@ -37,7 +37,7 @@ from tests.test_sistema_fase3 import LLMSimulado
 
 
 @pytest.fixture
-def entorno(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def entorno(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, acceso_motor_simulado):
     estado: dict = {"llm": LLMSimulado(), "contexto": None}
     carpetas = {n: tmp_path / n for n in ("documentos", "requisitos", "arquitectura", "servicios")}
     app.dependency_overrides[carpeta_documentos] = lambda: carpetas["documentos"]

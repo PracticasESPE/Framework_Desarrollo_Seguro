@@ -1,5 +1,5 @@
 # Políticas de integración para Docker Compose (Gate 2, Conftest).
-# Uso: conftest test docker-compose.dev.yml --policy policies/integracion --namespace integracion.compose
+# Uso: conftest test docker-compose.yml --policy policies/integracion --namespace integracion.compose
 #   deny = bloquea el pipeline; warn = aviso (no bloquea).
 package integracion.compose
 

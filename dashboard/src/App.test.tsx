@@ -406,6 +406,25 @@ function simularApi({
   return vi.spyOn(globalThis, 'fetch').mockImplementation((entrada, init) => {
     const ruta = typeof entrada === 'string' ? entrada : ''
     const post = init?.method === 'POST'
+    if (ruta === '/acceso/sesion') {
+      return Promise.resolve(respuesta({
+        usuario: 'operadora',
+        roles: ['operador'],
+        menu: [{
+          codigo: 'framework', titulo: 'Framework', url: null,
+          hijos: [
+            { codigo: 'usar_framework', titulo: 'Usar el framework', url: '#/', hijos: [] },
+            {
+              codigo: 'gestion_documentos', titulo: 'Gestión de documentos', url: '#/documentos',
+              hijos: [{
+                codigo: 'archivos_generados', titulo: 'Repositorio de archivos',
+                url: '#/documentos/archivos', hijos: [],
+              }],
+            },
+          ],
+        }],
+      }))
+    }
     if (ruta === '/salud') return Promise.resolve(respuesta({ estado: 'ok', version: '0.1.0' }))
     if (ruta === '/fases') return Promise.resolve(respuesta(FASES))
     if (ruta === '/documentos') return Promise.resolve(respuesta(documentos))
@@ -487,6 +506,85 @@ afterEach(() => {
   window.location.hash = ''
 })
 
+it('abre el inventario desde el submenú y cambia de documento', async () => {
+  const api = simularApi({ documentos: [DOCUMENTO, OTRO] })
+  const atender = api.getMockImplementation()!
+  const ruta = `salida/requisitos/${DOCUMENTO.id}.modelo_requisitos.json`
+  const carpeta = `salida/arquitectura/${DOCUMENTO.id}.adr`
+  const subcarpeta = `${carpeta}/decisiones`
+  api.mockImplementation((entrada, init) => {
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos/vista?${new URLSearchParams({ ruta }).toString()}`) {
+      return Promise.resolve(respuesta({ tipo: 'texto', texto: '{"requisitos":[]}', entradas: [], truncado: false }))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos`) {
+      return Promise.resolve(respuesta([
+        { ruta, fase: 1, carpeta: false }, { ruta: carpeta, fase: 2, carpeta: true },
+      ]))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos?${new URLSearchParams({ carpeta }).toString()}`) {
+      return Promise.resolve(respuesta([{ ruta: subcarpeta, fase: 2, carpeta: true }]))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos?${new URLSearchParams({ carpeta: subcarpeta }).toString()}`) {
+      return Promise.resolve(respuesta([{ ruta: `${subcarpeta}/decision.md`, fase: 2, carpeta: false }]))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos?${new URLSearchParams({ ruta }).toString()}` &&
+        init?.method === 'DELETE') return Promise.resolve(respuesta({ borradas: 1 }))
+    if (entrada === `/documentos/${OTRO.id}/archivos`) return Promise.resolve(respuesta([]))
+    return atender(entrada, init)
+  })
+  const { usuario } = abrir()
+  const desplegable = await screen.findByRole('button', { name: 'Submenú de Gestión de documentos' })
+  expect(desplegable).toHaveAttribute('aria-expanded', 'true')
+  await usuario.click(desplegable)
+  expect(screen.queryByRole('link', { name: 'Repositorio de archivos' })).not.toBeInTheDocument()
+  await usuario.click(desplegable)
+  await usuario.click(await screen.findByRole('link', { name: 'Repositorio de archivos' }))
+  expect(await screen.findByRole('heading', { name: 'Repositorio de archivos' })).toBeInTheDocument()
+  expect(await screen.findByText(ruta)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `Descargar ${ruta}` })).toBeInTheDocument()
+  await usuario.click(screen.getByRole('button', { name: `Visualizar ${ruta}` }))
+  expect(await screen.findByText(/"requisitos": \[\]/)).toBeInTheDocument()
+  await usuario.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await usuario.click(screen.getByRole('button', { name: `Eliminar ${ruta}` }))
+  await usuario.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Eliminar' }))
+  expect(await screen.findByText('Archivo eliminado.')).toBeInTheDocument()
+  await usuario.click(screen.getByRole('button', { name: `Abrir carpeta ${carpeta}` }))
+  await usuario.click(await screen.findByRole('button', { name: 'decisiones/' }))
+  expect(await screen.findByText('decision.md')).toBeInTheDocument()
+  await usuario.click(screen.getByRole('button', { name: 'Subir un nivel' }))
+  expect(await screen.findByRole('button', { name: 'decisiones/' })).toBeInTheDocument()
+  await usuario.selectOptions(screen.getByRole('combobox', { name: 'Documento' }), OTRO.id)
+  expect(await screen.findByText('Este documento todavía no tiene archivos generados.')).toBeInTheDocument()
+})
+
+it('solicita acceso al abrir el panel y muestra solo las opciones de la sesión', async () => {
+  const api = simularApi()
+  const motor = api.getMockImplementation()!
+  api.mockImplementation((entrada, init) => {
+    if (entrada === '/acceso/sesion') return Promise.resolve(respuesta({}, 401))
+    if (entrada === '/acceso/login') {
+      return Promise.resolve(respuesta({
+        usuario: 'ana', roles: ['operador'],
+        menu: [{ codigo: 'usar_framework', titulo: 'Usar el framework', url: '#/', hijos: [] }],
+      }))
+    }
+    if (entrada === '/acceso/logout') return Promise.resolve(new Response(null, { status: 204 }))
+    return motor(entrada, init)
+  })
+  const { usuario } = abrir()
+  expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument()
+  expect(api).not.toHaveBeenCalledWith('/documentos')
+  await usuario.type(screen.getByLabelText('Usuario'), 'ana')
+  await usuario.type(screen.getByLabelText('Contraseña'), 'contraseña-de-prueba')
+  await usuario.click(screen.getByRole('button', { name: 'Ingresar' }))
+  const menu = await screen.findByRole('navigation', { name: 'Menú principal' })
+  expect(within(menu).getByRole('link', { name: 'Usar el framework' })).toBeInTheDocument()
+  expect(within(menu).queryByRole('link', { name: 'Gestión de documentos' })).toBeNull()
+  await usuario.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
+  expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument()
+})
+
 describe('Inicio', () => {
   it('muestra el estado del motor, la carga y solo los 3 documentos más recientes', async () => {
     const documentos = [OTRO, DOCUMENTO, ...['1', '2'].map((c, posicion) => ({
@@ -560,7 +658,7 @@ describe('Inicio', () => {
     simularApi({ documentos: [DOCUMENTO, OTRO], estadosFallidos: [OTRO.id] })
     abrir('#/documentos')
     const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
-    const fila = within(lista).getByRole('row', { name: /citas\.pdf/ })
+    const fila = await within(lista).findByRole('row', { name: /citas\.pdf/ })
     expect(await within(fila).findByText('No se pudo leer el estado')).toBeInTheDocument()
     expect(within(lista).getByRole('row', { name: /tienda\.docx/ })).toHaveTextContent('Sin procesar')
   })
@@ -604,11 +702,10 @@ describe('Inicio', () => {
     )
   })
 
-  it('avisa cuando la API del motor no está levantada', async () => {
+  it('avisa cuando la API no permite comprobar la sesión', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     abrir()
-    expect(await screen.findByText('Motor sin conexión')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('uv run python -m orchestrator.cli api')
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo comprobar la sesión')
   })
 })
 
@@ -629,7 +726,7 @@ describe('Página del documento', () => {
     // Las fases que el dashboard no lanza todavía se distinguen de las pendientes.
     expect(pasoDe(5)).toHaveAccessibleName(/Aún no disponible$/)
 
-    await usuario.click(screen.getByRole('link', { name: 'Documentos', current: 'page' }))
+    await usuario.click(screen.getByRole('link', { name: 'Gestión de documentos', current: 'page' }))
     await usuario.click(await screen.findByRole('link', { name: 'citas.pdf' }))
     const otra = await screen.findByRole('navigation', { name: 'Fases de citas.pdf' })
     await waitFor(() =>
@@ -682,7 +779,11 @@ describe('Página del documento', () => {
   })
 
   it('sin conexión con el motor no dice que el documento no existe', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    const api = simularApi()
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/acceso/sesion' ? atender(entrada, init) : Promise.reject(new TypeError('Failed to fetch')),
+    )
     abrir(PAGINA)
     expect(
       await screen.findByRole('heading', { name: 'No se pudo cargar el documento' }),
@@ -813,7 +914,7 @@ describe('Fase 1', () => {
     expect(
       await screen.findByRole('region', { name: 'Análisis y propuesta arquitectónica' }),
     ).toBeInTheDocument()
-    expect(pasoDe(1)).toHaveAccessibleName(/Hecha$/)
+    await waitFor(() => expect(pasoDe(1)).toHaveAccessibleName(/Hecha$/))
     expect(pasoDe(2)).toHaveAccessibleName(/Hecha$/)
   })
 
@@ -873,7 +974,7 @@ describe('Fase 1', () => {
       'href',
       `#/documentos/${OTRO.id}/fase/1`,
     )
-    expect(screen.getByRole('button', { name: 'Procesar el documento' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Procesar el documento' })).toBeDisabled()
     // La ejecución del otro documento no aparece en la pista de este.
     expect(pasoDe(1)).toHaveAccessibleName(/Pendiente$/)
   })
@@ -1151,7 +1252,7 @@ describe('Gestionar el documento', () => {
     )
     expect(screen.getByRole('navigation', { name: 'Fases de tienda-v2.docx' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cambiar nombre' })).toHaveFocus()
-    await usuario.click(screen.getByRole('link', { name: 'Documentos', current: 'page' }))
+    await usuario.click(screen.getByRole('link', { name: 'Gestión de documentos', current: 'page' }))
     const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
     expect(within(lista).getByRole('link', { name: 'tienda-v2.docx' })).toBeInTheDocument()
   })

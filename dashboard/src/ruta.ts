@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 export type Ruta =
   | { pagina: 'inicio' }
   | { pagina: 'documentos' }
+  | { pagina: 'archivos-generados' }
   /** `fase` null: la página elige la fase que le toca al documento. */
   | { pagina: 'documento'; id: string; fase: number | null }
 
@@ -19,6 +20,7 @@ export function leerRuta(hash: string): Ruta {
   if (partes[0] !== 'documentos') return { pagina: 'inicio' }
   const [, id, seccion, fase] = partes
   if (id === undefined || id === '') return { pagina: 'documentos' }
+  if (id === 'archivos' && !seccion) return { pagina: 'archivos-generados' }
   if (!ID_DOCUMENTO.test(id)) return { pagina: 'inicio' }
   const conFase = seccion === 'fase' && fase !== undefined && FASE.test(fase)
   return { pagina: 'documento', id, fase: conFase ? Number(fase) : null }
@@ -30,6 +32,8 @@ export function enlace(ruta: Ruta): string {
       return '#/'
     case 'documentos':
       return '#/documentos'
+    case 'archivos-generados':
+      return '#/documentos/archivos'
     case 'documento':
       return ruta.fase === null
         ? `#/documentos/${ruta.id}`

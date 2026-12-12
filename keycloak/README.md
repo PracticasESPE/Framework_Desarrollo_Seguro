@@ -1,7 +1,7 @@
 # Realm de Keycloak del framework
 
 `realm-framework.json` define el realm `framework` que usa el servicio de referencia `usuarios`.
-`docker-compose.dev.yml` lo importa al arrancar Keycloak (`start-dev --import-realm`).
+`docker-compose.yml` lo importa al arrancar Keycloak (`start-dev --import-realm`).
 
 | Elemento | Valor | Para qué |
 |---|---|---|
@@ -23,8 +23,8 @@ real usaría el flujo de código con PKCE.
 Keycloak solo importa un realm si todavía no existe:
 
 ```powershell
-docker compose -f docker-compose.dev.yml up -d --force-recreate keycloak
-docker compose -f docker-compose.dev.yml logs keycloak | Select-String "Realm 'framework' imported"
+docker compose up -d --force-recreate keycloak
+docker compose logs keycloak | Select-String "Realm 'framework' imported"
 ```
 
 Si el realm ya existía con otra configuración, bórralo desde la consola de administración

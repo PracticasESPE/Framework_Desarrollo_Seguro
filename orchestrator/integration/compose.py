@@ -20,13 +20,13 @@ from orchestrator.integration.realm import VARIABLE_CLAVE_PRUEBA, construir_real
 
 IMAGEN_TRAEFIK = "traefik:v3.8.0"
 IMAGEN_POSTGRES = "postgres:16-alpine"
-# Event bus (fase 7, #84): la familia del RabbitMQ de docker-compose.dev.yml, con versión fija.
+# Event bus (fase 7, #84): la familia del RabbitMQ de docker-compose.yml, con versión fija.
 IMAGEN_RABBITMQ = "rabbitmq:4.3.8-management-alpine"
 # Constantes separadas: la imagen completa en una sola línea la marca Gitleaks como falso positivo.
 REPOSITORIO_VALIDADOR_JWT = "quay.io/oauth2-proxy/oauth2-proxy"
 VERSION_VALIDADOR_JWT = "v7.15.6-alpine"
 IMAGEN_VALIDADOR_JWT = f"{REPOSITORIO_VALIDADOR_JWT}:{VERSION_VALIDADOR_JWT}"
-# Keycloak propio del sistema (#86): la misma versión que docker-compose.dev.yml.
+# Keycloak propio del sistema (#86): la misma versión que docker-compose.yml.
 REPOSITORIO_KEYCLOAK = "quay.io/keycloak/keycloak"
 VERSION_KEYCLOAK = "26.7.3"
 IMAGEN_KEYCLOAK = f"{REPOSITORIO_KEYCLOAK}:{VERSION_KEYCLOAK}"
@@ -61,7 +61,7 @@ USUARIO_RABBITMQ = "eventos"
 VARIABLE_CLAVE_RABBITMQ = "RABBITMQ_PASSWORD"
 PUERTO_AMQP = 5672
 PUERTO_CONSOLA_RABBITMQ = 15672
-# En el equipo: 15673, porque el 15672 lo usa el RabbitMQ de docker-compose.dev.yml.
+# En el equipo: 15673, porque el 15672 lo usa el RabbitMQ de docker-compose.yml.
 PUERTO_CONSOLA_RABBITMQ_LOCAL = 15673
 VOLUMEN_RABBITMQ = "rabbitmq-datos"
 

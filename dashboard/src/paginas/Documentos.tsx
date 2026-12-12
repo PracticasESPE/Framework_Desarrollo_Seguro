@@ -1,3 +1,6 @@
+import { Button } from 'primereact/button'
+import { Column } from 'primereact/column'
+import { DataTable } from 'primereact/datatable'
 import { useMemo, useState } from 'react'
 import type { DocumentoCargado, EstadoDocumento } from '../api'
 import { resumenDeEstado, situacionDeFase } from '../estadoDocumento'
@@ -8,6 +11,7 @@ import { formatearTamano } from '../validacion'
 
 /** Cada fila visible pide su estado al motor: la lista crece por tandas, no de golpe. */
 const POR_TANDA = 20
+type FilaDocumento = DocumentoCargado & { estado: LecturaEstado | undefined }
 
 interface Props {
   documentos: DocumentoCargado[]
@@ -22,6 +26,10 @@ export function Documentos({ documentos, version, aviso = null }: Props) {
   // Memorizado: una lista nueva en cada render volvería a pedir los estados sin parar.
   const visibles = useMemo(() => documentos.slice(0, cantidad), [documentos, cantidad])
   const estados = useEstadosDocumentos(visibles, version)
+  const filas = useMemo<FilaDocumento[]>(
+    () => visibles.map((documento) => ({ ...documento, estado: estados.get(documento.id) })),
+    [visibles, estados],
+  )
   const siguientes = Math.min(POR_TANDA, documentos.length - visibles.length)
 
   return (
@@ -29,8 +37,9 @@ export function Documentos({ documentos, version, aviso = null }: Props) {
       <div className="tarjeta__cabecera">
         <h1 id="titulo-documentos">Documentos cargados</h1>
         <span className="contador">{documentos.length}</span>
-        <a className="boton tarjeta__accion" href={enlace({ pagina: 'inicio' })}>
-          Subir un documento
+        <a className="p-button p-component tarjeta__accion" href={enlace({ pagina: 'inicio' })}>
+          <i className="pi pi-upload p-button-icon p-button-icon-left" aria-hidden="true" />
+          <span className="p-button-label">Subir un documento</span>
         </a>
       </div>
       {aviso && (
@@ -43,57 +52,38 @@ export function Documentos({ documentos, version, aviso = null }: Props) {
           Todavía no se ha cargado ningún documento. Sube el primero desde el inicio.
         </p>
       ) : (
-        <div className="tabla-contenedor">
-          <table className="tabla tabla--documentos">
-            <thead>
-              <tr>
-                <th scope="col">Documento</th>
-                <th scope="col">Cargado</th>
-                <th scope="col">Tamaño</th>
-                <th scope="col">Avance</th>
-                <th scope="col">Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibles.map((documento) => (
-                <Fila key={documento.id} documento={documento} estado={estados.get(documento.id)} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable value={filas} dataKey="id" size="small" stripedRows
+          className="sakai-documentos" pt={{ table: { 'aria-labelledby': 'titulo-documentos' } }}>
+          <Column header="Documento" body={(documento: DocumentoCargado) => (
+            <NombreEnTabla documento={documento} />
+          )} />
+          <Column header="Cargado" body={(documento: DocumentoCargado) => formatearFecha(documento.fecha)} />
+          <Column header="Tamaño" body={(documento: DocumentoCargado) => formatearTamano(documento.tamano)} />
+          <Column header="Avance" body={({ estado }: FilaDocumento) => estado && <MiniPista estado={estado} />} />
+          <Column header="Estado" body={({ estado }: FilaDocumento) => {
+            const resumen = resumenDeEstado(estado)
+            return resumen.texto && <span className={`estado ${resumen.clase}`}>{resumen.texto}</span>
+          }} />
+        </DataTable>
       )}
       {siguientes > 0 && (
-        <button
-          type="button"
-          className="boton boton--secundario tarjeta__mas"
-          onClick={() => setCantidad((actual) => actual + POR_TANDA)}
-        >
-          Mostrar {siguientes} más
-        </button>
+        <Button type="button" outlined className="tarjeta__mas" label={`Mostrar ${siguientes} más`}
+          onClick={() => setCantidad((actual) => actual + POR_TANDA)} />
       )}
     </section>
   )
 }
 
-function Fila({ documento, estado }: { documento: DocumentoCargado; estado?: LecturaEstado }) {
-  const resumen = resumenDeEstado(estado)
+function NombreEnTabla({ documento }: { documento: DocumentoCargado }) {
   return (
-    <tr>
-      <th scope="row">
-        <div className="tabla__documento">
-          <span className={`formato formato--${documento.formato}`} aria-hidden="true">
-            {documento.formato.toUpperCase()}
-          </span>
-          <a href={enlace({ pagina: 'documento', id: documento.id, fase: null })}>
-            {documento.nombre}
-          </a>
-        </div>
-      </th>
-      <td>{formatearFecha(documento.fecha)}</td>
-      <td>{formatearTamano(documento.tamano)}</td>
-      <td>{estado && <MiniPista estado={estado} />}</td>
-      <td>{resumen.texto && <span className={`estado ${resumen.clase}`}>{resumen.texto}</span>}</td>
-    </tr>
+    <div className="tabla__documento">
+      <span className={`formato formato--${documento.formato}`} aria-hidden="true">
+        {documento.formato.toUpperCase()}
+      </span>
+      <a href={enlace({ pagina: 'documento', id: documento.id, fase: null })}>
+        {documento.nombre}
+      </a>
+    </div>
   )
 }
 

@@ -33,7 +33,7 @@ Todo el recorrido se ejecuta solo en GitHub Actions en cada pull request hacia `
 Requiere Docker Desktop en marcha, `uv` instalado y el archivo `.env` completo.
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d neo4j
 uv run framework grafo esquema
 bash scripts/gate1.sh
 uv run framework run --fase 4 --grafo --descripcion "Demostración sprint 1"

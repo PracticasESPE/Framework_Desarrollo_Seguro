@@ -160,6 +160,30 @@ def api(
     uvicorn.run("orchestrator.api:app", host=host, port=puerto, reload=recarga)
 
 
+acceso_app = typer.Typer(help="Cuentas del panel.", no_args_is_help=True)
+app.add_typer(acceso_app, name="acceso")
+
+
+@acceso_app.command("crear-operador")
+def agregar_operador(usuario: str) -> None:
+    """Crea una cuenta de operador y solicita su contraseña en la terminal."""
+    from orchestrator.acceso import crear_operador
+
+    clave = typer.prompt("Contraseña", hide_input=True, confirmation_prompt=True)
+    try:
+        crear_operador(usuario, clave)
+    except ValueError as error:
+        # Los detalles de validación de Pydantic pueden incluir el texto introducido.
+        from pydantic import ValidationError
+
+        if isinstance(error, ValidationError):
+            typer.echo("Usuario o contraseña fuera del formato permitido.", err=True)
+        else:
+            typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+    typer.echo("Cuenta de operador creada.")
+
+
 grafo_app = typer.Typer(help="Base de conocimiento en Neo4j.", no_args_is_help=True)
 app.add_typer(grafo_app, name="grafo")
 
@@ -1150,6 +1174,7 @@ def llm_estado() -> None:
     from orchestrator.llm import ErrorLLM
     from orchestrator.llm.cache import estadisticas
     from orchestrator.llm.fabrica import claves_de, nombres_de_respaldo
+    from orchestrator.llm.opencode import MODELO_PREDETERMINADO, localizar_opencode
 
     config = obtener_configuracion()
     principal = _proveedor_principal(config)
@@ -1163,6 +1188,10 @@ def llm_estado() -> None:
     for nombre in [principal, *respaldo]:
         if nombre == "ollama":
             typer.echo(f"  {nombre}: servidor local en {config.ollama_host}")
+        elif nombre == "opencode":
+            estado = "disponible" if localizar_opencode(config.opencode_bin) else "no instalado"
+            modelo = config.opencode_modelo or MODELO_PREDETERMINADO
+            typer.echo(f"  {nombre}: CLI {estado} ({modelo})")
         else:
             cuantas = len(claves_de(config, nombre))
             estado = "definida" if cuantas else "NO definida"

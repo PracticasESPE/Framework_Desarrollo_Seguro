@@ -21,3 +21,14 @@ def aislar_de_neo4j(request, monkeypatch):
     obtener_configuracion.cache_clear()
     yield
     obtener_configuracion.cache_clear()
+
+
+@pytest.fixture
+def acceso_motor_simulado(monkeypatch):
+    """Las pruebas de fases y documentos aíslan la autorización, cubierta en test_acceso."""
+    from orchestrator.acceso import exigir_operador
+    from orchestrator.api import app
+
+    with monkeypatch.context() as acceso:
+        acceso.setitem(app.dependency_overrides, exigir_operador, lambda: None)
+        yield

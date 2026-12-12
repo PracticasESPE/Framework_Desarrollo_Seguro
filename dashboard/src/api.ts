@@ -26,10 +26,48 @@ export interface DocumentoCargado {
 export class ErrorApi extends Error {}
 
 async function leer<T>(respuesta: Response): Promise<T> {
+  await comprobarRespuesta(respuesta)
+  return (await respuesta.json()) as T
+}
+
+async function comprobarRespuesta(respuesta: Response): Promise<void> {
   if (!respuesta.ok) {
+    if (respuesta.status === 401) window.dispatchEvent(new Event('sesion-vencida'))
     throw new ErrorApi(await motivo(respuesta))
   }
-  return (await respuesta.json()) as T
+}
+
+export interface OpcionMenu {
+  codigo: string
+  titulo: string
+  url: string | null
+  hijos: OpcionMenu[]
+}
+
+export interface Sesion {
+  usuario: string
+  roles: string[]
+  menu: OpcionMenu[]
+}
+
+export async function obtenerSesion(): Promise<Sesion | null> {
+  const respuesta = await fetch('/acceso/sesion')
+  return respuesta.status === 401 ? null : leer<Sesion>(respuesta)
+}
+
+export async function iniciarSesion(usuario: string, clave: string): Promise<Sesion> {
+  const respuesta = await fetch('/acceso/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ usuario, clave }),
+  })
+  if (!respuesta.ok) throw new ErrorApi(await motivo(respuesta))
+  return (await respuesta.json()) as Sesion
+}
+
+export async function cerrarSesion(): Promise<void> {
+  const respuesta = await fetch('/acceso/logout', { method: 'POST' })
+  if (!respuesta.ok) throw new ErrorApi(await motivo(respuesta))
 }
 
 async function motivo(respuesta: Response): Promise<string> {
@@ -52,6 +90,47 @@ export async function obtenerFases(): Promise<Fase[]> {
 
 export async function listarDocumentos(): Promise<DocumentoCargado[]> {
   return leer<DocumentoCargado[]>(await fetch('/documentos'))
+}
+
+export interface ArchivoGenerado {
+  ruta: string
+  fase: number
+  carpeta: boolean
+}
+
+export async function listarArchivosGenerados(
+  id: string, signal: AbortSignal, carpeta?: string,
+): Promise<ArchivoGenerado[]> {
+  const consulta = carpeta ? `?${new URLSearchParams({ carpeta }).toString()}` : ''
+  return leer<ArchivoGenerado[]>(await fetch(`/documentos/${encodeURIComponent(id)}/archivos${consulta}`, { signal }))
+}
+
+export async function descargarArchivoGenerado(id: string, ruta: string): Promise<Blob> {
+  const parametros = new URLSearchParams({ ruta })
+  const respuesta = await fetch(`/documentos/${encodeURIComponent(id)}/archivos/descarga?${parametros.toString()}`)
+  await comprobarRespuesta(respuesta)
+  return respuesta.blob()
+}
+
+export interface VistaArchivo {
+  tipo: 'texto' | 'carpeta' | 'imagen' | 'sin_vista'
+  texto: string
+  entradas: string[]
+  truncado: boolean
+  imagen?: string | null
+}
+
+export async function visualizarArchivoGenerado(id: string, ruta: string, signal: AbortSignal): Promise<VistaArchivo> {
+  const parametros = new URLSearchParams({ ruta })
+  return leer<VistaArchivo>(await fetch(
+    `/documentos/${encodeURIComponent(id)}/archivos/vista?${parametros.toString()}`, { signal },
+  ))
+}
+
+export async function eliminarArchivoGenerado(id: string, ruta: string): Promise<void> {
+  const parametros = new URLSearchParams({ ruta })
+  const respuesta = await fetch(`/documentos/${encodeURIComponent(id)}/archivos?${parametros.toString()}`, { method: 'DELETE' })
+  await comprobarRespuesta(respuesta)
 }
 
 export type EstadoEjecucion = 'en_curso' | 'completada' | 'fallida' | 'cancelada'

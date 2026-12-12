@@ -30,7 +30,7 @@ desde la carpeta del proyecto:
 git checkout dev; git pull
 python -m uv sync
 cd dashboard; npm ci; npm run build; cd ..
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d neo4j
 python -m uv run python -m orchestrator.cli grafo esquema   # solo la primera vez en un PC
 python -m uv run python -m orchestrator.cli llm probar      # Groq y el respaldo deben responder
 ```
@@ -126,5 +126,5 @@ redactó el texto: los hechos salen de datos validados.
 
 ## Apagar
 
-`Ctrl + C` en la terminal de la API y `docker compose -f docker-compose.dev.yml down` (sin `-v`,
+`Ctrl + C` en la terminal de la API y `docker compose down` (sin `-v`,
 que borraría los datos de Neo4j).

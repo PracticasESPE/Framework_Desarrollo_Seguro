@@ -12,7 +12,7 @@ latencia media, la mediana y el percentil 95 de tres consultas:
 Antes de medir comprueba que las dos bases devuelven los mismos resultados.
 
 Uso:
-    docker compose -f evaluation/benchmark_bd/docker-compose.yml up -d
+    docker compose up -d benchmark-db
     uv run python -m evaluation.benchmark_bd.benchmark --iteraciones 300
 """
 

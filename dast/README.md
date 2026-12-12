@@ -5,7 +5,7 @@ ejecuta `scripts/gate3.sh` en la fase 11 del workflow.
 
 ## Cómo funciona
 
-1. `docker-compose.dast.yml` levanta un entorno desechable: el servicio, su PostgreSQL y Keycloak.
+1. `docker-compose.yml` levanta un entorno desechable: el servicio, su PostgreSQL y Keycloak.
    No publica ningún puerto: las herramientas entran por la red privada `framework-dast`. Las
    contraseñas se generan en cada ejecución y el entorno se destruye al terminar.
 2. El script pide un token a Keycloak y **exige un 200** del servicio antes de escanear. Todas las
