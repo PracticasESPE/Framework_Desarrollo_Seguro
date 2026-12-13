@@ -14,6 +14,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, computed_field
 
 from orchestrator.gates.sarif import ErrorSarif, leer_sarif
+from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 
 # Las herramientas del Gate 1 sobre un servicio, en el orden en que se muestran.
 HERRAMIENTAS = ("eslint", "semgrep", "gitleaks", "trivy-fs", "trivy-config", "hadolint")
@@ -85,6 +86,30 @@ def revisar_servicios(
             )
         )
     return revision
+
+
+def escribir_gate1(carpeta: Path, resultado: ResultadoGate1) -> None:
+    """Deja gate1.json junto a los servicios: es la entrada de la fase 5."""
+    (carpeta / ARCHIVO_GATE1).write_text(resultado.model_dump_json(indent=2), encoding="utf-8")
+
+
+def gate1_del_sistema(sistema: Path, sarif_raiz: Path, decisiones_raiz: Path) -> None:
+    """gate1.json de una carpeta de la fase 3 analizada desde la línea de comandos.
+
+    Lanza ValueError si falta el análisis de algún servicio: no puede pasar por revisado.
+    """
+    resumen = ResultadoSistema.model_validate_json((sistema / ARCHIVO_RESUMEN).read_bytes())
+    nombres = [s.servicio for s in resumen.servicios if (sistema / s.servicio).is_dir()]
+    sin_analizar = [n for n in nombres if not (sarif_raiz / n).is_dir()]
+    if sin_analizar or not nombres:
+        faltan = ", ".join(sin_analizar) or "no hay carpetas de servicios"
+        raise ValueError(f"sin resultados del Gate 1: {faltan}")
+    resultado = ResultadoGate1(
+        documento=resumen.documento,
+        carpeta=sistema.name,
+        servicios=revisar_servicios(nombres, sarif_raiz, decisiones_raiz),
+    )
+    escribir_gate1(sistema, resultado)
 
 
 def _leer_decision(archivo: Path) -> dict | None:

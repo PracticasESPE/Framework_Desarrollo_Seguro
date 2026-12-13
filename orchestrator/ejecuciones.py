@@ -1276,7 +1276,7 @@ def trabajo_fase4(
 
         from orchestrator.config import obtener_configuracion
         from orchestrator.gates.ejecucion import correr_gate1_servicios
-        from orchestrator.gates.revision import ARCHIVO_GATE1, revisar_servicios
+        from orchestrator.gates.revision import escribir_gate1, revisar_servicios
         from orchestrator.gates.servicios import decidir_servicios
         from orchestrator.generation.sistema import ARCHIVO_RESUMEN
 
@@ -1344,7 +1344,7 @@ def trabajo_fase4(
             servicios=revisar_servicios(servicios, sarif, carpeta_salida / "gates" / "servicios"),
             segundos=round(time.perf_counter() - inicio, 1),
         )
-        (destino / ARCHIVO_GATE1).write_text(resultado.model_dump_json(indent=2), encoding="utf-8")
+        escribir_gate1(destino, resultado)
         mensaje = f"{resultado.aprobados} de {len(resultado.servicios)} servicios aprobados"
         ejecucion.publicar("resultado", mensaje, fase=4, progreso=1.0, gate1=resultado)
         ejecucion.publicar("fase", NOMBRE_FASE4, fase=4, estado="completada", progreso=1.0)

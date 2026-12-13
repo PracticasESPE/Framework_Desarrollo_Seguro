@@ -1,6 +1,6 @@
 """Gate 2 sobre el sistema generado (fase 8).
 
-scripts/gate2.sh ejecuta Spectral y Conftest (en CI, job `gate2-sistema`); aquí se prueba lo que
+scripts/gate2.sh ejecuta Spectral y Conftest (en CI, job `pipeline-sistema`); aquí se prueba lo que
 hace el motor con sus resultados: exigir el contrato OpenAPI de cada servicio del sistema y
 guardar la decisión aparte de la del servicio de referencia. Las que llaman a OPA se saltan sin
 el ejecutable `opa`.
@@ -141,7 +141,7 @@ def test_la_opcion_sistema_es_solo_del_gate_2(tmp_path):
 
 def _job_del_sistema() -> dict:
     flujo = yaml.safe_load((RAIZ / ".github/workflows/framework.yml").read_text(encoding="utf-8"))
-    return flujo["jobs"]["gate2-sistema"]
+    return flujo["jobs"]["pipeline-sistema"]
 
 
 def test_el_pipeline_aplica_el_gate_2_al_sistema_generado():

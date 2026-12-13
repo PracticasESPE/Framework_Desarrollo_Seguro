@@ -754,6 +754,13 @@ def gates_servicios(
             "--salida", help="Carpeta de resultados del pipeline; por defecto la configurada."
         ),
     ] = None,
+    sistema: Annotated[
+        Path | None,
+        typer.Option(
+            "--sistema",
+            help="Carpeta de la fase 3: deja en ella gate1.json, la entrada de la fase 5.",
+        ),
+    ] = None,
 ) -> None:
     """Decisión OPA del Gate 1 sobre cada servicio generado, con la política del Gate 1."""
     from orchestrator.gates.decision import ErrorDecision
@@ -789,6 +796,14 @@ def gates_servicios(
         typer.echo(f"  Decisión guardada en {d.destino.as_posix()}")
     resumen = resumen_markdown(decisiones)
     publicar_resumen_en_actions(resumen)
+    if sistema:
+        from orchestrator.gates.revision import gate1_del_sistema
+
+        try:
+            gate1_del_sistema(sistema, carpeta, salida / "gates" / "servicios")
+        except (OSError, ValueError) as error:
+            typer.echo(f"Error: no se pudo guardar gate1.json: {error}", err=True)
+            raise typer.Exit(1) from error
     rechazados = [d.servicio for d in decisiones if not d.decision.aprobado]
     typer.echo(
         f"{len(decisiones) - len(rechazados)} de {len(decisiones)} servicios aprobados"
@@ -2620,6 +2635,7 @@ def integracion_compose(
     for variable in resultado.variables_nuevas:
         typer.echo(f"  .env: se añadió {variable}, que le faltaba.")
     typer.echo(f"Para levantarlo: cd {carpeta}; docker compose up --build -d")
+    typer.echo(f"Con todo en marcha, crea las tablas: framework integracion tablas {carpeta}")
     typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
     typer.echo(
         f"Keycloak del sistema: {CONSOLA_KEYCLOAK}/admin, realm «{resultado.realm}» "
@@ -2631,6 +2647,26 @@ def integracion_compose(
             f"Consola de RabbitMQ: {CONSOLA_RABBITMQ} (usuario «eventos», contraseña "
             "RABBITMQ_PASSWORD del .env)"
         )
+
+
+@integracion_app.command("tablas")
+def integracion_tablas(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema, con su Compose levantado."),
+    ],
+) -> None:
+    """Crea las tablas de cada base vacía del sistema levantado."""
+    from orchestrator.integration.compose import ErrorIntegracion
+    from orchestrator.integration.tablas import crear_tablas
+
+    try:
+        creadas = crear_tablas(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for servicio, nueva in creadas.items():
+        typer.echo(f"  {servicio}: {'tablas creadas' if nueva else 'ya tenía tablas'}")
 
 
 refinamiento_app = typer.Typer(

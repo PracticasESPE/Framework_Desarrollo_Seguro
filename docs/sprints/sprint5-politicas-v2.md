@@ -82,7 +82,8 @@ FAIL - ... [pagos-db] sin 'read_only: true': un atacante podría escribir en el 
 ```
 
 Cómo repetirlo: `policies/integracion/README.md`, sección «Probar en local». En cada pull request lo
-hacen los jobs del workflow, y `gate2-sistema` publica la salida como artefacto.
+hacen los jobs del workflow, y `gate2-sistema` (hoy
+`pipeline-sistema`) publica la salida como artefacto.
 
 ## Pendiente
 
