@@ -29,7 +29,9 @@ IMAGEN_VALIDADOR_JWT = f"{REPOSITORIO_VALIDADOR_JWT}:{VERSION_VALIDADOR_JWT}"
 # Keycloak propio del sistema (#86): la misma versión que docker-compose.yml.
 REPOSITORIO_KEYCLOAK = "quay.io/keycloak/keycloak"
 VERSION_KEYCLOAK = "26.7.3"
-IMAGEN_KEYCLOAK = f"{REPOSITORIO_KEYCLOAK}:{VERSION_KEYCLOAK}"
+# El mismo digest que docker-compose.yml: el Gate 2 solo admite la excepción de solo lectura con él.
+_HUELLA_SSO = "29be7252db0a106f1cd2ac17b9a56ff2668073da645638a38b9fc67deeb2d6c4"
+IMAGEN_KEYCLOAK = f"{REPOSITORIO_KEYCLOAK}:{VERSION_KEYCLOAK}@sha256:{_HUELLA_SSO}"
 
 # Redes separadas (#88): el gateway, Keycloak y los servicios en «gateway»; el broker solo con los
 # servicios que usan eventos; y cada base en una red interna solo con su servicio.
@@ -85,6 +87,18 @@ BYTES_CLAVE = 24  # token_urlsafe(24) da 32 caracteres de [A-Za-z0-9_-]: valen d
 
 _REINICIO = "unless-stopped"
 _SIN_PRIVILEGIOS = ["no-new-privileges:true"]
+# Gate 2 (políticas de integración v2): ningún contenedor como root y, salvo Keycloak en
+# start-dev, con el sistema de archivos en solo lectura. 65532 es el «nonroot» de las imágenes
+# distroless de los servicios y de oauth2-proxy; Traefik no trae usuario propio y usa el mismo,
+# porque solo lee dynamic.yml y escucha en puertos altos. Keycloak, RabbitMQ y PostgreSQL usan el
+# UID de la cuenta que crea su imagen (la variante alpine en las dos últimas); el Gate 2 no admite
+# nombres.
+_NO_ROOT = "65532:65532"
+_USUARIO_DE_KEYCLOAK = "1000"
+_USUARIO_DE_RABBITMQ = "100"
+_USUARIO_DE_POSTGRES = "70"
+# PostgreSQL deja su socket en /var/run/postgresql y sus temporales en /tmp.
+_EN_MEMORIA_DE_POSTGRES = ["/tmp", "/var/run/postgresql"]
 
 
 def variable_clave_bd(servicio: str) -> str:
@@ -104,6 +118,8 @@ def red_de_datos(servicio: str) -> str:
 def _traefik() -> dict[str, Any]:
     return {
         "image": IMAGEN_TRAEFIK,
+        "user": _NO_ROOT,
+        "read_only": True,
         "command": [
             "--api.dashboard=true",
             # Solo es alcanzable por el puerto publicado en 127.0.0.1.
@@ -157,6 +173,8 @@ def _keycloak() -> dict[str, Any]:
     """
     return {
         "image": IMAGEN_KEYCLOAK,
+        # Sin read_only: start-dev reescribe sus propias librerías al arrancar.
+        "user": _USUARIO_DE_KEYCLOAK,
         "command": ["start-dev", "--import-realm"],
         "environment": {
             "KC_BOOTSTRAP_ADMIN_USERNAME": "admin",
@@ -203,6 +221,8 @@ def _gateway_auth(servicios: Sequence[ServicioGenerado], realm: str) -> dict[str
     audiencias = ",".join(f"{s.servicio}-api" for s in servicios)
     return {
         "image": IMAGEN_VALIDADOR_JWT,
+        "user": _NO_ROOT,
+        "read_only": True,
         "command": [
             "--provider=oidc",
             f"--client-id={CLIENTE_GATEWAY}",
@@ -258,6 +278,9 @@ def _rabbitmq() -> dict[str, Any]:
     interna (los servicios lo usan por su nombre, `rabbitmq`)."""
     return {
         "image": IMAGEN_RABBITMQ,
+        "user": _USUARIO_DE_RABBITMQ,
+        "read_only": True,
+        "tmpfs": ["/tmp"],
         "environment": {
             "RABBITMQ_DEFAULT_USER": USUARIO_RABBITMQ,
             "RABBITMQ_DEFAULT_PASS": _exigida(VARIABLE_CLAVE_RABBITMQ),
@@ -274,8 +297,8 @@ def _rabbitmq() -> dict[str, Any]:
             "retries": 10,
             "start_period": "20s",
         },
-        # Sin cap_drop: el entrypoint de RabbitMQ necesita cambiar de usuario, como PostgreSQL.
         "security_opt": list(_SIN_PRIVILEGIOS),
+        "cap_drop": ["ALL"],
         "restart": _REINICIO,
         # Solo con los servicios que publican o escuchan: ni el gateway ni Keycloak lo ven.
         "networks": [RED_EVENTOS],
@@ -288,6 +311,9 @@ def _servicio(s: ServicioGenerado, realm: str) -> dict[str, Any]:
     definicion = {
         "build": {"context": f"./{s.carpeta}"},
         "image": f"{s.servicio}:dev",
+        "user": _NO_ROOT,
+        "read_only": True,
+        "tmpfs": ["/tmp"],
         "environment": {
             "NODE_ENV": "production",
             "PORT": str(s.puerto),
@@ -327,6 +353,9 @@ def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
     clave = variable_clave_bd(s.servicio)
     return {
         "image": IMAGEN_POSTGRES,
+        "user": _USUARIO_DE_POSTGRES,
+        "read_only": True,
+        "tmpfs": list(_EN_MEMORIA_DE_POSTGRES),
         "environment": {
             "POSTGRES_USER": s.servicio,
             "POSTGRES_PASSWORD": _exigida(clave),
@@ -339,8 +368,8 @@ def _base_de_datos(s: ServicioGenerado) -> dict[str, Any]:
             "timeout": "5s",
             "retries": 5,
         },
-        # Sin cap_drop: el entrypoint de PostgreSQL necesita cambiar de usuario.
         "security_opt": list(_SIN_PRIVILEGIOS),
+        "cap_drop": ["ALL"],
         "restart": _REINICIO,
         # Sin puertos publicados y sin más vecino que su servicio.
         "networks": [red_de_datos(s.servicio)],

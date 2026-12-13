@@ -199,6 +199,9 @@ def test_el_compose_con_keycloak_pasa_el_gate_2():
     avisos = consultar("data.integracion.compose.warn", compose, POLITICA_COMPOSE)
 
     assert denegados == []
-    # El único aviso de Keycloak es el de start-dev, que está documentado (fuera de alcance).
-    de_keycloak = [a for a in avisos if a.startswith("[keycloak]")]
-    assert all("start-dev" in a or "digest" in a for a in de_keycloak), de_keycloak
+    # Los avisos de Keycloak vienen de start-dev, documentado (fuera de alcance): el modo en sí y
+    # que por él no puede ir en solo lectura.
+    de_keycloak = [a for a in avisos if a.startswith("[keycloak]") and "digest" not in a]
+    assert len(de_keycloak) == 2, de_keycloak
+    assert any("modo start-dev" in a for a in de_keycloak)
+    assert any("escribe en su sistema de archivos" in a for a in de_keycloak)

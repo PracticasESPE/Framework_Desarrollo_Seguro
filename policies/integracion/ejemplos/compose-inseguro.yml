@@ -3,6 +3,8 @@
 services:
   api:
     image: node:latest
+    # Root a propósito; y sin «read_only», puede escribir en todo el contenedor.
+    user: root
     privileged: true
     ports:
       - '3000:3000'

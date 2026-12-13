@@ -319,6 +319,41 @@ def test_una_ejecucion_que_no_empieza_no_deja_resultados_anteriores(repo, argume
     assert not [v for v in viejos if v.exists()]
 
 
+@pytest.mark.parametrize(
+    ("archivo", "contenido"),
+    [
+        ("compose.yaml", "services: {}\n"),
+        ("compose.yml", "services: {}\n"),
+        ("docker-compose.yaml", "services: {}\n"),
+        ("docker-compose.override.yml", "services: {}\n"),
+        ("compose.override.yaml", "services: {}\n"),
+        (".env", "CLAVE_FALSA=1\nCOMPOSE_FILE=otro.yml\n"),
+        (".env", "export COMPOSE_ENV_FILES=otro.env\n"),
+        (".env", "\ufeffCOMPOSE_FILE=otro.yml\n"),
+        (".env", "compose_file=otro.yml\n"),
+    ],
+)
+def test_no_se_aprueba_un_compose_distinto_del_que_se_arranca(repo, archivo, contenido):
+    """`docker compose up` cargaría estos archivos y Conftest no los revisa."""
+    sistema = _sistema_generado(repo, "auth")
+    _escribir(sistema / archivo, contenido)
+
+    resultado = _gate2(repo, "salida/sistema")
+
+    assert resultado.returncode == 2, resultado.stdout
+    assert "::error::" in resultado.stdout
+    assert "otro." not in resultado.stdout
+
+
+def test_el_env_del_sistema_con_sus_variables_no_detiene_el_gate(repo):
+    sistema = _sistema_generado(repo, "auth")
+    _escribir(sistema / ".env", "# COMPOSE_FILE=otro.yml\nPOSTGRES_PASSWORD_AUTH=falsa\n")
+
+    resultado = _gate2(repo, "salida/sistema")
+
+    assert "contrato OpenAPI de auth" in resultado.stdout
+
+
 def test_la_carpeta_del_sistema_admite_otras_formas_de_escribirla(repo):
     sistema = _sistema_generado(repo, "auth")
 
