@@ -39,7 +39,7 @@ import { PrismaService } from './prisma.service';
 function aRespuesta(fila: {{ entidad.clase }}): {{ entidad.clase }}RespuestaDto {
   return {
     id: fila.id,
-{%- for c in entidad.campos %}
+{%- for c in entidad.campos if not c.sensible %}
     {{ c.propiedad }}: {{ respuesta(c) }},
 {%- endfor %}
     creadoEn: fila.creadoEn.toISOString(),

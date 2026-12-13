@@ -211,6 +211,9 @@ modelo:
     {%- macro pascal(texto) -%}{{ texto.split('_') | map('capitalize') | join }}{%- endmacro -%}
     {%- macro camel(texto) -%}{%- set p = texto.split('_') -%}{{ p[0] ~ p[1:] | map('capitalize') | join }}{%- endmacro -%}
     {%- set salida = [] -%}
+    {#- Las mismas de la regla fw-respuesta-sin-campos-sensibles del Gate 2 (OWASP API3): un campo
+        con una de ellas en el nombre se guarda, pero la API no lo devuelve. -#}
+    {%- set marcas_sensibles = ['password', 'passwd', 'contrasena', 'clave', 'hash', 'secret', 'token'] -%}
     {%- for e in entidades -%}
       {%- set campos = [] -%}
       {%- for c in e.campos -%}
@@ -236,6 +239,8 @@ modelo:
                 entidad=c.entidad, entidad_clase=pascal(c.entidad), relacion=camel(base),
                 nombre_relacion=pascal(e.nombre) ~ pascal(base)) -%}
         {%- endif -%}
+        {%- set _ = campo.update(
+              sensible=marcas_sensibles | select('in', campo.propiedad | lower) | list | length > 0) -%}
         {%- set _ = campos.append(campo) -%}
       {%- endfor -%}
       {%- set _ = salida.append(dict(

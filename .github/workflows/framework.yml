@@ -617,6 +617,82 @@ jobs:
             salida/gates/servicios/
           if-no-files-found: warn
 
+  # Fase 8 sobre un sistema generado completo: los 6 servicios de citas médicas, desde las
+  # especificaciones guardadas de una ejecución real de las fases 1 a 3 (sin llamar al LLM), y el
+  # Compose que escribe la fase 7.
+  gate2-sistema:
+    name: Gate 2 sobre el sistema generado
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      EJEMPLO: evaluation/resultados/sprint4/fases_1_4/03_citas_medicas
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+
+      - name: Preparar uv
+        uses: astral-sh/setup-uv@v10.3.0
+
+      - name: Preparar Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Preparar OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: 1.21.x
+
+      - name: Generar el sistema y su integración
+        run: |
+          for especificacion in "$EJEMPLO"/especificaciones/*.yml; do
+            uv run framework servicio generar "$especificacion" --destino salida/sistema
+          done
+          cp "$EJEMPLO/sistema.json" salida/sistema/
+          uv run framework integracion compose salida/sistema
+
+      - name: Instalar Spectral
+        run: npm ci --ignore-scripts --prefix spectral
+
+      - name: "Fase 8: Security Gate 2 sobre el sistema generado"
+        run: bash scripts/gate2.sh salida/sistema
+
+      - name: "Decisión OPA: Gate 2 del sistema"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/*.sarif') != '' }}
+        run: uv run framework gates decidir --gate 2 --sistema salida/sistema --sin-grafo
+
+      - name: "Publicar SARIF: Spectral del sistema generado"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/spectral.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/spectral.sarif
+          category: spectral-sistema
+
+      - name: "Publicar SARIF: Conftest del sistema generado"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/conftest.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/conftest.sarif
+          category: conftest-sistema
+
+      # Sin la carpeta del sistema entera: su .env lleva las contraseñas generadas.
+      - name: Guardar las evidencias como artefacto
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: gate2-sistema
+          path: |
+            salida/security/sarif/sistema/
+            salida/security/conftest-sistema.txt
+            salida/openapi/sistema/
+            salida/gates/sistema/
+            salida/sistema/docker-compose.yml
+          if-no-files-found: warn
+
   # Fases 1 a 4 con un documento del dataset (#75, #76), con el LLM real: requisitos,
   # arquitectura con el ciclo LLM ↔ OPA, los microservicios de la fase 3 y el Gate 1 sobre ellos.
   # Se lanza a mano (Actions > Run workflow, o `gh workflow run`) porque gasta llamadas al LLM.

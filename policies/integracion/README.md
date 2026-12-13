@@ -1,8 +1,8 @@
 # Políticas de integración (Conftest)
 
 Revisan los archivos Docker Compose antes de levantar nada. Las ejecuta `scripts/gate2.sh`
-(fase 8 del workflow, Security Gate 2) sobre `docker-compose.yml` y publican
-`conftest.sarif` en la pestaña Security. Paquete Rego: `integracion.compose`.
+(fase 8 del workflow, Security Gate 2) sobre `docker-compose.yml` y sobre el Compose del sistema
+generado, y publican `conftest.sarif` en la pestaña Security. Paquete Rego: `integracion.compose`.
 
 Cubren lo que Trivy config no analiza en el Gate 1: Trivy solo revisa el Dockerfile.
 
@@ -44,9 +44,13 @@ docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.
 
 ## Avisos pendientes en docker-compose.yml
 
-Los 10 avisos actuales son endurecimiento que no rompe el entorno local y se resolverá al generar
-el Compose del sistema (fase 7, sprint 5): `no-new-privileges` en los cuatro servicios, imágenes
-fijadas por digest, healthcheck en Keycloak y Keycloak en modo producción.
+El Compose de desarrollo pasa con 0 fallos y 11 avisos (13/12), que no rompen el entorno local:
+
+- sin `no-new-privileges`: `keycloak`, `neo4j`, `rabbitmq` y `usuarios-db`;
+- imagen sin digest: `api`, `conocimiento` y `dast-usuarios` (se construyen en el equipo);
+- `conocimiento` sin healthcheck;
+- Keycloak en `start-dev`: `keycloak` y `dast-keycloak`;
+- la red `dast` de `dast-usuarios-db` no es interna.
 
 ## Compose generado por la fase 7
 
@@ -57,6 +61,8 @@ versión fija y secretos solo como `${VAR}`. Se comprueba con la misma política
 ```bash
 docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test salida/servicios/<carpeta>/docker-compose.yml --policy policies/integracion --namespace integracion.compose
 ```
+
+El job `gate2-sistema` del workflow lo hace en cada pull request (ver `policies/gates/README.md`).
 
 Resultado esperado: 0 fallos (incluye el validador de tokens `gateway-auth` y, si algún servicio
 publica o escucha eventos, el broker `rabbitmq`: imagen con versión fija, `no-new-privileges`,

@@ -263,6 +263,81 @@ def test_cada_texto_de_la_respuesta_tiene_limite(tmp_path: Path, ejemplo: dict):
                 assert "enum:" in opciones, f"{dto}.{nombre} sin enum"
 
 
+SENSIBLES = ("contrasena", "token_id", "firma_hash", "clave_acceso", "client_secret")
+
+
+def _con_campos_sensibles(ejemplo: dict) -> dict:
+    datos = copy.deepcopy(ejemplo)
+    datos["entidades"][0]["campos"] += [
+        {"nombre": nombre, "tipo": "texto", "requerido": True} for nombre in SENSIBLES
+    ]
+    return datos
+
+
+def test_los_campos_sensibles_se_guardan_pero_no_se_devuelven(tmp_path: Path, ejemplo: dict):
+    """Gate 2 (fw-respuesta-sin-campos-sensibles, OWASP API3): son solo de escritura."""
+    carpeta = _generar(tmp_path, _con_campos_sensibles(ejemplo))
+    entidad = ejemplo["entidades"][0]["nombre"].replace("_", "-")
+
+    respuesta = _leer(carpeta, f"src/dto/{entidad}-respuesta.dto.ts")
+    entrada = _leer(carpeta, f"src/dto/crear-{entidad}.dto.ts")
+    servicio = _leer(carpeta, f"src/{entidad}.service.ts")
+    prueba = _leer(carpeta, f"src/{entidad}.service.spec.ts")
+    esquema = _leer(carpeta, "prisma/schema.prisma")
+
+    api = _leer(carpeta, f"test/{ejemplo['servicio']}.e2e-spec.ts")
+
+    a_respuesta = servicio.split("function aRespuesta")[1].split("\n}\n")[0]
+    # Lo que esperan la prueba del servicio y las de la API (una por entidad).
+    esperada = "".join(
+        bloque.split("};")[0]
+        for t in (prueba, api)
+        for bloque in t.split("const respuesta = {")[1:]
+    )
+    for propiedad in ("contrasena", "tokenId", "firmaHash", "claveAcceso", "clientSecret"):
+        assert propiedad not in respuesta + a_respuesta + esperada
+        assert f"{propiedad}!: string" in entrada
+        assert f"{propiedad}: datos.{propiedad}" in servicio
+        assert propiedad in esquema
+        assert f"`{propiedad}` (texto, solo escritura)" in _leer(carpeta, "README.md")
+
+
+def test_una_respuesta_sin_textos_visibles_no_importa_de_mas(tmp_path: Path):
+    """Un import sin usar rompe el ESLint del Gate 1."""
+    datos = {
+        "servicio": "sesiones",
+        "puerto": 3001,
+        "base_datos": "sesiones_db",
+        "entidades": [
+            {
+                "nombre": "sesion",
+                "campos": [
+                    {"nombre": "intentos", "tipo": "entero"},
+                    {"nombre": "token_hash", "tipo": "texto", "requerido": False},
+                ],
+            }
+        ],
+    }
+
+    respuesta = _leer(_generar(tmp_path, datos), "src/dto/sesion-respuesta.dto.ts")
+
+    assert "PATRON_SIN_CONTROL" not in respuesta
+    assert "ApiPropertyOptional" not in respuesta
+
+
+def test_la_plantilla_y_el_gate_2_consideran_sensible_lo_mismo():
+    reglas = yaml.safe_load(
+        (RUTA_PLANTILLA.parents[1] / "spectral" / "reglas-propias.yaml").read_text(encoding="utf-8")
+    )
+    patron = reglas["rules"]["fw-respuesta-sin-campos-sensibles"]["then"]["functionOptions"]
+    cuestionario = (RUTA_PLANTILLA / "copier.yml").read_text(encoding="utf-8")
+    marcas = re.search(r"set marcas_sensibles = \[(.*?)\]", cuestionario, re.DOTALL).group(1)
+
+    assert sorted(re.findall(r"'(\w+)'", marcas)) == sorted(
+        re.search(r"\((.*)\)", patron["notMatch"]).group(1).split("|")
+    )
+
+
 def test_modulo_main_y_paquete_llevan_el_nombre_del_servicio(tmp_path: Path, ejemplo: dict):
     carpeta = _generar(tmp_path, ejemplo)
 
