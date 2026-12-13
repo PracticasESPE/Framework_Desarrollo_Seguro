@@ -37,7 +37,7 @@ plantilla y en la regla.
 
 ## Evidencias
 
-El job `gate2-sistema` del workflow las genera en cada pull request y las sube como artefacto
+El job `gate2-sistema` del workflow (hoy `pipeline-sistema`) las genera en cada pull request y las sube como artefacto
 `gate2-sistema`; los dos SARIF también van a Security > Code scanning (categorías
 `spectral-sistema` y `conftest-sistema`).
 

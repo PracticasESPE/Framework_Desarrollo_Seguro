@@ -1,0 +1,186 @@
+"""El job «Pipeline de las fases 1–8»: el sistema generado, levantado e integrado.
+
+Se comprueba la forma del workflow (orden de las fases, gates antes de levantar y evidencias sin
+secretos) y que la fase 4 por línea de comandos deje lo que necesita la fase 5.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from orchestrator.cli import app
+from orchestrator.gates.revision import HERRAMIENTAS, gate1_del_sistema
+from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, ServicioGenerado
+from tests.test_gate2_sistema import _bash
+
+RAIZ = Path(__file__).resolve().parents[1]
+runner = CliRunner()
+con_opa = pytest.mark.skipif(shutil.which("opa") is None, reason="Requiere el ejecutable opa")
+
+
+def _job() -> dict:
+    flujo = yaml.safe_load((RAIZ / ".github/workflows/framework.yml").read_text(encoding="utf-8"))
+    return flujo["jobs"]["pipeline-sistema"]
+
+
+def _posicion(texto: str) -> int:
+    ordenes = [paso.get("run", "") for paso in _job()["steps"]]
+    return next(i for i, orden in enumerate(ordenes) if texto in orden)
+
+
+def test_el_job_recorre_las_fases_1_a_8_en_orden():
+    nombres = [paso.get("name", "") for paso in _job()["steps"]]
+    fases = [n.split(":")[0] for n in nombres if n.startswith("Fase")]
+
+    assert fases == [f"Fase {n}" for n in ("1", "2", "3", "4", "5", "6", "7", "8", "7")]
+
+
+def _paso(prefijo: str) -> dict:
+    return next(p for p in _job()["steps"] if p.get("name", "").startswith(prefijo))
+
+
+def test_el_sistema_solo_se_levanta_si_los_gates_lo_aprueban():
+    levantar = _posicion("docker compose up")
+
+    assert _posicion("framework gates servicios") < levantar
+    assert _posicion("gates decidir --gate 2 --sistema salida/sistema") < levantar
+    # Sin «if», GitHub omite el paso cuando uno anterior falla: nada puede saltarse ese fallo.
+    pasos = _job()["steps"][: levantar + 1]
+    assert "if" not in pasos[-1]
+    assert not [p for p in pasos if "continue-on-error" in p or "--no-bloquear" in p.get("run", "")]
+
+
+@pytest.mark.parametrize(
+    ("salida_del_script", "codigo", "sigue"),
+    [
+        ("| auth | ESLint | OK | 1 |", 0, True),
+        ("| auth | ESLint | HALLAZGOS | 1 |", 1, True),
+        ("| auth | Semgrep | ERROR DE LA HERRAMIENTA (código 2) | 3 |", 1, False),
+        ("::error::No hay servicios generados", 2, False),
+    ],
+)
+def test_la_fase_4_solo_deja_pasar_hallazgos(tmp_path, salida_del_script, codigo, sigue):
+    """Con hallazgos decide OPA; una herramienta caída detiene el job aunque deje un SARIF."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "salida").mkdir()
+    simulado = f"echo '{salida_del_script}'\nexit {codigo}\n"
+    (tmp_path / "scripts" / "gate1-servicios.sh").write_bytes(simulado.encode("utf-8"))
+
+    resultado = subprocess.run(
+        [_bash(), "-e", "-c", _paso("Fase 4")["run"]], cwd=tmp_path, capture_output=True
+    )
+
+    assert (resultado.returncode == 0) is sigue
+
+
+def test_la_decision_del_gate_1_no_se_omite_si_faltan_los_sarif():
+    # Con un «if» sobre los SARIF, un Gate 1 que no produjo ninguno dejaría levantar el sistema.
+    assert "if" not in _paso("Decisión OPA: Gate 1")
+
+
+def test_la_fase_5_corre_aunque_opa_rechace_algun_servicio():
+    condicion = _paso("Fase 5")["if"]
+
+    assert "!cancelled()" in condicion
+    assert "salida/sistema/gate1.json" in condicion
+
+
+def test_la_integracion_se_prueba_con_el_sistema_levantado():
+    levantar = _posicion("docker compose up")
+
+    for prueba in (
+        "framework integracion tablas salida/sistema",
+        "scripts/probar-realm.mjs salida/sistema",
+        "scripts/probar-aislamiento-bd.mjs salida/sistema",
+        "scripts/probar-rate-limit.mjs",
+    ):
+        assert _posicion(prueba) >= levantar, prueba
+
+
+def test_las_evidencias_no_incluyen_los_secretos_del_sistema():
+    subida = next(
+        p for p in _job()["steps"] if p.get("uses", "").startswith("actions/upload-artifact")
+    )
+    rutas = subida["with"]["path"].split()
+
+    assert not any(ruta.rstrip("/") in ("salida", "salida/sistema") for ruta in rutas)
+    assert not any(".env" in ruta for ruta in rutas)
+
+
+def _fase_3_y_sarif_limpios(tmp_path: Path) -> tuple[Path, Path]:
+    sistema = tmp_path / "sistema"
+    (sistema / "auth").mkdir(parents=True)
+    servicio = ServicioGenerado(
+        servicio="auth",
+        carpeta="auth",
+        puerto=3001,
+        base_datos="auth_db",
+        prefijo="/api/auth",
+        estructura_valida=True,
+    )
+    resumen = ResultadoSistema(
+        documento="doc", carpeta=str(sistema), compilado=True, servicios=[servicio]
+    )
+    (sistema / ARCHIVO_RESUMEN).write_text(resumen.model_dump_json(), encoding="utf-8")
+    salida = tmp_path / "salida"
+    sarif = salida / "security" / "sarif" / "servicios" / "auth"
+    sarif.mkdir(parents=True)
+    vacio = {"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "x"}}, "results": []}]}
+    for herramienta in HERRAMIENTAS:
+        (sarif / f"{herramienta}.sarif").write_text(json.dumps(vacio), encoding="utf-8")
+    (sarif / "compilacion.txt").write_text("ok\n", encoding="utf-8")
+    return sistema, salida
+
+
+def _decision(salida: Path, aprobado: bool) -> None:
+    destino = salida / "gates" / "servicios" / "auth" / "gate1.json"
+    destino.parent.mkdir(parents=True)
+    decision = {"aprobado": aprobado, "justificacion": "motivo", "bloqueantes": []}
+    destino.write_text(json.dumps({"decision": decision}), encoding="utf-8")
+
+
+def _guardar(sistema: Path, salida: Path) -> None:
+    sarif = salida / "security" / "sarif" / "servicios"
+    gate1_del_sistema(sistema, sarif, salida / "gates" / "servicios")
+
+
+def test_gate1_json_recoge_la_decision_de_cada_servicio(tmp_path):
+    sistema, salida = _fase_3_y_sarif_limpios(tmp_path)
+    _decision(salida, aprobado=False)
+
+    _guardar(sistema, salida)
+
+    guardado = json.loads((sistema / "gate1.json").read_text(encoding="utf-8"))
+    assert (guardado["documento"], guardado["carpeta"]) == ("doc", "sistema")
+    assert [(s["servicio"], s["aprobado"]) for s in guardado["servicios"]] == [("auth", False)]
+
+
+def test_un_servicio_sin_analizar_no_desaparece_en_silencio(tmp_path):
+    sistema, salida = _fase_3_y_sarif_limpios(tmp_path)
+    shutil.rmtree(salida / "security" / "sarif" / "servicios" / "auth")
+
+    with pytest.raises(ValueError, match="auth"):
+        _guardar(sistema, salida)
+
+    assert not (sistema / "gate1.json").exists()
+
+
+@con_opa
+def test_la_fase_4_deja_el_gate1_json_que_lee_la_fase_5(tmp_path):
+    sistema, salida = _fase_3_y_sarif_limpios(tmp_path)
+
+    gate = runner.invoke(
+        app, ["gates", "servicios", "--salida", str(salida), "--sistema", str(sistema)]
+    )
+    fase5 = runner.invoke(app, ["refinamiento", "identificar", str(sistema)])
+
+    assert gate.exit_code == 0, gate.output
+    assert fase5.exit_code == 0, fase5.output
+    assert (sistema / "refinamiento.json").is_file()

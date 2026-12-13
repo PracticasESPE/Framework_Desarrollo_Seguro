@@ -101,7 +101,8 @@ secretos solo como `${VAR}`. Se comprueba con la misma política:
 docker run --rm -v "${PWD}:/project" -w /project openpolicyagent/conftest:v0.70.1 test salida/servicios/<carpeta>/docker-compose.yml --policy policies/integracion --namespace integracion.compose
 ```
 
-El job `gate2-sistema` del workflow lo hace en cada pull request (ver `policies/gates/README.md`).
+El job «Pipeline de las fases 1–8» del workflow lo hace en cada pull request (ver
+`policies/gates/README.md`).
 
 Resultado esperado: 0 fallos (incluye el validador de tokens `gateway-auth` y, si algún servicio
 publica o escucha eventos, el broker `rabbitmq`: imagen con versión fija, `no-new-privileges`,

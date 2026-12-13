@@ -227,7 +227,7 @@ jobs:
 
       - name: "Fase 7: Integración de microservicios"
         run: |
-          echo "Pendiente - se implementa en el sprint 5 (Traefik, RabbitMQ, Keycloak)"
+          echo "El sistema generado se integra y se prueba en el job «Pipeline de las fases 1–8»"
           uv run python -m orchestrator.notify.cli omitir "Fase 7: Integración"
 
       - name: Instalar Spectral (Gate 2)
@@ -617,25 +617,33 @@ jobs:
             salida/gates/servicios/
           if-no-files-found: warn
 
-  # Fase 8 sobre un sistema generado completo: los 6 servicios de citas médicas, desde las
-  # especificaciones guardadas de una ejecución real de las fases 1 a 3 (sin llamar al LLM), y el
-  # Compose que escribe la fase 7.
-  gate2-sistema:
-    name: Gate 2 sobre el sistema generado
+  # Fases 1 a 8 sobre un sistema generado completo: los 6 servicios de citas médicas. Las fases 1 a
+  # 3 parten de lo que el LLM produjo en una ejecución real (no gasta cuota); el resto se ejecuta
+  # aquí. El sistema solo se levanta si los dos gates lo aprueban, y entonces se prueba la
+  # integración: gateway, Keycloak, una base por servicio y límite de peticiones.
+  # Los servicios salen solo de la plantilla: la lógica que escribió el LLM no está guardada en el
+  # repositorio, así que este job no dice nada sobre la calidad de ese código.
+  pipeline-sistema:
+    name: Pipeline de las fases 1–8
     if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       security-events: write
     env:
       EJEMPLO: evaluation/resultados/sprint4/fases_1_4/03_citas_medicas
     steps:
+      # Sin credenciales en .git/config: este job compila y ejecuta código generado.
       - name: Descargar el repositorio
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Preparar uv
         uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
 
       - name: Preparar Node.js 22
         uses: actions/setup-node@v6
@@ -647,13 +655,52 @@ jobs:
         with:
           version: 1.21.x
 
-      - name: Generar el sistema y su integración
+      - name: "Fase 1: Extracción del documento de requisitos"
+        run: uv run framework requisitos extraer evaluation/datasets/03_citas_medicas/requisitos.docx
+
+      # OPA vuelve a decidir sobre la arquitectura guardada; los ADR solo se escriben si aprueba.
+      - name: "Fase 2: Arquitectura aprobada por OPA"
+        run: >-
+          uv run framework arquitectura adr "$EJEMPLO/requisitos-docx.arquitectura.json"
+          --requisitos "$EJEMPLO/requisitos-docx.modelo_requisitos.json"
+          --sin-llm --destino salida/arquitectura/adr
+
+      # sistema.json es el resumen de aquella ejecución: dice qué servicios hay y qué quedó
+      # pendiente en su lógica.
+      - name: "Fase 3: Generación de los 6 microservicios"
         run: |
           for especificacion in "$EJEMPLO"/especificaciones/*.yml; do
             uv run framework servicio generar "$especificacion" --destino salida/sistema
           done
           cp "$EJEMPLO/sistema.json" salida/sistema/
-          uv run framework integracion compose salida/sistema
+          echo "Servicios generados solo con la plantilla (sin la lógica del LLM). sistema.json, la lista de servicios y pendientes, es de la ejecución real." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preparar ESLint del framework
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix eslint
+
+      # El script sale con 1 tanto con hallazgos como con una herramienta caída. Con hallazgos
+      # decide OPA, en el paso siguiente; una herramienta caída detiene aquí el job (podría dejar
+      # un SARIF sin resultados), igual que el código 2.
+      - name: "Fase 4: Security Gate 1 sobre cada servicio"
+        run: |
+          set -o pipefail
+          bash scripts/gate1-servicios.sh salida/sistema | tee salida/gate1.log || [ $? -eq 1 ]
+          ! grep "ERROR DE LA HERRAMIENTA" salida/gate1.log
+
+      # Sin «if»: si no hay SARIF que evaluar, el comando falla y nada se levanta.
+      - name: "Decisión OPA: Gate 1 de cada servicio"
+        run: uv run framework gates servicios --sistema salida/sistema
+
+      # También con un rechazo de OPA: es cuando hay algo que priorizar.
+      - name: "Fase 5: Hallazgos priorizados para el refinamiento"
+        if: ${{ !cancelled() && hashFiles('salida/sistema/gate1.json') != '' }}
+        run: uv run framework refinamiento identificar salida/sistema
+
+      - name: "Fase 6: Refinamiento iterativo"
+        run: echo "Pendiente - el ciclo de refinamiento con el LLM aún no está integrado"
+
+      - name: "Fase 7: Compose de integración"
+        run: uv run framework integracion compose salida/sistema
 
       - name: Instalar Spectral
         run: npm ci --ignore-scripts --prefix spectral
@@ -664,6 +711,57 @@ jobs:
       - name: "Decisión OPA: Gate 2 del sistema"
         if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/*.sarif') != '' }}
         run: uv run framework gates decidir --gate 2 --sistema salida/sistema --sin-grafo
+
+      # Sin «if»: con un gate rechazado, GitHub omite desde aquí y nada se levanta.
+      - name: "Fase 7: Sistema levantado e integrado"
+        working-directory: salida/sistema
+        run: |
+          set -o pipefail
+          mkdir -p ../integracion
+          docker compose up -d --build --wait --wait-timeout 600
+          docker compose ps --format 'table {{.Service}}\t{{.Status}}' | tee ../integracion/servicios.txt
+
+      - name: Crear las tablas de cada base
+        run: |
+          set -o pipefail
+          uv run framework integracion tablas salida/sistema | tee salida/integracion/tablas.txt
+
+      - name: Gateway y Keycloak (un token por servicio)
+        run: |
+          set -o pipefail
+          node scripts/probar-realm.mjs salida/sistema | tee salida/integracion/realm.txt
+
+      - name: Una base por servicio, sin acceso a las ajenas
+        run: |
+          set -o pipefail
+          node scripts/probar-aislamiento-bd.mjs salida/sistema | tee salida/integracion/aislamiento.txt
+
+      # Va al final: agota el cupo de peticiones de esta IP.
+      - name: Límite de peticiones del gateway
+        env:
+          GATEWAY_URL: https://127.0.0.1:8443/api/auth/cuenta
+        run: |
+          set -o pipefail
+          node scripts/probar-rate-limit.mjs | tee salida/integracion/limite.txt
+
+      - name: Resumen de la integración
+        if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
+        run: |
+          for archivo in salida/integracion/*.txt; do
+            {
+              echo "### $(basename "$archivo" .txt)"
+              echo '```'
+              cat "$archivo"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Estado y registros si algo falló
+        if: ${{ failure() && hashFiles('salida/sistema/docker-compose.yml') != '' }}
+        working-directory: salida/sistema
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail 40
 
       - name: "Publicar SARIF: Spectral del sistema generado"
         if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/spectral.sarif') != '' }}
@@ -679,19 +777,31 @@ jobs:
           sarif_file: salida/security/sarif/sistema/conftest.sarif
           category: conftest-sistema
 
-      # Sin la carpeta del sistema entera: su .env lleva las contraseñas generadas.
+      # Sin la carpeta del sistema entera: su .env lleva las contraseñas generadas. Los SARIF del
+      # Gate 1 (6 servicios × 6 herramientas) van solo aquí: GitHub no admite tantos en un envío.
       - name: Guardar las evidencias como artefacto
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: gate2-sistema
+          name: pipeline-fases-1-8
           path: |
+            salida/requisitos/
+            salida/arquitectura/
             salida/security/sarif/sistema/
+            salida/security/sarif/servicios/
             salida/security/conftest-sistema.txt
             salida/openapi/sistema/
-            salida/gates/sistema/
+            salida/gates/
+            salida/integracion/
             salida/sistema/docker-compose.yml
+            salida/sistema/gate1.json
+            salida/sistema/refinamiento.json
           if-no-files-found: warn
+
+      - name: Apagar el sistema
+        if: ${{ always() && hashFiles('salida/sistema/docker-compose.yml') != '' }}
+        working-directory: salida/sistema
+        run: docker compose down -v
 
   # Fases 1 a 4 con un documento del dataset (#75, #76), con el LLM real: requisitos,
   # arquitectura con el ciclo LLM ↔ OPA, los microservicios de la fase 3 y el Gate 1 sobre ellos.
