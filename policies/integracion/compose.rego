@@ -48,12 +48,62 @@ con_datos_propios(nombre) if sprintf("%s-db", [nombre]) in object.keys(input.ser
 
 red_interna(red) if input.networks[red].internal == true
 
+# La parte del usuario de "usuario[:grupo]".
+usuario(valor) := split(sprintf("%v", [valor]), ":")[0]
+
+# Lista de lo permitido: solo un UID distinto de 0. Un nombre ("postgres") lo resuelve el
+# /etc/passwd de la imagen que arranque, donde podría ser 0. Tampoco pasan "+0" (Docker lo lee como
+# 0), "" ni ${VAR}.
+uid_sin_root(valor) if regex.match(`^[1-9][0-9]*$`, usuario(valor))
+
+# Los ganchos ejecutan comandos dentro del contenedor con su propio usuario y privilegios.
+ganchos(svc) := array.concat(
+	array.concat(object.get(svc, "post_start", []), object.get(svc, "pre_stop", [])),
+	[vigilado.exec | some vigilado in object.get(svc, ["develop", "watch"], [])],
+)
+
+gancho_inseguro(gancho) if object.get(gancho, "privileged", false) != false
+
+gancho_inseguro(gancho) if {
+	"user" in object.keys(gancho)
+	not uid_sin_root(gancho.user)
+}
+
+# Imágenes que no arrancan con el sistema de archivos en solo lectura. La excepción se revisa aquí,
+# no la declara el Compose, y vale para ese repositorio exacto y esa forma de arrancarlo.
+excepcion_de_escritura(svc) := "start-dev reconstruye Quarkus al arrancar" if {
+	# Con digest: sin él, una imagen construida aquí con ese nombre ocuparía su sitio.
+	contains(svc.image, "@sha256:")
+	split(split(svc.image, "@")[0], ":")[0] == "quay.io/keycloak/keycloak"
+	primer_argumento(svc.command) == "start-dev"
+	not "entrypoint" in object.keys(svc)
+	not "build" in object.keys(svc)
+}
+
+primer_argumento(comando) := comando[0] if is_array(comando)
+
+primer_argumento(comando) := split(comando, " ")[0] if is_string(comando)
+
 # ---------- Reglas que bloquean ----------
+
+# Solo se admite "false": Compose también lee "true" como texto o desde ${VAR}.
+deny contains msg if {
+	some nombre, svc in input.services
+	object.get(svc, "privileged", false) != false
+	msg := sprintf("[%s] privileged da al contenedor acceso casi total al host", [nombre])
+}
 
 deny contains msg if {
 	some nombre, svc in input.services
-	svc.privileged == true
-	msg := sprintf("[%s] privileged: true da al contenedor acceso casi total al host", [nombre])
+	contains(svc.network_mode, "$")
+	msg := sprintf("[%s] network_mode '%s' no se puede comprobar: escríbelo sin ${VAR}", [nombre, svc.network_mode])
+}
+
+deny contains msg if {
+	some nombre, svc in input.services
+	some v in svc.volumes
+	contains(origen_volumen(v), "$")
+	msg := sprintf("[%s] el origen de un volumen usa ${VAR} y no se puede comprobar", [nombre])
 }
 
 deny contains msg if {
@@ -62,7 +112,11 @@ deny contains msg if {
 	msg := sprintf("[%s] network_mode: host elimina el aislamiento de red", [nombre])
 }
 
-rutas_prohibidas := {"/", "/etc", "/proc", "/sys", "/root", "/var/run", "/var/lib/docker"}
+# Prohibidas con todo lo que cuelga de ellas (/run y /var/run llevan el socket de Docker).
+rutas_prohibidas := {"/etc", "/proc", "/sys", "/root", "/run", "/var/run", "/var/lib/docker"}
+
+# Prohibidas solo tal cual: debajo hay carpetas de datos legítimas.
+rutas_prohibidas_exactas := {"/", "/var", "/var/", "/var/lib", "/var/lib/"}
 
 deny contains msg if {
 	some nombre, svc in input.services
@@ -72,7 +126,20 @@ deny contains msg if {
 	msg := sprintf("[%s] monta '%s' del host dentro del contenedor", [nombre, origen])
 }
 
-prohibido_el_montaje(origen) if origen in rutas_prohibidas
+# "//etc" y "/etc" son la misma ruta.
+sin_barras_repetidas(ruta) := regex.replace(ruta, `/+`, "/")
+
+prohibido_el_montaje(origen) if sin_barras_repetidas(origen) in rutas_prohibidas_exactas
+
+prohibido_el_montaje(origen) if {
+	some ruta in rutas_prohibidas
+	regex.match(sprintf(`^%s(/|$)`, [ruta]), sin_barras_repetidas(origen))
+}
+
+# "." y ".." permiten escribir una ruta prohibida de otra forma.
+prohibido_el_montaje(origen) if ".." in split(origen, "/")
+
+prohibido_el_montaje(origen) if contains(origen, "/./")
 
 prohibido_el_montaje(origen) if endswith(origen, "docker.sock")
 
@@ -137,16 +204,24 @@ capacidades_prohibidas := {"ALL", "SYS_ADMIN", "SYS_PTRACE", "SYS_MODULE", "NET_
 deny contains msg if {
 	some nombre, svc in input.services
 	some c in svc.cap_add
-	upper(c) in capacidades_prohibidas
+	capacidad_prohibida(c)
 	msg := sprintf("[%s] cap_add %s concede privilegios del kernel que no necesita", [nombre, c])
 }
 
 deny contains msg if {
 	some nombre, svc in input.services
 	some o in svc.security_opt
-	contains(o, "unconfined")
-	msg := sprintf("[%s] security_opt '%s' desactiva el aislamiento del contenedor", [nombre, o])
+	opcion_insegura(o)
+	msg := sprintf("[%s] security_opt '%s' desactiva el aislamiento del contenedor o no se puede comprobar", [nombre, o])
 }
+
+capacidad_prohibida(c) if trim_prefix(upper(c), "CAP_") in capacidades_prohibidas
+
+capacidad_prohibida(c) if contains(c, "$")
+
+opcion_insegura(o) if contains(o, "unconfined")
+
+opcion_insegura(o) if contains(o, "$")
 
 # Patrón Database per Service: un servicio solo habla con su propia base "<servicio>-db".
 deny contains msg if {
@@ -173,7 +248,58 @@ deny contains msg if {
 	msg := sprintf("[%s] comparte la red '%s' con la base '%s' de otro servicio; cada base va en una red solo con su servicio (Database per Service)", [otro, red, bd])
 }
 
+# Sin root: un proceso que escapa del contenedor con UID 0 es root en el host. El Compose no ve el
+# USER de la imagen, así que el usuario se declara en cada servicio.
+deny contains msg if {
+	some nombre, svc in input.services
+	not "user" in object.keys(svc)
+	msg := sprintf("[%s] sin 'user': no consta que corra sin root; declara un usuario sin privilegios", [nombre])
+}
+
+deny contains msg if {
+	some nombre, svc in input.services
+	"user" in object.keys(svc)
+	not uid_sin_root(svc.user)
+	msg := sprintf("[%s] user '%v' es root o no se puede comprobar", [nombre, svc.user])
+}
+
+deny contains msg if {
+	some nombre, svc in input.services
+	some gancho in ganchos(svc)
+	gancho_inseguro(gancho)
+	msg := sprintf("[%s] un gancho (post_start, pre_stop o develop.watch) corre como root o con privilegios", [nombre])
+}
+
+# Conftest solo lee este archivo: lo que llegue de otro no se revisa.
+deny contains msg if {
+	"include" in object.keys(input)
+	msg := "'include' trae servicios de otro archivo que esta política no revisa"
+}
+
+deny contains msg if {
+	some nombre, svc in input.services
+	"extends" in object.keys(svc)
+	msg := sprintf("[%s] 'extends' trae configuración de otro archivo que esta política no revisa", [nombre])
+}
+
+# Solo lectura: lo que deba escribirse va en un volumen o en un tmpfs.
+deny contains msg if {
+	some nombre, svc in input.services
+	not solo_lectura(svc)
+	not excepcion_de_escritura(svc)
+	msg := sprintf("[%s] sin 'read_only: true': un atacante podría escribir en el contenedor; usa tmpfs o volúmenes para lo que deba cambiar", [nombre])
+}
+
+solo_lectura(svc) if svc.read_only == true
+
 # ---------- Avisos (no bloquean) ----------
+
+warn contains msg if {
+	some nombre, svc in input.services
+	not solo_lectura(svc)
+	motivo := excepcion_de_escritura(svc)
+	msg := sprintf("[%s] escribe en su sistema de archivos (excepción: %s)", [nombre, motivo])
+}
 
 warn contains msg if {
 	some nombre, svc in input.services

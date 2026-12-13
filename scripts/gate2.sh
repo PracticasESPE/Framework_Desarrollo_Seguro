@@ -52,6 +52,21 @@ if [ -n "$PEDIDO" ]; then
     echo "::error::No existe ${COMPOSE[0]}: genera antes el sistema y su integración (fases 3 y 7)"
     exit 2
   fi
+  # `docker compose up` también cargaría estos archivos, y Conftest no los revisa.
+  for extra in compose.yaml compose.yml docker-compose.yaml docker-compose.override.yml \
+    docker-compose.override.yaml compose.override.yml compose.override.yaml; do
+    if [ -e "$SISTEMA/$extra" ]; then
+      echo "::error::Sobra $SISTEMA/$extra: Compose arrancaría algo distinto de lo revisado"
+      exit 2
+    fi
+  done
+  # Del .env no se muestra nada: solo se mira si cambia qué archivos carga Compose.
+  # Vale cualquier línea que no sea comentario (con «export», BOM o en minúsculas).
+  CAMBIA_ARCHIVOS='^[^#]*COMPOSE_(FILE|ENV_FILES)[[:space:]]*[=:]'
+  if grep -qsiE "$CAMBIA_ARCHIVOS" "$SISTEMA/.env"; then
+    echo "::error::$SISTEMA/.env define COMPOSE_FILE o COMPOSE_ENV_FILES: quítalo para pasar el gate"
+    exit 2
+  fi
 fi
 CONFTEST_IMG=openpolicyagent/conftest:v0.70.1
 PAUSA=${PAUSA:-15}

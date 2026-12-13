@@ -2,6 +2,8 @@ name: framework-geo
 
 # Arranque del framework: docker compose up -d --build --wait
 # El Gate 1 usa contenedores de análisis y se ejecuta desde el host.
+# Gate 2: cada servicio declara un usuario sin root y va en solo lectura (lo que se escribe, en un
+# volumen o en tmpfs). La excepción es Keycloak en start-dev (ver policies/integracion/README.md).
 
 x-framework: &framework
   image: framework-geo:local
@@ -11,6 +13,8 @@ x-framework: &framework
   # Solo lo que el motor lee, con `${X:-}`: el .env completo tiene también las contraseñas de
   # RabbitMQ, Keycloak y las bases, y el motor ejecuta código generado por el LLM en la fase 3.
   environment:
+    # Lo que npm y opencode guardan en la carpeta personal, al volumen de caché.
+    HOME: /app/.cache/home
     NEO4J_URI: bolt://neo4j:7687
     NEO4J_USER: neo4j
     NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Falta NEO4J_PASSWORD en .env}
@@ -40,7 +44,12 @@ x-framework: &framework
     TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
     TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     MAX_ITERACIONES: ${MAX_ITERACIONES:-}
-  # Sin privilegios añadidos: el motor no necesita nada del kernel que no tenga un proceso normal.
+  # Sin root ni privilegios añadidos: el motor no necesita nada del kernel que no tenga un proceso
+  # normal.
+  user: '10001:10001'
+  read_only: true
+  tmpfs:
+    - /tmp
   security_opt:
     - no-new-privileges:true
   cap_drop:
@@ -85,6 +94,11 @@ services:
   neo4j:
     image: neo4j:5.26-community@sha256:11840c0d05d796e092205eea604aec64d447e3f259fb7bde105d0adc14c8dd4f
     restart: unless-stopped
+    user: '7474'
+    read_only: true
+    # exec: Java carga desde /tmp las librerías nativas que desempaqueta.
+    tmpfs:
+      - /tmp:exec
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Falta NEO4J_PASSWORD en .env}
       NEO4J_server_memory_heap_initial__size: 512m
@@ -95,6 +109,10 @@ services:
       - '127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687'
     volumes:
       - neo4j:/data
+      # La imagen escribe su configuración al arrancar a partir de las variables de entorno. Al
+      # cambiar de versión o quitar una variable NEO4J_*, borra solo este volumen (no los datos).
+      - neo4j_conf:/var/lib/neo4j/conf
+      - neo4j_logs:/logs
     healthcheck:
       test: ['CMD-SHELL', 'wget --no-verbose --tries=1 --spider http://localhost:7474']
       interval: 10s
@@ -106,6 +124,10 @@ services:
     image: rabbitmq:4.3-management@sha256:232bd41fe23db3dc49f27eb78b978d67e0a1dfd05375a1334a2093df44fee701
     container_name: fw-rabbitmq
     restart: unless-stopped
+    user: '999'
+    read_only: true
+    tmpfs:
+      - /tmp
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Falta RABBITMQ_USER en .env}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Falta RABBITMQ_PASSWORD en .env}
@@ -125,6 +147,7 @@ services:
     image: quay.io/keycloak/keycloak:26.7.3@sha256:29be7252db0a106f1cd2ac17b9a56ff2668073da645638a38b9fc67deeb2d6c4
     container_name: fw-keycloak
     restart: unless-stopped
+    user: '1000'
     # Importa keycloak/realm-framework.json si el realm todavía no existe.
     command: ['start-dev', '--import-realm']
     healthcheck:
@@ -148,6 +171,11 @@ services:
     image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: fw-usuarios-db
     restart: unless-stopped
+    user: '70'
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     environment:
       POSTGRES_DB: usuarios
       POSTGRES_USER: usuarios
@@ -166,6 +194,11 @@ services:
   # Entorno temporal y privado del servicio de referencia.
   dast-usuarios-db:
     profiles: [dast]
+    user: '70'
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     environment:
       POSTGRES_DB: usuarios
@@ -184,6 +217,7 @@ services:
 
   dast-keycloak:
     profiles: [dast]
+    user: '1000'
     image: quay.io/keycloak/keycloak:26.7.3@sha256:29be7252db0a106f1cd2ac17b9a56ff2668073da645638a38b9fc67deeb2d6c4
     command: ['start-dev', '--import-realm']
     environment:
@@ -206,6 +240,7 @@ services:
 
   dast-usuarios:
     profiles: [dast]
+    user: '65532:65532'
     image: ${IMAGEN:-fw-usuarios:ci}
     depends_on:
       dast-usuarios-db:
@@ -239,6 +274,11 @@ services:
     profiles: [benchmark]
     image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
     container_name: fw-benchmark-pg
+    user: '999'
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     environment:
       POSTGRES_DB: benchmark
       POSTGRES_USER: benchmark
@@ -267,6 +307,8 @@ volumes:
   datos:
   cache:
   neo4j:
+  neo4j_conf:
+  neo4j_logs:
   rabbitmq_data:
   keycloak_data:
   usuarios_db_data:

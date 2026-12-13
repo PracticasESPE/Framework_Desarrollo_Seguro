@@ -9,11 +9,17 @@ script, así que pueden quedar con valor por defecto.
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
+import pytest
 import yaml
 
+from orchestrator.opa import consultar
+
 COMPOSE = Path(__file__).resolve().parent.parent / "docker-compose.yml"
+POLITICA = COMPOSE.parent / "policies" / "integracion" / "compose.rego"
+con_opa = pytest.mark.skipif(shutil.which("opa") is None, reason="OPA no está instalado")
 SECRETO_VACIO = re.compile(r"\$\{(\w*(?:PASSWORD|USER|ADMIN)\w*):-\}")
 
 
@@ -121,3 +127,15 @@ def test_las_imagenes_base_del_dockerfile_van_fijadas_por_digest():
     dockerfile = (COMPOSE.parent / "Dockerfile").read_text(encoding="utf-8")
     bases = re.findall(r"(?m)^FROM (\S+)", dockerfile)
     assert bases and all("@sha256:" in base for base in bases), bases
+
+
+@con_opa
+def test_el_compose_de_la_raiz_no_incumple_ninguna_politica():
+    """Gate 2, políticas de integración v2: se evalúa la política real, no una copia."""
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+    assert consultar("data.integracion.compose.deny", compose, POLITICA) == []
+
+
+def test_solo_keycloak_en_start_dev_escribe_en_su_sistema_de_archivos():
+    escriben = {n for n, d in _servicios().items() if d.get("read_only") is not True}
+    assert escriben == {"keycloak", "dast-keycloak"}

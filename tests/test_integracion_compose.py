@@ -10,6 +10,7 @@ import yaml
 from typer.testing import CliRunner
 
 from orchestrator.cli import app
+from orchestrator.generation.parametros import EventosServicio
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, ServicioGenerado
 from orchestrator.integration.compose import (
     IMAGEN_POSTGRES,
@@ -416,3 +417,41 @@ def test_el_env_lleva_los_secretos_del_gateway():
     assert re.fullmatch(r"[A-Za-z0-9_-]{32,}", real["GATEWAY_CLIENT_SECRET"])
     assert "GATEWAY_COOKIE_SECRET=" in ejemplo
     assert "GATEWAY_CLIENT_SECRET=" in ejemplo
+
+
+def _con_broker() -> dict:
+    pedidos = _servicio("pedidos", 3001, "pedidos_db")
+    publica = pedidos.model_copy(update={"eventos": EventosServicio(publica=True)})
+    return construir_compose([publica])["services"]
+
+
+def test_ningun_contenedor_del_sistema_corre_como_root():
+    usuarios = {nombre: servicio.get("user") for nombre, servicio in _con_broker().items()}
+
+    assert usuarios == {
+        "traefik": "65532:65532",
+        "gateway-auth": "65532:65532",
+        "keycloak": "1000",
+        "rabbitmq": "100",
+        "pedidos": "65532:65532",
+        "pedidos-db": "70",
+    }
+
+
+def test_todo_el_sistema_va_en_solo_lectura_salvo_keycloak():
+    servicios = _con_broker()
+
+    escriben = [n for n, s in servicios.items() if s.get("read_only") is not True]
+
+    assert escriben == ["keycloak"]
+    # Lo que sí se escribe va en memoria o en su volumen.
+    assert servicios["pedidos-db"]["tmpfs"] == ["/tmp", "/var/run/postgresql"]
+    assert servicios["pedidos"]["tmpfs"] == ["/tmp"]
+    assert servicios["rabbitmq"]["tmpfs"] == ["/tmp"]
+
+
+def test_sin_root_nadie_necesita_capacidades():
+    """Las bases y el broker ya no cambian de usuario al arrancar."""
+    servicios = _con_broker()
+
+    assert all(s["cap_drop"] == ["ALL"] for s in servicios.values())
