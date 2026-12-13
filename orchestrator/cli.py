@@ -585,6 +585,19 @@ def _guardar_ejecucion_del_pipeline(salida: Path, ejecucion_id: str) -> None:
     archivo.write_text(json.dumps({"ejecucion_id": ejecucion_id}), encoding="utf-8")
 
 
+def _contratos_para_el_gate(gate: int, sistema: Path, salida: Path) -> list[Path]:
+    from orchestrator.gates.integracion import contratos_del_sistema
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    if gate != 2:
+        raise typer.BadParameter("solo el Gate 2 revisa un sistema", param_hint="--sistema")
+    try:
+        return contratos_del_sistema(sistema, salida)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+
 @gates_app.command("decidir")
 def gates_decidir(
     gate: Annotated[int, typer.Option("--gate", min=1, max=3, help="Gate a decidir (1, 2 o 3).")],
@@ -620,6 +633,14 @@ def gates_decidir(
             "--salida", help="Carpeta de resultados del pipeline; por defecto la configurada."
         ),
     ] = None,
+    sistema: Annotated[
+        Path | None,
+        typer.Option(
+            "--sistema",
+            help="Gate 2: carpeta del sistema generado (la de sistema.json), en lugar del "
+            "servicio de referencia.",
+        ),
+    ] = None,
 ) -> None:
     """Pide a OPA la decisión de un gate, la muestra, la guarda y la registra en Neo4j."""
     import json
@@ -632,17 +653,23 @@ def gates_decidir(
         resumen_markdown,
     )
     from orchestrator.gates.fase4 import publicar_resumen_en_actions
+    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA
 
     config = obtener_configuracion()
     salida = carpeta_salida or config.directorio_salida
-    entrada = construir_entrada(gate, salida, sarif, compilacion_ok)
+    contratos, subcarpeta = None, Path("gates")
+    if sistema is not None:
+        contratos = _contratos_para_el_gate(gate, sistema, salida)
+        sarif = sarif or salida / SARIF_DEL_SISTEMA
+        subcarpeta = subcarpeta / "sistema"
+    entrada = construir_entrada(gate, salida, sarif, compilacion_ok, contratos=contratos)
     try:
         decision = evaluar(entrada)
     except ErrorDecision as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
 
-    destino = config.directorio_salida / "gates" / f"gate{gate}.json"
+    destino = config.directorio_salida / subcarpeta / f"gate{gate}.json"
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(
         json.dumps(
@@ -679,12 +706,16 @@ def gates_decidir(
             driver = conectar(config)
             try:
                 db = config.neo4j_database
-                ejecucion_id = ejecucion or _ejecucion_del_pipeline(config.directorio_salida)
+                ejecucion_id = ejecucion
+                # La del sistema va en una ejecución propia: en la del pipeline reemplazaría la
+                # decisión del mismo gate sobre el servicio de referencia.
+                if ejecucion_id is None and sistema is None:
+                    ejecucion_id = _ejecucion_del_pipeline(config.directorio_salida)
                 if ejecucion_id is None:
-                    ejecucion_id = crear_ejecucion(
-                        driver, documento="Decisión de gates", base_datos=db
-                    )
-                    _guardar_ejecucion_del_pipeline(config.directorio_salida, ejecucion_id)
+                    documento = "Gate 2 del sistema generado" if sistema else "Decisión de gates"
+                    ejecucion_id = crear_ejecucion(driver, documento=documento, base_datos=db)
+                    if sistema is None:
+                        _guardar_ejecucion_del_pipeline(config.directorio_salida, ejecucion_id)
                 registrar_hallazgos(
                     driver, ejecucion_id, entrada.hallazgos, fase=FASE_DEL_GATE[gate], base_datos=db
                 )

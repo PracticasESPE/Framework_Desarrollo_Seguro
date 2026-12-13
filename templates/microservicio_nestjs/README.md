@@ -139,7 +139,7 @@ referenciada aparece, por ejemplo, `lineaPedidoPorPedido LineaPedido[]`.
 | `prisma/schema.prisma` | Un modelo por entidad, con `@map` a snake_case, enums, relaciones e índices |
 | `src/dto/crear-<entidad>.dto.ts` | class-validator y `@ApiProperty` con los mismos límites |
 | `src/dto/actualizar-<entidad>.dto.ts` | Los mismos campos y límites, todos opcionales; un obligatorio no admite `null` |
-| `src/dto/<entidad>-respuesta.dto.ts` | El contrato de salida, con límite en cada propiedad (Gate 2, OWASP API4) |
+| `src/dto/<entidad>-respuesta.dto.ts` | El contrato de salida, con límite en cada propiedad (Gate 2, OWASP API4). Un campo cuyo nombre lleva `password`, `passwd`, `contrasena`, `clave`, `hash`, `secret` o `token` se guarda pero no se devuelve (OWASP API3) |
 | `src/dto/<entidad>-pagina.dto.ts` | Una página del listado: `elementos` (máximo 100), `total`, `pagina` y `tamano` |
 | `src/<entidad>.controller.ts` | Las 5 rutas de la entidad con sus decoradores de Swagger |
 | `src/<entidad>.service.ts` | El CRUD con Prisma, la traducción de errores y el punto de extensión de la lógica de negocio |

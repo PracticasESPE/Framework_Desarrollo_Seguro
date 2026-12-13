@@ -100,6 +100,29 @@ RETURN p
 y hallazgos altos, el Gate 2 se aprueba con una advertencia y el Gate 3 se rechaza por una
 inyección SQL que encuentra ZAP.
 
+## Gate 2 sobre el sistema generado
+
+```bash
+bash scripts/gate2.sh salida/sistema                                # Spectral y Conftest
+uv run framework gates decidir --gate 2 --sistema salida/sistema    # una decisión para el sistema
+```
+
+La política es la misma (`gate2.rego`). `contrato_ok` exige el contrato OpenAPI de **cada** servicio
+completo de `sistema.json`, y la decisión queda en `salida/gates/sistema/gate2.json`, sin tocar la
+del servicio de referencia. El job `gate2-sistema` del workflow regenera en cada pull request los
+6 servicios de citas médicas desde las especificaciones guardadas en `evaluation/` (sin llamar al
+LLM), escribe su Compose con la fase 7 y sube los SARIF, la salida de Conftest y los contratos
+como artefacto. No sube la carpeta del sistema entera: su `.env` tiene las contraseñas generadas.
+
+- La carpeta del sistema tiene que estar dentro del repositorio (Docker solo monta esa carpeta).
+- Los resultados son los de la **última** ejecución: el script borra los anteriores al empezar, así
+  que `decidir --sistema` se ejecuta después de `gate2.sh` sobre ese mismo sistema.
+- Para generar los contratos se ejecuta el código generado. Solo recibe las variables de entorno
+  que Node necesita (la misma lista que en la fase 3) y una `DATABASE_URL` ficticia. Se ejecuta en
+  el equipo, sin contenedor: puede leer los archivos del disco.
+- Con Neo4j, la decisión del sistema va en una ejecución propia («Gate 2 del sistema generado») y no
+  reemplaza la del servicio de referencia.
+
 ## Gate 1 sobre los servicios generados
 
 El código que generan la plantilla y el LLM pasa por el mismo análisis estático que el servicio
