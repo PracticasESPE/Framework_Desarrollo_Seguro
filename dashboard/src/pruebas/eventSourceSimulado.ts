@@ -60,6 +60,9 @@ export function evento(campos: Partial<EventoEjecucion> & Pick<EventoEjecucion, 
     arquitectura: null,
     servicios: null,
     gate1: null,
+    priorizacion: null,
+    integracion: null,
+    gate2: null,
     ...campos,
   } satisfies EventoEjecucion
 }

@@ -153,8 +153,8 @@ def test_sin_la_fase_1_no_se_puede_proponer_la_arquitectura(entorno):
     assert entorno["estado"]["llm"].prompts == []
 
 
-@pytest.mark.parametrize("fase", [0, 5, "2", None])
-def test_solo_existen_las_fases_1_a_4_en_el_motor(entorno, fase):
+@pytest.mark.parametrize("fase", [0, 6, 9, "2", None])
+def test_las_fases_que_el_motor_no_ejecuta_se_rechazan(entorno, fase):
     cuerpo = {"documento": entorno["documento"].id, "fase": fase}
     assert entorno["cliente"].post("/ejecuciones", json=cuerpo).status_code == 422
 

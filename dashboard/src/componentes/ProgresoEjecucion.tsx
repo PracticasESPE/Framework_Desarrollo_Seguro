@@ -43,6 +43,35 @@ const TEXTOS_FASE4 = {
   reintento: 'volver a pasar el Gate 1',
 }
 
+const TEXTOS_FASE5 = {
+  titulo: 'Progreso de la priorización',
+  intro: 'Fase 5 con %: se identifican y ordenan los hallazgos de los servicios generados.',
+  reintento: 'volver a priorizar',
+}
+
+const TEXTOS_FASE7 = {
+  titulo: 'Progreso de la integración',
+  intro: 'Fase 7 con %: se escriben el Docker Compose, las rutas del gateway y el realm.',
+  reintento: 'volver a integrar',
+}
+
+const TEXTOS_FASE8 = {
+  titulo: 'Progreso del Gate 2',
+  intro:
+    'Fase 8 con %: contrato OpenAPI de cada servicio, Spectral, Conftest sobre el Compose y la decisión de OPA. No usa el LLM; tarda varios minutos.',
+  reintento: 'volver a pasar el Gate 2',
+}
+
+const TEXTOS = new Map([
+  [1, TEXTOS_FASE1],
+  [2, TEXTOS_FASE2],
+  [3, TEXTOS_FASE3],
+  [4, TEXTOS_FASE4],
+  [5, TEXTOS_FASE5],
+  [7, TEXTOS_FASE7],
+  [8, TEXTOS_FASE8],
+])
+
 export function ProgresoEjecucion({
   fase = 1,
   nombreDocumento,
@@ -50,14 +79,7 @@ export function ProgresoEjecucion({
   conexion,
   onCancelar,
 }: Props) {
-  const textos =
-    fase === 4
-      ? TEXTOS_FASE4
-      : fase === 3
-        ? TEXTOS_FASE3
-        : fase === 2
-          ? TEXTOS_FASE2
-          : TEXTOS_FASE1
+  const textos = TEXTOS.get(fase) ?? TEXTOS_FASE1
   const [antes, despues] = textos.intro.split('%')
   const idTitulo = useId()
   const idRegistro = useId()

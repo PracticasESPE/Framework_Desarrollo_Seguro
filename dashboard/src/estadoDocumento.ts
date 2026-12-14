@@ -1,4 +1,4 @@
-import type { EstadoDocumento, EstadoFaseDocumento } from './api'
+import type { EstadoDocumento, EstadoFaseDocumento, FaseDelDocumento } from './api'
 import type { EstadoFase } from './progreso'
 
 /** La fase que sigue para el documento: lo que la persona tiene pendiente. */
@@ -19,36 +19,70 @@ export function resumenDeEstado(estado: EstadoDocumento | null | undefined): {
     }
   }
   const pendiente = estado.fases.find((f) => f.estado === 'pendiente')
-  if (pendiente) {
-    if (pendiente.fase === 1) return { texto: 'Sin procesar', clase: '' }
-    // El siguiente paso no es un problema: solo lo que salió mal o quedó a medias se destaca.
-    if (pendiente.fase === 4) return { texto: 'Falta el Gate 1', clase: '' }
-    return { texto: `Falta la fase ${pendiente.fase}`, clase: '' }
+  const conHallazgos = estado.fases.findLast((f) => f.estado === 'con_hallazgos')
+  // Los hallazgos de un gate se destacan mientras sea lo último que se hizo o ya no falte nada.
+  const ultima = estado.fases.findLast((f) => HECHAS.includes(f.estado))
+  if (conHallazgos && (conHallazgos === ultima || !pendiente)) {
+    return { texto: textoDelGate(estado, conHallazgos), clase: 'estado--aviso' }
   }
-  const conHallazgos = estado.fases.find((f) => f.estado === 'con_hallazgos')
-  if (conHallazgos) {
-    const gate1 = estado.gate1
-    return {
-      texto: gate1
-        ? `Gate 1: ${gate1.aprobados} de ${gate1.servicios.length} aprobados`
-        : `Gate 1: ${conHallazgos.detalle ?? 'con hallazgos'}`,
-      clase: 'estado--aviso',
-    }
-  }
+  if (pendiente) return { texto: textoPendiente(pendiente.fase), clase: '' }
   return { texto: `Las ${estado.fases.length} fases hechas`, clase: 'estado--ok' }
+}
+
+function textoDelGate(estado: EstadoDocumento, fase: FaseDelDocumento): string {
+  const gate1 = fase.fase === 4 ? estado.gate1 : null
+  if (gate1) return `Gate 1: ${gate1.aprobados} de ${gate1.servicios.length} aprobados`
+  return `${NOMBRE_DEL_GATE.get(fase.fase) ?? fase.nombre}: ${fase.detalle ?? 'con hallazgos'}`
+}
+
+const NOMBRE_DEL_GATE = new Map<number, string>([
+  [4, 'Gate 1'],
+  [8, 'Gate 2'],
+])
+
+/** El siguiente paso no es un problema: solo lo que salió mal o quedó a medias se destaca. */
+function textoPendiente(fase: number): string {
+  if (fase === 1) return 'Sin procesar'
+  if (fase === 4) return 'Falta el Gate 1'
+  if (fase === 8) return 'Falta el Gate 2'
+  return `Falta la fase ${fase}`
 }
 
 function faseDe(estado: EstadoDocumento, numero: number) {
   return estado.fases.find((f) => f.fase === numero)
 }
 
-/** Si la fase dejó algo que mostrar: las fases 3 y 4 lo traen en el estado; las 1 y 2, del disco. */
+/** Qué parte del estado trae el resultado de cada fase; las 1 y 2 se leen aparte del disco. */
+const DEL_ESTADO = new Map<number, (estado: EstadoDocumento) => unknown>([
+  [3, (estado) => estado.servicios],
+  [4, (estado) => estado.gate1],
+  [5, (estado) => estado.priorizacion],
+  [7, (estado) => estado.integracion],
+  [8, (estado) => estado.gate2],
+])
+
+/** Si la fase dejó algo que mostrar. */
 export function tieneDetalle(fase: number, estado: EstadoDocumento): boolean {
   const de = faseDe(estado, fase)
   if (!de || de.estado === 'pendiente') return false
-  if (fase === 3) return estado.servicios !== null
-  if (fase === 4) return estado.gate1 !== null
-  return true
+  const resultado = DEL_ESTADO.get(fase)
+  return resultado === undefined || resultado(estado) != null
+}
+
+/** La fase que hay que terminar antes; las que no están aquí no esperan a ninguna. */
+const REQUIERE = new Map<number, number>([
+  [2, 1],
+  [3, 2],
+  [4, 3],
+  [5, 4],
+  [7, 3],
+  [8, 7],
+])
+
+/** Qué fase falta para poder lanzar esta; null si ya se puede. */
+export function faseQueFalta(numero: number, estado: EstadoDocumento): number | null {
+  const previa = REQUIERE.get(numero)
+  return previa === undefined || faseHecha(estado, previa) ? null : previa
 }
 
 const HECHAS: EstadoFaseDocumento[] = ['completada', 'incompleta', 'con_hallazgos']

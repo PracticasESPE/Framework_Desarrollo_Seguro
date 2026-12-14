@@ -6,6 +6,9 @@ import {
   type EstadoEjecucion,
   type EventoEjecucion,
   type ResultadoGate1,
+  type ResultadoGate2,
+  type ResultadoPriorizacion,
+  type ResultadoSistemaIntegrado,
   type ResumenFase1,
   type ResumenFase2,
   type ResumenFase3,
@@ -57,6 +60,18 @@ export function gate1De(eventos: EventoEjecucion[]): ResultadoGate1 | null {
   return eventos.findLast((evento) => evento.gate1 !== null)?.gate1 ?? null
 }
 
+export function priorizacionDe(eventos: EventoEjecucion[]): ResultadoPriorizacion | null {
+  return eventos.findLast((evento) => evento.priorizacion != null)?.priorizacion ?? null
+}
+
+export function integracionDe(eventos: EventoEjecucion[]): ResultadoSistemaIntegrado | null {
+  return eventos.findLast((evento) => evento.integracion != null)?.integracion ?? null
+}
+
+export function gate2De(eventos: EventoEjecucion[]): ResultadoGate2 | null {
+  return eventos.findLast((evento) => evento.gate2 != null)?.gate2 ?? null
+}
+
 export function finDe(eventos: EventoEjecucion[]): EventoEjecucion | null {
   return eventos.find((evento) => evento.tipo === 'fin') ?? null
 }
@@ -66,7 +81,7 @@ export interface EjecucionSeguida {
   id: string
   documento: string
   nombreDocumento: string
-  /** Fase que ejecuta (1 a 4). */
+  /** Fase que ejecuta. */
   fase: number
 }
 

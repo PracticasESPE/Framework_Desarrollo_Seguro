@@ -7,8 +7,11 @@ import {
 } from '../api'
 import { ArquitecturaPropuesta } from './ArquitecturaPropuesta'
 import { Gate1Servicios } from './Gate1Servicios'
+import { Gate2Sistema } from './Gate2Sistema'
+import { Priorizacion } from './Priorizacion'
 import { RequisitosIdentificados } from './RequisitosIdentificados'
 import { ServiciosGenerados } from './ServiciosGenerados'
+import { SistemaIntegrado } from './SistemaIntegrado'
 
 interface Props {
   documento: DocumentoCargado
@@ -39,6 +42,16 @@ export function DetalleFase({ documento, fase, estado }: Props) {
       return estado.servicios ? <ServiciosGenerados resumen={estado.servicios} incrustado /> : null
     case 4:
       return estado.gate1 ? <Gate1Servicios resultado={estado.gate1} incrustado /> : null
+    case 5:
+      return estado.priorizacion ? (
+        <Priorizacion resultado={estado.priorizacion} incrustado />
+      ) : null
+    case 7:
+      return estado.integracion ? (
+        <SistemaIntegrado resultado={estado.integracion} incrustado />
+      ) : null
+    case 8:
+      return estado.gate2 ? <Gate2Sistema resultado={estado.gate2} incrustado /> : null
     default:
       return null
   }

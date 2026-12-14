@@ -198,8 +198,8 @@ def test_cancelar_detiene_el_gate_1(entorno, monkeypatch):
     assert not any(e["tipo"] == "resultado" for e in lista)
 
 
-@pytest.mark.parametrize("fase", [0, 5])
-def test_solo_hay_fases_1_a_4(entorno, fase):
+@pytest.mark.parametrize("fase", [0, 6, 9])
+def test_el_motor_no_lanza_fases_que_no_tiene(entorno, fase):
     respuesta = entorno["cliente"].post(
         "/ejecuciones", json={"documento": entorno["documento"].id, "fase": fase}
     )

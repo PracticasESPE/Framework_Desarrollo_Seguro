@@ -3,10 +3,10 @@
 Cada ejecución corre en un hilo aparte y publica eventos que la API envía al dashboard con
 Server-Sent Events (`GET /ejecuciones/{id}/eventos`). El estado de una ejecución y el de cada fase
 se calculan a partir de esos mismos eventos, así que la API y el dashboard nunca discrepan. Por
-ahora el motor ejecuta la fase 1 (adquisición de requisitos), la fase 2 (propuesta arquitectónica)
-y la fase 3 (generación de los microservicios); las demás fases se sumarán cuando existan en el
-motor. Las fases 2 y 3 no arrancan solas: el usuario revisa el resultado de la anterior y las
-lanza con una petición aparte, porque gastan llamadas al LLM.
+ahora el motor ejecuta las fases 1 (requisitos), 2 (arquitectura), 3 (microservicios) y 4 (Gate 1),
+y con orchestrator/trabajos_fases_5_8.py la 5 (priorizar), la 7 (integración) y la 8 (Gate 2); las
+demás se sumarán cuando existan en el motor. Ninguna arranca sola: el usuario revisa el resultado
+de la anterior y lanza la siguiente con una petición aparte.
 
 Los eventos se guardan en memoria con un número correlativo. Si el navegador pierde la conexión,
 EventSource se reconecta enviando `Last-Event-ID` y recibe solo lo que le faltaba.
@@ -52,6 +52,11 @@ from orchestrator.generation.sistema import ResultadoSistema
 from orchestrator.generation.sistema import mensaje_breve as motivo_breve
 from orchestrator.ingest.requisito import ModeloRequisitos, Requisito
 from orchestrator.llm import ErrorLLM, ProveedorEnCadena, ProveedorLLM, describir_uso
+from orchestrator.resultados_fases import (
+    ResultadoGate2,
+    ResultadoPriorizacion,
+    ResultadoSistemaIntegrado,
+)
 
 log = logging.getLogger(__name__)
 
@@ -173,6 +178,9 @@ class Evento(BaseModel):
     arquitectura: ResumenFase2 | None = None
     servicios: ResultadoSistema | None = None
     gate1: ResultadoGate1 | None = None
+    priorizacion: ResultadoPriorizacion | None = None
+    integracion: ResultadoSistemaIntegrado | None = None
+    gate2: ResultadoGate2 | None = None
 
 
 class EstadoEjecucion(BaseModel):
@@ -205,7 +213,7 @@ class FaseEjecucion(BaseModel):
 
 
 class DetalleEjecucion(EstadoEjecucion):
-    """Estado completo: el de cada fase del pipeline y el resultado de la fase 1, la 2 o la 3."""
+    """Estado completo: el de cada fase del pipeline y el resultado de la que se lanzó."""
 
     fases: list[FaseEjecucion]
     eventos: int = Field(description="Eventos publicados; el flujo SSE los reenvía todos")
@@ -213,6 +221,9 @@ class DetalleEjecucion(EstadoEjecucion):
     arquitectura: ResumenFase2 | None = None
     servicios: ResultadoSistema | None = None
     gate1: ResultadoGate1 | None = None
+    priorizacion: ResultadoPriorizacion | None = None
+    integracion: ResultadoSistemaIntegrado | None = None
+    gate2: ResultadoGate2 | None = None
 
 
 class EjecucionEnCurso(Exception):
@@ -329,6 +340,9 @@ class Ejecucion:
         arquitectura = next((e.arquitectura for e in reversed(eventos) if e.arquitectura), None)
         servicios = next((e.servicios for e in reversed(eventos) if e.servicios), None)
         gate1 = next((e.gate1 for e in reversed(eventos) if e.gate1), None)
+        priorizacion = next((e.priorizacion for e in reversed(eventos) if e.priorizacion), None)
+        integracion = next((e.integracion for e in reversed(eventos) if e.integracion), None)
+        gate2 = next((e.gate2 for e in reversed(eventos) if e.gate2), None)
         return DetalleEjecucion(
             **self.resumen().model_dump(),
             fases=estado_de_fases(eventos),
@@ -337,6 +351,9 @@ class Ejecucion:
             arquitectura=arquitectura,
             servicios=servicios,
             gate1=gate1,
+            priorizacion=priorizacion,
+            integracion=integracion,
+            gate2=gate2,
         )
 
 

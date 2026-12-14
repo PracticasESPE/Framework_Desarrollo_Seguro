@@ -28,6 +28,20 @@ motor (`orchestrator/api.py`).
   hallazgo, de más a menos grave. Queda guardado en `gate1.json`, junto a los servicios que
   analizó: se vuelve a ver con «Ver los hallazgos», y si se generan de nuevo los servicios, el Gate
   1 anterior deja de valer.
+- **Fases 5, 7 y 8.** Ninguna usa el LLM y cada una espera a la que necesita:
+  - **5, priorizar** (tras el Gate 1): ordena por severidad lo que encontró el Gate 1 y lo que la
+    fase 3 dejó sin implementar, con su CWE. Muestra los 20 más urgentes; todos quedan en
+    `refinamiento.json`.
+  - **7, integración** (tras la fase 3): escribe el Docker Compose, las rutas del gateway y el realm
+    junto a los servicios y dice cómo levantarlos. El panel no los levanta, y el contenido del
+    `.env` no llega al navegador.
+  - **8, Gate 2** (tras la 7): contratos OpenAPI, Spectral, Conftest y la decisión de OPA. Ejecuta
+    el código generado en el equipo, sin sus secretos, y necesita Docker, Node y Spectral
+    (`npm ci --ignore-scripts --prefix spectral`). Tiene un plazo de 30 minutos, y antes de instalar
+    nada comprueba las dependencias contra la lista permitida.
+
+  Repetir una fase deja pendientes las que dependen de ella. La fase 6 (refinar) todavía no se
+  lanza desde el dashboard.
 - **Fases del pipeline.** Las 11 fases que publica el motor en `/fases`, con los gates resaltados.
 - **Estado del motor.** Versión de la API, o aviso si no está levantada.
 
@@ -97,8 +111,8 @@ ignora. El motor guarda las últimas 20 ejecuciones **en memoria**: si se reinic
 sesión se pierde y los resultados siguen en `salida/`.
 
 Cada evento lleva un número correlativo. Si se corta la conexión, EventSource se reconecta solo
-con `Last-Event-ID` y el motor le reenvía lo que faltaba. Las fases 4 a 11 aparecen pendientes
-hasta que existan en el motor.
+con `Last-Event-ID` y el motor le reenvía lo que faltaba. Las fases que el motor no tiene aparecen
+pendientes hasta que existan.
 
 ## Versión 3: fase 3, los microservicios
 
@@ -161,8 +175,8 @@ tiene tres páginas, y la dirección dice cuál se ve (enrutado con `#`, porque 
 
 - **Cada documento, su propia pista.** El estado de cada fase sale de
   `GET /documentos/{id}/estado`. Mientras una fase corre, o si falla o se cancela, manda lo que
-  llega en vivo; al terminar bien, manda el disco (la fase 3 puede quedar incompleta). Las fases 5
-  a 11 aparecen como «Aún no disponible»: todavía no se lanzan desde el dashboard.
+  llega en vivo; al terminar bien, manda el disco (la fase 3 puede quedar incompleta). La fase 6 y
+  las 9 a 11 aparecen como «Aún no disponible»: todavía no se lanzan desde el dashboard.
 - **Un documento a la vez.** El motor procesa una ejecución a la vez. Si está ocupado con otro
   documento, la página lo avisa con un enlace a ese documento y no ofrece lanzar nada.
 - **Una fase solo se lanza si la anterior terminó.** Si no, el panel dice cuál falta y enlaza a

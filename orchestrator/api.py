@@ -10,7 +10,7 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, NoReturn
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -81,6 +81,7 @@ from orchestrator.ejecuciones import (
     RegistrarDecisiones,
     RegistrarEnNeo4j,
     ResumenFase2,
+    Trabajo,
     contexto_graphrag_en_neo4j,
     nombre_arquitectura,
     nombre_modelo_requisitos,
@@ -94,11 +95,26 @@ from orchestrator.ejecuciones import (
     ultima_fase3,
 )
 from orchestrator.fases import FASES, Fase
-from orchestrator.gates.ejecucion import gate1_disponible
+from orchestrator.gates.ejecucion import gate1_disponible, gate2_disponible
 from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
 from orchestrator.llm import ProveedorLLM, crear_proveedor
+from orchestrator.resultados_fases import (
+    ResultadoGate2,
+    ResultadoPriorizacion,
+    ResultadoSistemaIntegrado,
+)
+from orchestrator.trabajos_fases_5_8 import (
+    gate1_vigente,
+    gate2_guardado,
+    integracion_guardada,
+    priorizacion_guardada,
+    sin_servicios_completos,
+    trabajo_fase5,
+    trabajo_fase7,
+    trabajo_fase8,
+)
 
 DASHBOARD = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
 
@@ -234,10 +250,20 @@ def gate1_disponible_aqui() -> bool:
     return gate1_disponible()
 
 
+def gate2_disponible_aqui() -> bool:
+    return gate2_disponible()
+
+
 @motor.get("/fases", tags=["motor"], summary="Las 11 fases del pipeline")
-def listar_fases(gate1: Annotated[bool, Depends(gate1_disponible_aqui)]) -> list[Fase]:
+def listar_fases(
+    gate1: Annotated[bool, Depends(gate1_disponible_aqui)],
+    gate2: Annotated[bool, Depends(gate2_disponible_aqui)],
+) -> list[Fase]:
+    aqui = {4: gate1, 8: gate2}
     return [
-        fase.model_copy(update={"disponible_aqui": gate1}) if fase.numero == 4 else fase
+        fase.model_copy(update={"disponible_aqui": aqui[fase.numero]})
+        if fase.numero in aqui
+        else fase
         for fase in FASES
     ]
 
@@ -400,8 +426,12 @@ def fabrica_contexto() -> CrearContexto | None:
     return contexto_graphrag_en_neo4j
 
 
+# Las fases que se lanzan desde la API. La 6 (refinar) aún no está en el motor.
+FaseEjecutable = Literal[1, 2, 3, 4, 5, 7, 8]
+
+
 class FaseDelDocumento(BaseModel):
-    fase: Literal[1, 2, 3, 4]
+    fase: FaseEjecutable
     nombre: str
     estado: Literal["completada", "incompleta", "con_hallazgos", "en_curso", "pendiente"]
     detalle: str | None = Field(default=None, description="Qué dejó la fase, p. ej. «4 de 6»")
@@ -416,6 +446,9 @@ class EstadoDocumento(BaseModel):
     gate1: ResultadoGate1 | None = Field(
         default=None, description="Resultado del último Gate 1 sobre esos servicios, si se pasó"
     )
+    priorizacion: ResultadoPriorizacion | None = None
+    integracion: ResultadoSistemaIntegrado | None = None
+    gate2: ResultadoGate2 | None = None
 
 
 class SolicitudRenombrar(BaseModel):
@@ -514,14 +547,79 @@ def ver_estado_del_documento(
                 con_hallazgos=gate1.aprobados < len(gate1.servicios),
             )
         )
-    return EstadoDocumento(documento=id_documento, fases=fases, servicios=servicios, gate1=gate1)
+    posteriores = _resultados_posteriores(destino_servicios, id_documento)
+    fases += _fases_posteriores(posteriores, en_curso)
+    return EstadoDocumento(
+        documento=id_documento,
+        fases=fases,
+        servicios=servicios,
+        gate1=gate1,
+        **posteriores,
+    )
 
 
-NOMBRES_FASES = {1: "Requisitos", 2: "Arquitectura", 3: "Microservicios", 4: "Gate 1"}
+NOMBRES_FASES = {
+    1: "Requisitos",
+    2: "Arquitectura",
+    3: "Microservicios",
+    4: "Gate 1",
+    5: "Priorizar",
+    7: "Integración",
+    8: "Gate 2",
+}
+
+
+def _resultados_posteriores(carpeta: Path, id_documento: str) -> dict[str, Any]:
+    """Lo que dejaron las fases 5, 7 y 8 sobre la última generación, si sigue vigente."""
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        return {"priorizacion": None, "integracion": None, "gate2": None}
+    return {
+        "priorizacion": priorizacion_guardada(ultima),
+        "integracion": integracion_guardada(ultima),
+        "gate2": gate2_guardado(ultima),
+    }
+
+
+def _fases_posteriores(
+    resultados: dict[str, Any], en_curso: set[int | None]
+) -> list[FaseDelDocumento]:
+    priorizacion = resultados["priorizacion"]
+    integracion = resultados["integracion"]
+    gate2 = resultados["gate2"]
+    decision = None if gate2 is None else ("Aprobado" if gate2.aprobado else "Rechazado")
+    return [
+        _fase_del_documento(
+            5,
+            NOMBRES_FASES[5],
+            en_curso,
+            None if priorizacion is None else f"{priorizacion.total} hallazgos",
+        ),
+        _fase_del_documento(
+            7,
+            NOMBRES_FASES[7],
+            en_curso,
+            None if integracion is None else _detalle_integracion(integracion),
+        ),
+        _fase_del_documento(
+            8,
+            NOMBRES_FASES[8],
+            en_curso,
+            decision,
+            con_hallazgos=gate2 is not None and not gate2.aprobado,
+        ),
+    ]
+
+
+def _detalle_integracion(integracion: ResultadoSistemaIntegrado) -> str:
+    dentro = len(integracion.rutas)
+    if not integracion.omitidos:
+        return f"{dentro} servicios"
+    return f"{dentro} de {dentro + len(integracion.omitidos)} servicios"
 
 
 def _fase_del_documento(
-    fase: Literal[1, 2, 3, 4],
+    fase: FaseEjecutable,
     nombre: str,
     en_curso: set[int | None],
     detalle: str | None,
@@ -563,7 +661,7 @@ def _detalle_fase2(carpeta: Path, id_documento: str) -> str | None:
 def _gate1_guardado(carpeta: Path, id_documento: str) -> ResultadoGate1 | None:
     """El Gate 1 de la última generación: si se generó otra vez, el anterior ya no vale."""
     ultima = ultima_fase3(carpeta, id_documento)
-    if ultima is None:
+    if ultima is None or not gate1_vigente(ultima):
         return None
     try:
         return ResultadoGate1.model_validate_json((ultima / ARCHIVO_GATE1).read_bytes())
@@ -598,13 +696,16 @@ class SolicitudEjecucion(BaseModel):
     )
 
     documento: str = Field(pattern=ID_DOCUMENTO, description="Id de un documento cargado")
-    fase: Literal[1, 2, 3, 4] = Field(
+    fase: FaseEjecutable = Field(
         default=1,
         description="1: adquisición de requisitos. 2: propuesta arquitectónica, que parte del "
         "modelo de requisitos que dejó la fase 1 y gasta llamadas al LLM. 3: generación de los "
         "microservicios, que parte de la arquitectura aprobada en la fase 2 y gasta llamadas "
         "al LLM. 4: Security Gate 1 (análisis estático) sobre los servicios de la fase 3; no usa "
-        "el LLM pero necesita Docker y tarda unos 2 minutos por servicio",
+        "el LLM pero necesita Docker y tarda unos 2 minutos por servicio. 5: ordena los hallazgos "
+        "del Gate 1 y lo que la fase 3 dejó pendiente. 7: escribe el Compose, las rutas y el realm "
+        "del sistema generado. 8: Security Gate 2 sobre ese sistema; necesita Docker, Node y "
+        "Spectral. Las tres van sin LLM",
     )
     reanudar: bool = Field(
         default=False,
@@ -613,16 +714,47 @@ class SolicitudEjecucion(BaseModel):
     )
 
 
+def _trabajo_posterior(
+    fase: int, documento: DocumentoCargado, carpeta: Path, gate2: bool
+) -> Trabajo:
+    """El trabajo de la fase 5, 7 u 8, o 409 con lo que falta para lanzarla."""
+    if fase == 8 and not gate2:
+        _rechazar(
+            "A este motor le falta Docker, Node, Spectral o los scripts del repositorio (el del "
+            "contenedor no los trae): pásalo desde tu equipo con el motor local. Spectral se "
+            "instala con «npm ci --ignore-scripts --prefix spectral»"
+        )
+    ultima = ultima_fase3(carpeta, documento.id)
+    if ultima is None:
+        _rechazar("Falta la fase 3: genera los microservicios antes")
+    if fase == 5:
+        if not gate1_vigente(ultima):
+            _rechazar("Falta la fase 4: pasa el Gate 1 antes de priorizar sus hallazgos")
+        return trabajo_fase5(documento, carpeta)
+    if fase == 7:
+        if sin_servicios_completos(ultima):
+            _rechazar("Ningún servicio está completo: reanuda la fase 3 antes de integrar")
+        return trabajo_fase7(documento, carpeta)
+    if integracion_guardada(ultima) is None:
+        _rechazar("Falta la fase 7: integra el sistema antes de pasar el Gate 2")
+    return trabajo_fase8(documento, carpeta)
+
+
+def _rechazar(motivo: str) -> NoReturn:
+    raise HTTPException(status_code=409, detail=motivo)
+
+
 @motor.post(
     "/ejecuciones",
     tags=["ejecuciones"],
     status_code=201,
-    summary="Lanzar la fase 1, la 2 o la 3 con un documento cargado",
+    summary="Lanzar una fase del pipeline con un documento cargado",
     responses={
         404: respuesta_de_error("No existe el documento"),
         409: respuesta_de_error(
-            "Ya hay una ejecución en curso (el motor procesa un documento a la vez) o falta la "
-            "fase anterior: la 2 parte de los requisitos de la 1 y la 3 de la arquitectura de la 2"
+            "Ya hay una ejecución en curso (el motor procesa un documento a la vez), falta la "
+            "fase de la que parte la pedida (2→1, 3→2, 4→3, 5→4, 7→3, 8→7) o a este motor le "
+            "faltan sus herramientas (4 y 8)"
         ),
     },
 )
@@ -639,6 +771,7 @@ def iniciar_ejecucion(
     registrar_arquitectura: Annotated[RegistrarDecisiones | None, Depends(registrador_decisiones)],
     crear_contexto: Annotated[CrearContexto | None, Depends(fabrica_contexto)],
     gate1: Annotated[bool, Depends(gate1_disponible_aqui)],
+    gate2: Annotated[bool, Depends(gate2_disponible_aqui)],
 ) -> EstadoEjecucion:
     """Lanza la ejecución en segundo plano y responde enseguida.
 
@@ -665,7 +798,9 @@ def iniciar_ejecucion(
         )
     if solicitud.reanudar and solicitud.fase != 3:
         raise HTTPException(status_code=422, detail="«reanudar» solo vale para la fase 3")
-    if solicitud.fase == 4:
+    if solicitud.fase in (5, 7, 8):
+        trabajo = _trabajo_posterior(solicitud.fase, documento, destino_servicios, gate2)
+    elif solicitud.fase == 4:
         if not gate1:
             raise HTTPException(
                 status_code=409,

@@ -1,4 +1,6 @@
-# **Guía del dashboard: fases 1 a 4 del framework**
+# **Guía del dashboard: fases 1 a 5, 7 y 8 del framework**
+
+> **Novedad (13/12):** el dashboard lanza también las fases 5 (priorizar), 7 (integración) y 8 (Security Gate 2). Se explican en la sección «6 bis». La 6 (refinar) sigue «Aún no disponible».
 
 > Estado (29/11): el dashboard hace las fases 1 a 4 de principio a fin: requisitos, arquitectura, microservicios y Security Gate 1. Desde el 02/12 cada documento tiene **su propia página**, con una pista horizontal de fases y el detalle completo de la fase elegida; el inicio muestra los 3 documentos recientes y «Ver todos los documentos» lleva a la lista completa. Esta guía solo cubre el dashboard: la terminal aparece únicamente para instalar, comprobar y apagar (Partes 0, 1 y 3). La guía anterior, con los comandos del CLI, sigue en el historial de git. **Novedad (30/11):** la instalación prepara también las herramientas del Gate 1 (imágenes de Docker, base de datos de Trivy y ESLint), porque descargarlas durante la demo dejaba el Gate 1 «en 0 %» más de 20 minutos.
 
@@ -246,10 +248,10 @@ Abre http://127.0.0.1:8000. Arriba están el nombre del framework, las secciones
 | Página                        | Qué hay                                                                                                                                                                                |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Inicio**                    | La **carga del documento**; debajo, **Documentos recientes** (los 3 últimos, con la fase en la que va cada uno) y el botón **«Ver todos los documentos»**. A la derecha, **Actividad del motor** (qué está procesando ahora) y **Cómo avanza un documento** (las 11 fases, como referencia) |
-| **Documentos**                | Todos los documentos cargados, con su avance en las fases 1 a 4 y lo que le falta a cada uno                                                                                           |
+| **Documentos**                | Todos los documentos cargados, con su avance en las fases 1 a 5, 7 y 8 y lo que le falta a cada uno                                                                                           |
 | **La página de un documento** | Se abre con un clic en su nombre. Arriba, la **pista de fases**: las 11 fases en una fila, cada una con su estado (**Pendiente, En curso, Hecha, Incompleta, Con hallazgos, Fallida o Cancelada**). Los Security Gates (4, 8 y 11) tienen la marca cuadrada. Debajo, el **panel de la fase elegida**: qué hace, el botón para lanzarla, su progreso y lo que dejó |
 
-> 💬 «Cada documento lleva su propio recorrido: la pista de un documento no se mezcla con la de otro. Hoy el dashboard lanza las fases 1 a 4; de la 5 a la 11 la pista dice "Aún no disponible" porque son lo que viene en el sprint 5: refinar a partir de los hallazgos del Gate 1, integrar los servicios, y los gates 2 y 3.»
+> 💬 «Cada documento lleva su propio recorrido: la pista de un documento no se mezcla con la de otro. Hoy el dashboard lanza las fases 1 a 5, 7 y 8. La 6 (refinar) y de la 9 a la 11 dicen "Aún no disponible".»
 
 La fase elegida queda en la dirección de la página (`#/documentos/<id>/fase/2`): al recargar o compartir el enlace se abre la misma fase.
 
@@ -519,9 +521,25 @@ Queda guardado junto a los servicios que analizó. Si se generan de nuevo los se
 
 Trivy config se comprobó aparte: analiza el `Dockerfile` de cada servicio y, sin hallazgos, devuelve 0 configuraciones erróneas (no es un resultado vacío por un fallo).
 
+### **6 bis. Fases 5, 7 y 8: priorizar, integrar y el Security Gate 2**
+
+Ninguna usa el LLM. En la pista, cada una espera a la que necesita: la 5 a la 4, la 7 a la 3 y la 8 a la 7.
+
+| Fase | Botón | Qué deja | Qué necesita |
+| ---- | ----- | -------- | ------------ |
+| 5 | **«Priorizar los hallazgos»** | «Hallazgos por urgencia»: los 20 primeros con severidad, CWE, archivo y línea; todos en `refinamiento.json` | Nada más: segundos |
+| 7 | **«Integrar el sistema»** | «Sistema integrado»: por dónde se entra a cada servicio y las órdenes para levantarlo | Nada más: segundos |
+| 8 | **«Pasar el Gate 2»** | «Gate 2: contratos e integración»: la decisión de OPA, lo que bloquea y cada criterio | Docker en marcha, Node y Spectral (`npm ci --ignore-scripts --prefix spectral`) |
+
+**El panel no levanta el sistema.** La fase 7 solo escribe archivos. Las contraseñas quedan en el `.env` de la carpeta de los servicios, que el dashboard no muestra ni deja descargar.
+
+**La fase 8 ejecuta el código generado en tu equipo** (instala, compila y arranca cada servicio para obtener su contrato), sin pasarle tus claves. Si una comprobación no termina, la fase queda «Fallida» y no se pide la decisión. Tiene un plazo de 30 minutos; al cancelar o vencer el plazo se detienen también los programas que lanzó.
+
+Repetir una fase deja pendientes las que dependen de ella.
+
 ### **7. La página de cada documento: estado, detalle y seguir donde quedó (6 minutos) · Abner**
 
-En **Documentos** (o con **«Ver todos los documentos»** desde el inicio) está la lista completa, con las columnas **Documento, Cargado, Tamaño, Avance y Estado**. **Avance** son cuatro marcas, una por fase de la 1 a la 4: azules si están hechas y ámbar si quedaron incompletas o con hallazgos. **Estado** dice lo que falta:
+En **Documentos** (o con **«Ver todos los documentos»** desde el inicio) está la lista completa, con las columnas **Documento, Cargado, Tamaño, Avance y Estado**. **Avance** son siete marcas, una por fase que lanza el dashboard (1 a 5, 7 y 8): azules si están hechas y ámbar si quedaron incompletas o con hallazgos. **Estado** dice lo que falta:
 
 | Estado que se ve                       | Significa                                                    |
 | -------------------------------------- | ------------------------------------------------------------ |
@@ -529,9 +547,12 @@ En **Documentos** (o con **«Ver todos los documentos»** desde el inicio) está
 | `Falta la fase 2` o `Falta la fase 3`  | La anterior está hecha y esta no                             |
 | `Fase 3 incompleta (4 de 6 servicios)` | La cuota cortó la generación: se puede reanudar              |
 | `Falta el Gate 1`                      | Hay servicios generados y no se les pasó el análisis         |
-| `Gate 1: 4 de 6 aprobados`             | El Gate 1 se pasó y algún servicio quedó rechazado           |
+| `Gate 1: 4 de 6 aprobados`             | El Gate 1 se pasó, algún servicio quedó rechazado y es lo último que se hizo |
+| `Falta la fase 5` o `Falta la fase 7`  | El siguiente paso                                             |
+| `Falta el Gate 2`                      | El sistema está integrado y no se revisó                     |
+| `Gate 2: Rechazado`                    | OPA rechazó el sistema integrado                             |
 | `En curso: fase N`                     | Hay una ejecución en marcha con ese documento                |
-| `Las 4 fases hechas`                   | Todo hecho y todos los servicios aprobados                   |
+| `Las 7 fases hechas`                   | Todo hecho y sin rechazos                                    |
 
 **7.1 Abrir un documento.** Un clic en su nombre abre su página: nombre, fecha, tamaño, huella SHA-256 (sirve para saber que es exactamente el archivo que se subió) y la **pista de fases**. Sin fase en la dirección, se abre la que corre o la primera que falta.
 

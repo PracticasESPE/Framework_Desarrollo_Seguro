@@ -322,6 +322,9 @@ function estado(
     })),
     servicios: null,
     gate1: null,
+    priorizacion: null,
+    integracion: null,
+    gate2: null,
     ...extra,
   }
 }
@@ -342,7 +345,7 @@ interface Simulacion {
   /** Lo que devuelve GET /ejecuciones al cargar la página, de la más reciente a la más antigua. */
   ejecuciones?: Ejecucion[]
   /** Respuesta de POST /ejecuciones según la fase: [cuerpo, código]. */
-  alIniciar?: Partial<Record<1 | 2 | 3 | 4, [unknown, number]>>
+  alIniciar?: Partial<Record<1 | 2 | 3 | 4 | 5 | 7 | 8, [unknown, number]>>
   alCancelar?: [unknown, number]
   /** Lo guardado en disco por las fases 1 y 2. */
   requisitos?: unknown
@@ -1283,6 +1286,107 @@ describe('Fase 4 (Gate 1)', () => {
     expect(gate1).toHaveTextContent('1 de 2 aprobados')
     expect(pasoDe(4)).toHaveAccessibleName(/Con hallazgos$/)
     expect(screen.getByRole('button', { name: 'Volver a pasar el Gate 1' })).toBeEnabled()
+  })
+})
+
+describe('Fases 5, 7 y 8', () => {
+  const nombres = ['Requisitos', 'Arquitectura', 'Microservicios', 'Gate 1', 'Priorizar', 'Integración', 'Gate 2']
+  const numeros = [1, 2, 3, 4, 5, 7, 8] as const
+  /** Estado con las primeras `hechas` fases terminadas; la 6 todavía no existe. */
+  const conHechas = (hechas: number) =>
+    estado([], {
+      servicios: SERVICIOS,
+      fases: numeros.map((fase, posicion) => ({
+        fase,
+        nombre: nombres.at(posicion) ?? '',
+        estado: posicion < hechas ? 'completada' : 'pendiente',
+        detalle: null,
+      })),
+    })
+  const ONCE_FASES = [
+    ...FASES,
+    { numero: 6, nombre: 'Refinamiento iterativo: refinar', es_gate: false },
+    { numero: 7, nombre: 'Integración del sistema', es_gate: false },
+    { numero: 8, nombre: 'Security Gate 2: contratos e integración', es_gate: true },
+  ]
+
+  function simular(opciones: Parameters<typeof simularApi>[0], sinHerramientas = false) {
+    const api = simularApi(opciones)
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/fases'
+        ? Promise.resolve(
+            respuesta(
+              ONCE_FASES.map((f) =>
+                f.numero === 8 && sinHerramientas ? { ...f, disponible_aqui: false } : f,
+              ),
+            ),
+          )
+        : atender(entrada, init),
+    )
+    return api
+  }
+
+  it('integrar espera a la fase 3, no a la 6', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(2) } })
+    abrir(`${PAGINA}/fase/7`)
+
+    expect(await screen.findByText(/Primero termina la fase 3/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Integrar el sistema' })).toBeNull()
+  })
+
+  it('lanza la integración y muestra su progreso y su resultado', async () => {
+    const fetchSimulado = simular({
+      estados: { [DOCUMENTO.id]: conHechas(3) },
+      alIniciar: { 7: [{ ...EJECUCION, id: 'e'.repeat(32), fase_actual: 7 }, 201] },
+    })
+    const { usuario } = abrir(`${PAGINA}/fase/7`)
+
+    await usuario.click(await screen.findByRole('button', { name: 'Integrar el sistema' }))
+
+    expect(llamadasDeFase(fetchSimulado, 7)[0]?.[1]).toEqual(
+      expect.objectContaining({ body: JSON.stringify({ documento: DOCUMENTO.id, fase: 7 }) }),
+    )
+    const eventos = await fuente()
+    eventos.emitir(evento({ tipo: 'avance', fase: 7, progreso: 0.3, mensaje: 'Se escriben el Compose' }))
+    expect(
+      await screen.findByRole('region', { name: 'Progreso de la integración' }),
+    ).toHaveTextContent('Se escriben el Compose')
+    eventos.emitir(
+      evento({
+        tipo: 'resultado',
+        fase: 7,
+        progreso: 1,
+        integracion: {
+          documento: 'tienda.docx',
+          carpeta: 'abc',
+          rutas: [{ servicio: 'pedidos', prefijo: '/api/pedidos' }],
+          archivos: ['docker-compose.yml'],
+          realm: 'abc',
+          con_eventos: false,
+          env_creado: true,
+          omitidos: [],
+        },
+      }),
+    )
+    expect(screen.getByRole('region', { name: 'Sistema integrado' })).toHaveTextContent(
+      'https://localhost:8443/api/pedidos',
+    )
+  })
+
+  it('sin Node ni Spectral lo dice y no ofrece pasar el Gate 2', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(6) } }, true)
+    abrir(`${PAGINA}/fase/8`)
+
+    expect(await screen.findByText(/Node, Spectral/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Gate 2/ })).not.toBeInTheDocument()
+  })
+
+  it('la 6 sigue sin lanzarse desde el dashboard', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
+    abrir(`${PAGINA}/fase/6`)
+
+    expect(await screen.findByText(/todavía no se lanza desde el dashboard/)).toBeInTheDocument()
   })
 })
 

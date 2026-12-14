@@ -1029,6 +1029,54 @@ progress::-moz-progress-bar {
   font-size: 0.85rem;
 }
 
+/* Lista priorizada (fase 5): el puesto va en su columna, porque el orden es lo que se lee. */
+.hallazgo--ordenado {
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  column-gap: 10px;
+}
+
+.hallazgo--ordenado > * {
+  grid-column: 2;
+}
+
+.hallazgo--ordenado .hallazgo__puesto {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  color: var(--texto-fuerte);
+  font-family: var(--letra-titulo);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.hallazgo__cwe {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+/* Órdenes para copiar en una terminal (fase 7): se desplazan en vez de partirse. */
+.comandos {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.comandos__titulo {
+  margin: 0;
+  color: var(--texto-fuerte);
+  font-weight: 600;
+}
+
+.comandos pre {
+  margin: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-radius: var(--radio-control);
+  background: var(--fondo-hundido);
+  font-size: 0.85rem;
+}
+
 
 /* Flecha para recoger o desplegar el registro de eventos de la ejecución. */
 .tarjeta__alternar {
