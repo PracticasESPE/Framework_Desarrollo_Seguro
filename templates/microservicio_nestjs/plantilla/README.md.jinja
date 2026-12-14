@@ -99,6 +99,7 @@ válida, el servicio no arranca y el error dice cuál, nunca su valor.
 ```bash
 npm test                        # unitarias y de la API, sin base de datos ni Keycloak
 npm run test:cov                # con cobertura (coverage/)
+npm run test:integracion        # con PostgreSQL{{ ' y RabbitMQ' if eventos.publica or eventos.consume }} reales: necesita Docker
 ```
 
 - `src/<entidad>.service.spec.ts`: el servicio de cada entidad con Prisma simulado (orden de las
@@ -106,6 +107,17 @@ npm run test:cov                # con cobertura (coverage/)
 - `test/{{ servicio_archivo }}.e2e-spec.ts`: la API completa con sus controles (token, validación,
   cabeceras y errores) y las cinco operaciones de cada entidad.
 - `src/configuracion/entorno.spec.ts`: la validación de la configuración.
+- `test/{{ servicio_archivo }}.int-spec.ts`: el servicio contra un PostgreSQL desechable que levanta
+  Testcontainers (crear, leer, actualizar, eliminar y valores únicos)
+{%- if eventos.publica %}; y contra un RabbitMQ,
+  que cada cambio deja su evento
+{%- endif %}
+{%- if eventos.consume %}; y contra un RabbitMQ,
+  que confirma los eventos válidos y descarta los mal formados
+{%- endif %}. No las ejecuta `npm test`.
+
+Las de integración piden Node 22.22 o posterior. Su actualización reenvía los mismos valores:
+detecta que no se escriba nada, no un campo suelto que se pierda.
 
 Las pruebas sustituyen las reglas de negocio del bloque `@framework:logica-negocio`: comprueban lo
 que genera la plantilla, que no cambia aunque cambien las reglas.

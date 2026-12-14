@@ -1,0 +1,23 @@
+PASS test/pedidos.int-spec.ts (45.183 s)
+  pedido en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (290 ms)
+    √ actualiza el registro guardado (186 ms)
+    √ elimina el registro y después responde 404 (121 ms)
+    √ responde 404 a un id que no está en la base (75 ms)
+  pedido_item en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (130 ms)
+    √ actualiza el registro guardado (153 ms)
+    √ elimina el registro y después responde 404 (113 ms)
+    √ responde 404 a un id que no está en la base (83 ms)
+  carrito en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (117 ms)
+    √ actualiza el registro guardado (156 ms)
+    √ elimina el registro y después responde 404 (114 ms)
+    √ responde 404 a un id que no está en la base (175 ms)
+  Eventos de pedidos en RabbitMQ
+    √ cada cambio deja su evento, solo con identificadores (266 ms)
+Test Suites: 1 passed, 1 total
+Tests:       13 passed, 13 total
+Snapshots:   0 total
+Time:        45.751 s
+Ran all test suites.

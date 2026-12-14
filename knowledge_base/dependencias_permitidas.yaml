@@ -77,6 +77,12 @@ desarrollo:
   - paquete: "@nestjs/testing"
     version: "^11.0.1"
     motivo: Pruebas unitarias del servicio (fase 9)
+  - paquete: "@testcontainers/postgresql"
+    version: "^12.2.2"
+    motivo: PostgreSQL desechable en las pruebas de integración del servicio (fase 9, #98)
+  - paquete: "@testcontainers/rabbitmq"
+    version: "^12.2.2"
+    motivo: RabbitMQ desechable para probar los eventos del servicio (fase 9, #98)
   - paquete: "@types/jest"
     version: "^30.0.0"
     motivo: Tipos de TypeScript de Jest

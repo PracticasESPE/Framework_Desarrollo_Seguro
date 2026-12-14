@@ -254,6 +254,24 @@ vacío) y el contrato lo declara `nullable`, así que el tipo dice lo que de ver
 reglas y las pruebas del LLM lo tratan sin que tsc las rechace. Las pruebas sustituyen las reglas de negocio que escribe el LLM, para comprobar lo que
 genera la plantilla aunque cambien las reglas.
 
+**Pruebas de integración** (`npm run test:integracion`, #98). Necesitan Docker: Testcontainers
+levanta un PostgreSQL y, si el servicio tiene eventos, un RabbitMQ desechables, con las imágenes
+del Compose de integración. `test/<servicio>.int-spec.ts` usa el módulo real sin dobles:
+
+| Qué | Cuándo | Qué comprueba |
+|---|---|---|
+| PostgreSQL | Siempre | Las tablas del esquema Prisma y, por entidad, crear, leer, listar, actualizar, eliminar, 404 y 409 de un valor único repetido. Los registros referenciados se crean antes |
+| RabbitMQ, productor | `eventos.publica` | Crear, actualizar y eliminar dejan su evento en el exchange `eventos`, solo con identificadores |
+| RabbitMQ, consumidor | `eventos.consume` | Un evento válido se confirma y uno mal formado se descarta sin reencolar |
+
+Keycloak se simula y las reglas de negocio del LLM se sustituyen, como en las pruebas de la API.
+`npm test` no las ejecuta, así que las fases 3 y 4 no necesitan Docker. Una entidad cuyas
+referencias obligatorias forman un ciclo no se puede crear desde la API: sus pruebas se saltan.
+
+`test/transformar-esm.js` traduce a CommonJS `promise-breaker`, una dependencia del transporte de
+RabbitMQ publicada solo como módulo ES, que Jest no sabe cargar antes de Node 24.9. Solo afecta a
+las pruebas.
+
 **Imagen** (`Dockerfile`), con el mismo diseño que el servicio de referencia:
 
 - Tres etapas: compilación, dependencias de producción e imagen final distroless (sin shell ni

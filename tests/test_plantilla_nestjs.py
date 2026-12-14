@@ -112,6 +112,8 @@ def test_genera_el_esqueleto_del_ejemplo(tmp_path: Path, ejemplo: dict):
         "src/seguridad/jwt-auth.guard.ts",
         "src/seguridad/validacion-global.ts",
         "test/pedidos.e2e-spec.ts",
+        "test/pedidos.int-spec.ts",
+        "test/transformar-esm.js",
         "tsconfig.build.json",
         "tsconfig.json",
     }
@@ -722,7 +724,7 @@ def test_cli_genera_el_servicio(tmp_path: Path):
     assert "Servicio pedidos generado" in resultado.output
     # El árbol de archivos y el resultado de la validación de la estructura.
     assert "|   |-- dto/\n|   |   |-- actualizar-linea-pedido.dto.ts" in resultado.output
-    assert "9 carpetas, 51 archivos" in resultado.output
+    assert "9 carpetas, 53 archivos" in resultado.output
     assert "Estructura validada; rutas: /api/pedidos/pedido, /api/pedidos/linea-pedido" in (
         resultado.output
     )
@@ -1079,3 +1081,105 @@ def test_el_guard_y_el_filtro_solo_actuan_en_http(tmp_path: Path, ejemplo: dict)
     assert "if (contexto.getType() !== 'http') return true;" in guard
     filtro = _leer(carpeta, "src/seguridad/filtro-errores.ts")
     assert "if (host.getType() !== 'http') {" in filtro
+
+
+# --- Pruebas de integración con Testcontainers (#98) --------------------------------------------
+
+
+def _con_eventos(datos: dict, publica: bool, consume: list[str]) -> dict:
+    return {**copy.deepcopy(datos), "eventos": {"publica": publica, "consume": consume}}
+
+
+def test_las_pruebas_de_integracion_tienen_su_propio_comando(tmp_path: Path, ejemplo: dict):
+    """Necesitan Docker: npm test (fases 3 y 4) no las ejecuta."""
+    paquete = json.loads(_leer(_generar(tmp_path, ejemplo), "package.json"))
+
+    assert paquete["scripts"]["test:integracion"] == "jest --testRegex=int-spec --runInBand"
+    assert not re.search(paquete["jest"]["testRegex"], "test/pedidos.int-spec.ts")
+    for dependencia in ("@testcontainers/postgresql", "@testcontainers/rabbitmq"):
+        assert dependencia in paquete["devDependencies"]
+
+
+def test_jest_traduce_el_paquete_de_rabbitmq_que_solo_viene_como_modulo_es(
+    tmp_path: Path, ejemplo: dict
+):
+    carpeta = _generar(tmp_path, ejemplo)
+    jest = json.loads(_leer(carpeta, "package.json"))["jest"]
+
+    # Antes que ts-jest: Jest usa el primer patrón que casa.
+    patron, transformador = next(iter(jest["transform"].items()))
+    assert re.search(patron, "/srv/node_modules/promise-breaker/dist/index.js")
+    assert transformador == "<rootDir>/test/transformar-esm.js"
+    ignorar = jest["transformIgnorePatterns"][0]
+    assert not re.search(ignorar, "/srv/node_modules/promise-breaker/dist/index.js")
+    assert re.search(ignorar, "/srv/node_modules/jose/dist/index.js")
+
+
+def test_la_integracion_usa_un_postgresql_real(tmp_path: Path, ejemplo: dict):
+    suite = _leer(_generar(tmp_path, ejemplo), "test/pedidos.int-spec.ts")
+
+    assert "const IMAGEN_POSTGRES = 'postgres:16-alpine';" in suite
+    assert "new PostgreSqlContainer(IMAGEN_POSTGRES)" in suite
+    assert "overrideProvider(PrismaService)" not in suite
+    # Sin eventos, ni se importa RabbitMQ ni se levanta su contenedor.
+    assert "rabbitmq" not in suite.lower()
+
+
+@pytest.mark.parametrize(
+    ("publica", "consume", "presentes", "ausentes"),
+    [
+        (True, [], ["deja su evento"], ["descarta sin reencolar"]),
+        (False, ["catalogo"], ["descarta sin reencolar", "catalogo."], ["deja su evento"]),
+    ],
+)
+def test_la_integracion_usa_un_rabbitmq_real_si_hay_eventos(
+    tmp_path: Path,
+    ejemplo: dict,
+    publica: bool,
+    consume: list[str],
+    presentes: list[str],
+    ausentes: list[str],
+):
+    carpeta = _generar(tmp_path, _con_eventos(ejemplo, publica, consume))
+
+    suite = _leer(carpeta, "test/pedidos.int-spec.ts")
+
+    assert "const IMAGEN_RABBITMQ = 'rabbitmq:4.3.8-management-alpine';" in suite
+    assert "new RabbitMQContainer(IMAGEN_RABBITMQ)" in suite
+    for texto in presentes:
+        assert texto in suite
+    for texto in ausentes:
+        assert texto not in suite
+
+
+def test_las_imagenes_de_la_integracion_son_las_del_compose(tmp_path: Path, ejemplo: dict):
+    from orchestrator.integration.compose import IMAGEN_POSTGRES, IMAGEN_RABBITMQ
+
+    carpeta = _generar(tmp_path, _con_eventos(ejemplo, True, []))
+    suite = _leer(carpeta, "test/pedidos.int-spec.ts")
+
+    assert f"'{IMAGEN_POSTGRES}'" in suite and f"'{IMAGEN_RABBITMQ}'" in suite
+
+
+@pytest.mark.parametrize(
+    ("campo", "esperado"),
+    [
+        # Una referencia opcional no se envía: repetir el cuerpo guarda NULL y no choca.
+        (
+            {"nombre": "pago_id", "tipo": "referencia", "entidad": "pedido", "requerido": False},
+            "false",
+        ),
+        ({"nombre": "pago_id", "tipo": "referencia", "entidad": "pedido"}, "true"),
+        ({"nombre": "codigo", "tipo": "texto", "requerido": False}, "true"),
+    ],
+)
+def test_la_integracion_solo_espera_409_si_envia_el_valor_unico(
+    tmp_path: Path, ejemplo: dict, campo: dict, esperado: str
+):
+    datos = copy.deepcopy(ejemplo)
+    datos["entidades"].append({"nombre": "recibo", "campos": [{**campo, "unico": True}]})
+
+    suite = _leer(_generar(tmp_path, datos), "test/pedidos.int-spec.ts")
+
+    bloque = re.search(r"nombre: 'recibo',.*?tieneUnicos: (\w+)", suite, flags=re.S)
+    assert bloque and bloque.group(1) == esperado
