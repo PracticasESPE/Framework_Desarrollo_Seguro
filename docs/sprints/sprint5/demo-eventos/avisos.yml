@@ -1,0 +1,38 @@
+servicio: avisos
+descripcion: Envío de correos electrónicos al cliente ante cambios de estado del pedido
+  y eventos de pago.
+base_datos: avisos_db
+puerto: 3002
+eventos:
+  publica: false
+  consume:
+  - pedidos
+entidades:
+- nombre: aviso
+  descripcion: Notificaciones por correo relacionadas con cambios de estado de pedidos
+    y eventos de pago
+  campos:
+  - nombre: pedido_id
+    tipo: uuid
+    descripcion: Identificador del pedido en el servicio de pedidos
+    requerido: true
+  - nombre: cliente_email
+    tipo: correo
+    requerido: true
+  - nombre: tipo_aviso
+    tipo: enumeracion
+    requerido: true
+    valores:
+    - pedido_aceptado
+    - pago_realizado
+    - estado_cambiado
+  - nombre: enviado
+    tipo: booleano
+    requerido: true
+  - nombre: fecha_hora_envio
+    tipo: fecha_hora
+    requerido: false
+  - nombre: detalle
+    tipo: texto
+    requerido: false
+    max: 500
