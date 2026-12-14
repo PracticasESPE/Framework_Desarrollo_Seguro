@@ -6,11 +6,14 @@ import type {
   EventoEjecucion,
   Fase,
 } from '../api'
-import { faseHecha, tieneDetalle, type SituacionFase } from '../estadoDocumento'
+import { faseQueFalta, tieneDetalle, type SituacionFase } from '../estadoDocumento'
 import {
   arquitecturaDe,
   finDe,
   gate1De,
+  gate2De,
+  integracionDe,
+  priorizacionDe,
   resultadoDe,
   serviciosDe,
   type ConexionEventos,
@@ -19,9 +22,12 @@ import { enlace } from '../ruta'
 import { ArquitecturaPropuesta } from './ArquitecturaPropuesta'
 import { DetalleFase } from './DetalleFase'
 import { Gate1Servicios } from './Gate1Servicios'
+import { Gate2Sistema } from './Gate2Sistema'
+import { Priorizacion } from './Priorizacion'
 import { ProgresoEjecucion } from './ProgresoEjecucion'
 import { RequisitosIdentificados } from './RequisitosIdentificados'
 import { ServiciosGenerados } from './ServiciosGenerados'
+import { SistemaIntegrado } from './SistemaIntegrado'
 
 /** La ejecución de esta fase que sigue el dashboard. */
 export interface EjecucionDeLaFase {
@@ -99,25 +105,18 @@ function Acciones({ documento, fase, estado, ocupado, onLanzar }: Props) {
   const numero = fase.numero
   const deDisco = estado.fases.find((f) => f.fase === numero)
   if (!deDisco) return null
-  if (numero > 1 && !faseHecha(estado, numero - 1)) {
+  const falta = faseQueFalta(numero, estado)
+  if (falta !== null) {
     return (
       <p className="panel__bloqueo">
-        Primero termina la fase {numero - 1}.{' '}
-        <a href={enlace({ pagina: 'documento', id: documento.id, fase: numero - 1 })}>
-          Ir a la fase {numero - 1}
+        Primero termina la fase {falta}.{' '}
+        <a href={enlace({ pagina: 'documento', id: documento.id, fase: falta })}>
+          Ir a la fase {falta}
         </a>
       </p>
     )
   }
-  if (fase.disponible_aqui === false) {
-    return (
-      <p className="panel__bloqueo">
-        Esta fase no corre dentro del contenedor del motor: necesita Docker y los scripts del
-        repositorio. Pásala desde tu equipo con el motor local (
-        <code>uv run python -m orchestrator.cli api</code>).
-      </p>
-    )
-  }
+  if (fase.disponible_aqui === false) return <SinHerramientas numero={numero} />
   const libre = !ocupado && deDisco.estado !== 'en_curso'
   const botones = botonesDe(numero, deDisco.estado, estado)
   if (botones.length === 0) return null
@@ -149,6 +148,24 @@ function Acciones({ documento, fase, estado, ocupado, onLanzar }: Props) {
         ))}
       </div>
     </div>
+  )
+}
+
+/** El motor de este equipo (o el del contenedor) no tiene lo que la fase necesita. */
+function SinHerramientas({ numero }: { numero: number }) {
+  return (
+    <p className="panel__bloqueo">
+      Esta fase no corre dentro del contenedor del motor: necesita Docker
+      {numero === 8 && ', Node, Spectral'} y los scripts del repositorio. Pásala desde tu equipo con
+      el motor local (<code>uv run python -m orchestrator.cli api</code>); si ya lo usas, comprueba
+      que tenga esas herramientas.
+      {numero === 8 && (
+        <>
+          {' '}
+          Spectral se instala con <code>npm ci --ignore-scripts --prefix spectral</code>.
+        </>
+      )}
+    </p>
   )
 }
 
@@ -195,6 +212,12 @@ function botonesDe(
       ]
     case 4:
       return [pendiente ? boton('Pasar el Gate 1') : boton('Volver a pasar el Gate 1', false)]
+    case 5:
+      return [pendiente ? boton('Priorizar los hallazgos') : boton('Volver a priorizar', false)]
+    case 7:
+      return [pendiente ? boton('Integrar el sistema') : boton('Volver a integrar', false)]
+    case 8:
+      return [pendiente ? boton('Pasar el Gate 2') : boton('Volver a pasar el Gate 2', false)]
     default:
       return []
   }
@@ -234,6 +257,12 @@ function resultadoEnVivo(numero: number, eventos: EventoEjecucion[]) {
   if (resumen3) return <ServiciosGenerados resumen={resumen3} incrustado />
   const resultado4 = numero === 4 ? gate1De(eventos) : null
   if (resultado4) return <Gate1Servicios resultado={resultado4} incrustado />
+  const resultado5 = numero === 5 ? priorizacionDe(eventos) : null
+  if (resultado5) return <Priorizacion resultado={resultado5} incrustado />
+  const resultado7 = numero === 7 ? integracionDe(eventos) : null
+  if (resultado7) return <SistemaIntegrado resultado={resultado7} incrustado />
+  const resultado8 = numero === 8 ? gate2De(eventos) : null
+  if (resultado8) return <Gate2Sistema resultado={resultado8} incrustado />
   return null
 }
 
@@ -268,6 +297,32 @@ const EXPLICACION = new Map<number, { intro: string; pasos: string[] }>([
     pasos: [
       'Analiza cada servicio con tsc, ESLint con reglas de seguridad, Semgrep, Gitleaks (secretos), Trivy (dependencias y Dockerfile) y Hadolint.',
       'No usa el LLM, así que no gasta cuota.',
+    ],
+  }],
+  [5, {
+    intro:
+      'Ordena lo que hay que corregir en los servicios: lo que encontró el Gate 1 y lo que la fase 3 dejó pendiente.',
+    pasos: [
+      'A cada hallazgo se le asigna su debilidad (CWE) y un puesto según la severidad.',
+      'No usa el LLM ni Docker: tarda segundos.',
+    ],
+  }],
+  [7, {
+    intro:
+      'Prepara los servicios para que funcionen juntos. Solo escribe archivos junto a ellos: no levanta nada.',
+    pasos: [
+      'Docker Compose con un gateway Traefik, Keycloak y una base de datos por servicio; RabbitMQ si hay eventos.',
+      'Las contraseñas se generan en un .env que el panel no muestra. Si ya existe, se conserva.',
+      'No usa el LLM ni Docker: tarda segundos.',
+    ],
+  }],
+  [8, {
+    intro:
+      'Revisa con el Gate 2 los contratos de la API de cada servicio y el Docker Compose de la fase 7. OPA decide sobre el sistema completo.',
+    pasos: [
+      'Instala y compila cada servicio y lo ejecuta en este equipo para obtener su contrato OpenAPI, sin pasarle tus claves.',
+      'Spectral aplica las reglas OWASP API Top 10 a los contratos y Conftest las políticas al Compose.',
+      'No usa el LLM. Necesita Docker en marcha y tarda varios minutos.',
     ],
   }],
 ])

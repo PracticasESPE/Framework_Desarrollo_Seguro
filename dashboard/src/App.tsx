@@ -7,6 +7,7 @@ import {
   iniciarFase2,
   iniciarFase3,
   iniciarFase4,
+  iniciarFasePosterior,
   listarDocumentos,
   listarEjecuciones,
   obtenerFases,
@@ -41,6 +42,9 @@ const INICIAR = new Map<number, (documento: string, reanudar: boolean) => Promis
   [2, (documento) => iniciarFase2(documento)],
   [3, (documento, reanudar) => iniciarFase3(documento, reanudar)],
   [4, (documento) => iniciarFase4(documento)],
+  [5, (documento) => iniciarFasePosterior(documento, 5)],
+  [7, (documento) => iniciarFasePosterior(documento, 7)],
+  [8, (documento) => iniciarFasePosterior(documento, 8)],
 ])
 
 function useSesion() {

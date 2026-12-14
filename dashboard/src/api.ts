@@ -337,6 +337,63 @@ export interface EventoEjecucion {
   arquitectura: ResumenFase2 | null
   servicios: ResumenFase3 | null
   gate1: ResultadoGate1 | null
+  priorizacion: ResultadoPriorizacion | null
+  integracion: ResultadoSistemaIntegrado | null
+  gate2: ResultadoGate2 | null
+}
+
+/** Lo que dejan las fases 5, 7 y 8 (orchestrator/resultados_fases.py). */
+export interface HallazgoPriorizado {
+  puesto: number
+  severidad: string
+  cwe: string[]
+  herramienta: string
+  regla: string
+  archivo: string | null
+  linea: number | null
+  mensaje: string
+}
+
+export interface ResultadoPriorizacion {
+  documento: string
+  carpeta: string
+  total: number
+  del_gate1: number
+  /** Reglas del documento que la fase 3 dejó sin implementar. */
+  pendientes: number
+  /** Servicios que el Gate 1 no aprobó; pueden no tener hallazgos. */
+  sin_aprobar: number
+  por_severidad: Record<string, number>
+  /** Los más urgentes, en orden; `total` puede ser mayor. */
+  primeros: HallazgoPriorizado[]
+}
+
+export interface ResultadoSistemaIntegrado {
+  documento: string
+  carpeta: string
+  rutas: { servicio: string; prefijo: string }[]
+  /** Nombres de lo escrito; el contenido del .env nunca llega al dashboard. */
+  archivos: string[]
+  realm: string
+  con_eventos: boolean
+  env_creado: boolean
+  /** Servicios incompletos, que no entran en el sistema. */
+  omitidos: string[]
+}
+
+export interface ResultadoGate2 {
+  documento: string
+  carpeta: string
+  aprobado: boolean
+  justificacion: string
+  criterios: { regla: string; cumple: boolean; detalle: string }[]
+  bloqueantes: string[]
+  advertencias: string[]
+  /** Servicios cuyo contrato OpenAPI se generó. */
+  contratos: string[]
+  /** Servicios incompletos, que este gate no revisó. */
+  omitidos: string[]
+  segundos: number
 }
 
 /** Lanza la fase 1 con un documento cargado; el progreso se sigue con `rutaEventos`. */
@@ -421,7 +478,8 @@ export type EstadoFaseDocumento =
 
 /** Una fase de un documento, según lo que dejó en disco (orchestrator/api.py). */
 export interface FaseDelDocumento {
-  fase: 1 | 2 | 3 | 4
+  /** La 6 (refinar) todavía no se lanza desde el dashboard. */
+  fase: 1 | 2 | 3 | 4 | 5 | 7 | 8
   nombre: string
   estado: EstadoFaseDocumento
   /** Qué dejó la fase, p. ej. «4 de 6 servicios». Vacío si no se hizo. */
@@ -435,6 +493,9 @@ export interface EstadoDocumento {
   servicios: ResumenFase3 | null
   /** Último Gate 1 sobre esos servicios, para verlo sin volver a ejecutarlo. */
   gate1: ResultadoGate1 | null
+  priorizacion: ResultadoPriorizacion | null
+  integracion: ResultadoSistemaIntegrado | null
+  gate2: ResultadoGate2 | null
 }
 
 /**
@@ -490,6 +551,19 @@ export async function iniciarFase4(documento: string): Promise<Ejecucion> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ documento, fase: 4 }),
+  })
+  return leer<Ejecucion>(respuesta)
+}
+
+/**
+ * Lanza la fase 5 (priorizar), 7 (integración) u 8 (Gate 2) sobre la última generación. Ninguna
+ * usa el LLM; la 8 necesita Docker, Node y Spectral.
+ */
+export async function iniciarFasePosterior(documento: string, fase: 5 | 7 | 8): Promise<Ejecucion> {
+  const respuesta = await fetch('/ejecuciones', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ documento, fase }),
   })
   return leer<Ejecucion>(respuesta)
 }

@@ -11,7 +11,8 @@ function fase(
 }
 
 function documento(...fases: FaseDelDocumento[]): EstadoDocumento {
-  return { documento: 'x', fases, servicios: null, gate1: null }
+  const sinPosteriores = { priorizacion: null, integracion: null, gate2: null }
+  return { documento: 'x', fases, servicios: null, gate1: null, ...sinPosteriores }
 }
 
 describe('resumenDeEstado con la fase 4', () => {
