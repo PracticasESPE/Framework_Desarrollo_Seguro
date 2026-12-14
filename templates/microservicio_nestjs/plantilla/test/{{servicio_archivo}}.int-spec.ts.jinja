@@ -1,0 +1,407 @@
+{%- from '_macros/pruebas.jinja' import entrada, respuesta -%}
+{%- set con_eventos = eventos.publica or eventos.consume -%}
+import type { INestApplication } from '@nestjs/common';
+{%- if eventos.consume %}
+import { Logger } from '@nestjs/common';
+import { Transport, type MicroserviceOptions } from '@nestjs/microservices';
+{%- endif %}
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+{%- if con_eventos %}
+import { RabbitMQContainer, type StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
+import { connect, type Channel, type ChannelModel } from 'amqplib';
+{%- endif %}
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { execFileSync } from 'node:child_process';
+{%- if eventos.consume %}
+import { randomUUID } from 'node:crypto';
+{%- endif %}
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import request from 'supertest';
+{%- if eventos.consume %}
+import { opcionesConsumidor } from '../src/eventos/evento';
+{%- endif %}
+import { PrismaService } from '../src/prisma.service';
+import { configurarHttp } from '../src/seguridad/http';
+import { {{ servicio_clase }}Module } from '../src/{{ servicio_archivo }}.module';
+{%- for e in modelo %}
+import { {{ e.clase }}Service } from '../src/{{ e.archivo }}.service';
+{%- endfor %}
+
+/*
+ * Pruebas de integración de {{ servicio }}, generadas por la plantilla: el módulo real contra un
+ * PostgreSQL{{ ' y un RabbitMQ' if con_eventos }} desechables que levanta Testcontainers. Necesitan Docker y se ejecutan
+ * aparte: npm run test:integracion.
+ *
+ * Keycloak se simula (la prueba publica su propio JWKS) y las reglas de negocio del LLM se
+ * sustituyen: aquí se prueba que el servicio se integra con su base{{ ' y con el broker' if con_eventos }}, no las reglas.
+ */
+
+const IMAGEN_POSTGRES = 'postgres:16-alpine';
+{%- if con_eventos %}
+const IMAGEN_RABBITMQ = 'rabbitmq:4.3.8-management-alpine';
+const EXCHANGE = 'eventos';
+{%- endif %}
+const AUDIENCIA = '{{ servicio }}-api';
+const ID_INEXISTENTE = '7d9f3c2a-1b4e-4f6a-8c5d-2e3f4a5b6c7d';
+
+interface Entidad {
+  nombre: string;
+  ruta: string;
+  /** Un cuerpo válido, sin las referencias. */
+  cuerpo: Record<string, unknown>;
+  /** Lo que la API devuelve de ese cuerpo (sin los campos sensibles). */
+  devuelve: Record<string, unknown>;
+  /** Referencias obligatorias: hay que crear antes el registro al que apuntan. */
+  referencias: { campo: string; entidad: string }[];
+  tieneUnicos: boolean;
+}
+
+const ENTIDADES: Entidad[] = [
+{%- for e in modelo %}
+  {
+    nombre: '{{ e.nombre }}',
+    ruta: '/api/{{ servicio_archivo }}/{{ e.archivo }}',
+    cuerpo: {
+{%- for c in e.campos if c.tipo != 'referencia' %}
+      {{ c.propiedad }}: {{ entrada(c) }},
+{%- endfor %}
+    },
+    devuelve: {
+{%- for c in e.campos if c.tipo != 'referencia' and not c.sensible %}
+      {{ c.propiedad }}: {{ respuesta(c) }},
+{%- endfor %}
+    },
+    referencias: [
+{%- for c in e.campos if c.tipo == 'referencia' and c.requerido %}
+      { campo: '{{ c.propiedad }}', entidad: '{{ c.entidad }}' },
+{%- endfor %}
+    ],
+{#- Solo cuentan los únicos que se envían: una referencia opcional se omite del cuerpo. #}
+{%- set unicos = e.campos | selectattr('unico') | list %}
+    tieneUnicos: {{ 'true' if (unicos | rejectattr('tipo', 'equalto', 'referencia') | list) or (unicos | selectattr('requerido') | list) else 'false' }},
+  },
+{%- endfor %}
+];
+
+type Reglas = Record<
+  'reglasAlCrear' | 'reglasAlActualizar' | 'reglasAlEliminar',
+  (...argumentos: unknown[]) => Promise<void>
+>;
+
+function entidadLlamada(nombre: string): Entidad {
+  const entidad = ENTIDADES.find((candidata) => candidata.nombre === nombre);
+  if (!entidad) throw new Error(`No hay ninguna entidad ${nombre}`);
+  return entidad;
+}
+
+/** Con referencias obligatorias en ciclo no se puede crear el primer registro desde la API. */
+function sePuedeCrear(entidad: Entidad, vistas: string[] = []): boolean {
+  if (vistas.includes(entidad.nombre)) return false;
+  return entidad.referencias.every((referencia) =>
+    sePuedeCrear(entidadLlamada(referencia.entidad), [...vistas, entidad.nombre]),
+  );
+}
+
+/** Espera a que algo que ocurre fuera de la petición (un mensaje) llegue a cumplirse. */
+async function esperarA(condicion: () => boolean | Promise<boolean>, que: string): Promise<void> {
+  const limite = Date.now() + 15_000;
+  while (!(await condicion())) {
+    if (Date.now() > limite) throw new Error(`No ocurrió a tiempo: ${que}`);
+    await new Promise((listo) => setTimeout(listo, 100));
+  }
+}
+
+let postgres: StartedPostgreSqlContainer;
+{%- if con_eventos %}
+let rabbitmq: StartedRabbitMQContainer;
+let conexion: ChannelModel;
+let canal: Channel;
+{%- endif %}
+let app: NestExpressApplication;
+let jwks: Server;
+let token: string;
+const entornoOriginal = { ...process.env };
+// Registros ya creados en la prueba en curso, para reutilizarlos como padres.
+const padres = new Map<string, string>();
+
+const api = () => request((app as INestApplication).getHttpServer());
+
+async function crear(entidad: Entidad, cuerpo: Record<string, unknown>) {
+  return api().post(entidad.ruta).auth(token, { type: 'bearer' }).send(cuerpo);
+}
+
+/** El cuerpo de `entidad`, creando antes los registros que referencia. */
+async function cuerpoDe(entidad: Entidad): Promise<Record<string, unknown>> {
+  const referencias: Record<string, string> = {};
+  for (const referencia of entidad.referencias) {
+    referencias[referencia.campo] = await idDelPadre(entidadLlamada(referencia.entidad));
+  }
+  return { ...entidad.cuerpo, ...referencias };
+}
+
+async function idDelPadre(entidad: Entidad): Promise<string> {
+  const creado = padres.get(entidad.nombre);
+  if (creado) return creado;
+  const respuesta = await crear(entidad, await cuerpoDe(entidad));
+  expect(respuesta.status).toBe(201);
+  padres.set(entidad.nombre, respuesta.body.id as string);
+  return respuesta.body.id as string;
+}
+
+/** Keycloak simulado: un par de claves RSA y su JWKS en un puerto libre de 127.0.0.1. */
+async function simularKeycloak(): Promise<void> {
+  const claves = await generateKeyPair('RS256');
+  const jwk = { ...(await exportJWK(claves.publicKey)), kid: 'pruebas', alg: 'RS256', use: 'sig' };
+  jwks = createServer((_peticion, respuesta) => {
+    respuesta.setHeader('Content-Type', 'application/json');
+    respuesta.end(JSON.stringify({ keys: [jwk] }));
+  });
+  await new Promise<void>((listo) => jwks.listen(0, '127.0.0.1', listo));
+  const emisor = `http://127.0.0.1:${(jwks.address() as AddressInfo).port}/realms/pruebas`;
+  process.env.KEYCLOAK_ISSUER = emisor;
+  process.env.KEYCLOAK_AUDIENCE = AUDIENCIA;
+  process.env.KEYCLOAK_JWKS_URI = `${emisor}/protocol/openid-connect/certs`;
+  token = await new SignJWT({ preferred_username: 'ana' })
+    .setProtectedHeader({ alg: 'RS256', kid: 'pruebas' })
+    .setIssuer(emisor)
+    .setAudience(AUDIENCIA)
+    .setSubject('usuario-de-prueba')
+    .setIssuedAt()
+    .setExpirationTime('15m')
+    .sign(claves.privateKey);
+}
+
+/** Crea las tablas del esquema Prisma en la base recién levantada. */
+function crearTablas(): void {
+  execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'db', 'push'], {
+    cwd: join(__dirname, '..'),
+    // El process.env de Jest es una copia: el proceso hijo solo ve lo que se le pasa.
+    env: { ...process.env },
+    stdio: 'pipe',
+    // Bloquea el hilo: sin plazo, el de Jest no podría cortar un Prisma colgado.
+    timeout: 120_000,
+  });
+}
+
+beforeAll(async () => {
+  postgres = await new PostgreSqlContainer(IMAGEN_POSTGRES).start();
+  process.env.DATABASE_URL = postgres.getConnectionUri();
+  crearTablas();
+{%- if con_eventos %}
+  rabbitmq = await new RabbitMQContainer(IMAGEN_RABBITMQ).start();
+  process.env.RABBITMQ_URL = rabbitmq.getAmqpUrl();
+  conexion = await connect(rabbitmq.getAmqpUrl());
+  canal = await conexion.createChannel();
+  await canal.assertExchange(EXCHANGE, 'topic', { durable: true });
+{%- endif %}
+  await simularKeycloak();
+
+  const modulo = await Test.createTestingModule({ imports: [{{ servicio_clase }}Module] }).compile();
+  app = modulo.createNestApplication<NestExpressApplication>({
+    bodyParser: false,
+    logger: false,
+  });
+  configurarHttp(app);
+  app.setGlobalPrefix('api');
+{%- if eventos.consume %}
+  // Como main.ts: la cola «{{ servicio }}.eventos» escucha a sus productores.
+  app.connectMicroservice<MicroserviceOptions>({
+    transport: Transport.RMQ,
+    options: opcionesConsumidor(rabbitmq.getAmqpUrl(), '{{ servicio }}.eventos'),
+  });
+  await app.startAllMicroservices();
+{%- endif %}
+  await app.init();
+{%- for e in modelo %}
+  const reglas{{ e.clase }} = app.get({{ e.clase }}Service) as unknown as Reglas;
+  jest.spyOn(reglas{{ e.clase }}, 'reglasAlCrear').mockResolvedValue(undefined);
+  jest.spyOn(reglas{{ e.clase }}, 'reglasAlActualizar').mockResolvedValue(undefined);
+  jest.spyOn(reglas{{ e.clase }}, 'reglasAlEliminar').mockResolvedValue(undefined);
+{%- endfor %}
+}, 300_000);
+
+afterAll(async () => {
+  await app?.close();
+{%- if con_eventos %}
+  await conexion?.close();
+  await rabbitmq?.stop();
+{%- endif %}
+  await postgres?.stop();
+  jwks?.close();
+  process.env = entornoOriginal;
+}, 120_000);
+
+beforeEach(async () => {
+  // Cada prueba parte de las tablas vacías. Los nombres los fija la plantilla.
+  await app
+    .get(PrismaService)
+    .$executeRawUnsafe('TRUNCATE TABLE {% for e in modelo %}"{{ e.nombre }}"{{ ', ' if not loop.last }}{% endfor %} CASCADE');
+  padres.clear();
+});
+
+for (const entidad of ENTIDADES) {
+  const grupo = sePuedeCrear(entidad) ? describe : describe.skip;
+  grupo(`${entidad.nombre} en PostgreSQL`, () => {
+    const conToken = () => ({ type: 'bearer' as const });
+
+    async function creado() {
+      const cuerpo = await cuerpoDe(entidad);
+      const respuesta = await crear(entidad, cuerpo);
+      expect(respuesta.status).toBe(201);
+      return { cuerpo, registro: respuesta.body as { id: string; actualizadoEn: string } };
+    }
+
+    it('guarda un registro y lo devuelve al pedirlo y al listarlo', async () => {
+      const { registro } = await creado();
+
+      const leido = await api().get(`${entidad.ruta}/${registro.id}`).auth(token, conToken());
+      const lista = await api().get(entidad.ruta).auth(token, conToken());
+
+      expect(registro).toMatchObject(entidad.devuelve);
+      expect(leido.body).toEqual(registro);
+      expect(lista.body).toMatchObject({ total: 1, elementos: [registro] });
+    });
+
+    // Sin ningún dato que enviar (solo referencias opcionales), Prisma no escribe nada.
+    if (Object.keys(entidad.cuerpo).length > 0 || entidad.referencias.length > 0) {
+      it('actualiza el registro guardado', async () => {
+        const { cuerpo, registro } = await creado();
+        await new Promise((listo) => setTimeout(listo, 10));
+
+        const cambiado = await api()
+          .patch(`${entidad.ruta}/${registro.id}`)
+          .auth(token, conToken())
+          .send(cuerpo);
+        const leido = await api().get(`${entidad.ruta}/${registro.id}`).auth(token, conToken());
+
+        expect(cambiado.status).toBe(200);
+        expect(leido.body).toEqual(cambiado.body);
+        expect(Date.parse(leido.body.actualizadoEn)).toBeGreaterThan(
+          Date.parse(registro.actualizadoEn),
+        );
+      });
+    }
+
+    it('elimina el registro y después responde 404', async () => {
+      const { registro } = await creado();
+
+      const borrado = await api().delete(`${entidad.ruta}/${registro.id}`).auth(token, conToken());
+      const leido = await api().get(`${entidad.ruta}/${registro.id}`).auth(token, conToken());
+
+      expect(borrado.status).toBe(204);
+      expect(leido.status).toBe(404);
+    });
+
+    it('responde 404 a un id que no está en la base', async () => {
+      const leido = await api().get(`${entidad.ruta}/${ID_INEXISTENTE}`).auth(token, conToken());
+
+      expect(leido.status).toBe(404);
+    });
+
+    if (entidad.tieneUnicos) {
+      it('la base rechaza un valor único repetido (409)', async () => {
+        const { cuerpo } = await creado();
+
+        const repetido = await crear(entidad, cuerpo);
+
+        expect(repetido.status).toBe(409);
+      });
+    }
+  });
+}
+{%- if eventos.publica %}
+
+// Sin ninguna entidad que se pueda crear desde la API no hay cambios que publicar.
+const conEventos = ENTIDADES.some((candidata) => sePuedeCrear(candidata)) ? describe : describe.skip;
+
+conEventos('Eventos de {{ servicio }} en RabbitMQ', () => {
+  const recibidos: { clave: string; datos: { id: string; entidad: string; accion: string } }[] = [];
+  const entidad = ENTIDADES.find((candidata) => sePuedeCrear(candidata)) as Entidad;
+
+  beforeAll(async () => {
+    const { queue } = await canal.assertQueue('', { exclusive: true });
+    await canal.bindQueue(queue, EXCHANGE, '{{ servicio }}.#');
+    await canal.consume(
+      queue,
+      (mensaje) => {
+        if (!mensaje) return;
+        const { data } = JSON.parse(mensaje.content.toString()) as { data: (typeof recibidos)[0]['datos'] };
+        recibidos.push({ clave: mensaje.fields.routingKey, datos: data });
+      },
+      { noAck: true },
+    );
+  });
+
+  async function evento(accion: string, id: string) {
+    const clave = `{{ servicio }}.${entidad.nombre}.${accion}`;
+    const buscar = () => recibidos.find((r) => r.clave === clave && r.datos.id === id);
+    await esperarA(() => buscar() !== undefined, `el evento ${clave}`);
+    return buscar()?.datos;
+  }
+
+  it('cada cambio deja su evento, solo con identificadores', async () => {
+    const cuerpo = await cuerpoDe(entidad);
+    const { body } = await crear(entidad, cuerpo);
+    const id = body.id as string;
+    await api().patch(`${entidad.ruta}/${id}`).auth(token, { type: 'bearer' }).send(cuerpo);
+    await api().delete(`${entidad.ruta}/${id}`).auth(token, { type: 'bearer' });
+
+    for (const accion of ['creado', 'actualizado', 'eliminado']) {
+      const datos = await evento(accion, id);
+      expect(datos).toEqual({ id, entidad: entidad.nombre, accion, ocurrido_en: expect.any(String) });
+    }
+  }, 60_000);
+});
+{%- endif %}
+{%- if eventos.consume %}
+
+describe('{{ servicio }} escucha los eventos de RabbitMQ', () => {
+  const COLA = '{{ servicio }}.eventos';
+
+  afterEach(() => jest.restoreAllMocks());
+
+  function publicar(clave: string, datos: unknown): void {
+    // El formato de NestJS: el patrón, que coincide con la clave de enrutamiento, y los datos.
+    const mensaje = Buffer.from(JSON.stringify({ pattern: clave, data: datos }));
+    canal.publish(EXCHANGE, clave, mensaje);
+  }
+
+  /** Sin mensajes pendientes ni sin confirmar: se confirmó o se descartó, no se reencoló. */
+  async function colaVacia(): Promise<boolean> {
+    const { output } = await rabbitmq.exec(['rabbitmqctl', '-q', 'list_queues', 'name', 'messages']);
+    return new RegExp(`^${COLA.replace('.', '\\.')}\\s+0$`, 'm').test(output);
+  }
+{%- for productor in eventos.consume %}
+
+  it('confirma un evento válido de {{ productor }}', async () => {
+    const registro = jest.spyOn(Logger.prototype, 'log');
+    const id = randomUUID();
+    const clave = '{{ productor }}.registro.creado';
+
+    publicar(clave, { id, entidad: 'registro', accion: 'creado', ocurrido_en: new Date().toISOString() });
+
+    const esperado = `Evento recibido: ${clave} (${id})`;
+    await esperarA(() => registro.mock.calls.some((c) => c[0] === esperado), esperado);
+    await esperarA(colaVacia, `la confirmación de ${clave}`);
+  }, 60_000);
+
+  it('descarta sin reencolar un mensaje de {{ productor }} que no es un evento', async () => {
+    const aviso = jest.spyOn(Logger.prototype, 'warn');
+
+    publicar('{{ productor }}.registro.creado', { id: 'no-es-un-uuid', sql: "'; drop table x" });
+
+    await esperarA(
+      () => aviso.mock.calls.some((c) => String(c[0]).includes('descartado')),
+      'el aviso de evento descartado',
+    );
+    await esperarA(colaVacia, 'que la cola quede vacía');
+    expect(aviso.mock.calls.filter((c) => String(c[0]).includes('descartado'))).toHaveLength(1);
+  }, 60_000);
+{%- endfor %}
+});
+{%- endif %}

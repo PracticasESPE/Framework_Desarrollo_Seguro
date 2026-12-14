@@ -530,6 +530,46 @@ jobs:
           npm run build
           npm test -- --ci
 
+      # Las pruebas de integración de la plantilla contra contenedores desechables (Testcontainers,
+      # #98): PostgreSQL en los dos ejemplos y, además, RabbitMQ en el par con eventos de la
+      # demostración, que reutiliza las dependencias de pedidos (el lock solo cambia en el nombre).
+      - name: Pruebas de integración (Jest y Testcontainers)
+        run: |
+          set -o pipefail
+          for e in pedidos avisos; do
+            uvx copier@9.19.1 copy --defaults \
+              --data-file "docs/sprints/sprint5/demo-eventos/$e.yml" \
+              templates/microservicio_nestjs "salida/integracion/$e"
+            ln -s "$PWD/salida/servicios/pedidos/node_modules" "salida/integracion/$e/node_modules"
+            (cd "salida/integracion/$e" &&
+              DATABASE_URL=postgresql://ci:ci@localhost:5432/ci npm run prisma:generate)
+          done
+          mkdir -p salida/reportes-jest
+          reportes="$PWD/salida/reportes-jest"
+          for servicio in servicios/pedidos servicios/historia_clinica integracion/pedidos integracion/avisos; do
+            nombre=${servicio/\//-}
+            (cd "salida/$servicio" && npm run test:integracion -- --ci --verbose \
+              --json --outputFile="$reportes/$nombre.json" 2>&1 | tee "$reportes/$nombre.txt")
+          done
+          {
+            echo "### Pruebas de integración (PostgreSQL y RabbitMQ con Testcontainers)"
+            for reporte in "$reportes"/*.txt; do
+              echo "**$(basename "$reporte" .txt)**"
+              echo '```'
+              grep -E "✓|✕|○|^(Tests|Test Suites):" "$reporte"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar los reportes de las pruebas de integración
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: pruebas-integracion
+          path: salida/reportes-jest/
+          retention-days: 14
+          if-no-files-found: warn
+
       # La misma versión de Hadolint que el Gate 1.
       - name: Hadolint del Dockerfile generado
         working-directory: salida/servicios/pedidos

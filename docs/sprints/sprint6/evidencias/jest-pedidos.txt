@@ -1,0 +1,16 @@
+PASS test/pedidos.int-spec.ts (30.644 s)
+  pedido en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (302 ms)
+    √ actualiza el registro guardado (133 ms)
+    √ elimina el registro y después responde 404 (103 ms)
+    √ responde 404 a un id que no está en la base (66 ms)
+  linea_pedido en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (148 ms)
+    √ actualiza el registro guardado (119 ms)
+    √ elimina el registro y después responde 404 (110 ms)
+    √ responde 404 a un id que no está en la base (84 ms)
+Test Suites: 1 passed, 1 total
+Tests:       8 passed, 8 total
+Snapshots:   0 total
+Time:        31.247 s
+Ran all test suites.

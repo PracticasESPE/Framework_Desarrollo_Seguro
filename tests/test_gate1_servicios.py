@@ -390,6 +390,11 @@ def test_jest_comprueba_los_tipos(tmp_path: Path):
         leer_especificacion(RUTA_PLANTILLA / "ejemplos" / "pedidos.yml"), tmp_path
     )
     paquete = json.loads((carpeta / "package.json").read_text(encoding="utf-8"))
-    assert paquete["jest"]["transform"] == {
-        r"^.+\.(t|j)s$": ["ts-jest", {"tsconfig": {"isolatedModules": False}}]
-    }
+    transformaciones = dict(paquete["jest"]["transform"])
+    assert transformaciones.pop(r"^.+\.(t|j)s$") == [
+        "ts-jest",
+        {"tsconfig": {"isolatedModules": False}},
+    ]
+    # Ninguna otra transformación puede quitarle a ts-jest el código del servicio.
+    codigo = "src/pedidos/pedidos.service.ts"
+    assert not [patron for patron in transformaciones if re.search(patron, codigo)]
