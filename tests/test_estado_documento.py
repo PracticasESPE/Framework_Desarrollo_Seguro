@@ -27,6 +27,9 @@ def test_un_documento_recien_cargado_tiene_todo_pendiente(entorno):
         2: ("pendiente", None),
         3: ("pendiente", None),
         4: ("pendiente", None),
+        5: ("pendiente", None),
+        7: ("pendiente", None),
+        8: ("pendiente", None),
     }
     assert estado["servicios"] is None and estado["gate1"] is None
 
@@ -39,6 +42,9 @@ def test_con_las_fases_1_y_2_en_disco_falta_la_3(entorno):
         2: ("completada", "3 servicios"),
         3: ("pendiente", None),
         4: ("pendiente", None),
+        5: ("pendiente", None),
+        7: ("pendiente", None),
+        8: ("pendiente", None),
     }
 
 

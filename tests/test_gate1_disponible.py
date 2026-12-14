@@ -24,13 +24,16 @@ def test_el_gate1_no_esta_disponible_sin_el_script_o_sin_docker(tmp_path, monkey
     assert ejecucion.gate1_disponible(tmp_path / "otra-carpeta") is False  # sin el script
 
 
-@pytest.mark.parametrize("disponible", [True, False])
-def test_la_lista_de_fases_dice_si_el_gate1_corre_aqui(entorno, monkeypatch, disponible):
-    monkeypatch.setitem(api.app.dependency_overrides, api.gate1_disponible_aqui, lambda: disponible)
+@pytest.mark.parametrize(("gate1", "gate2"), [(True, False), (False, True)])
+def test_la_lista_de_fases_dice_que_gates_corren_aqui(entorno, monkeypatch, gate1, gate2):
+    """Se fijan los dos gates: que el resultado no dependa de tener Docker o Spectral instalados."""
+    monkeypatch.setitem(api.app.dependency_overrides, api.gate1_disponible_aqui, lambda: gate1)
+    monkeypatch.setitem(api.app.dependency_overrides, api.gate2_disponible_aqui, lambda: gate2)
     fases = entorno["cliente"].get("/fases").json()
     por_numero = {f["numero"]: f["disponible_aqui"] for f in fases}
-    assert por_numero[4] is disponible
-    assert all(por_numero[n] for n in por_numero if n != 4)
+    assert por_numero[4] is gate1
+    assert por_numero[8] is gate2
+    assert all(por_numero[n] for n in por_numero if n not in (4, 8))
 
 
 def test_no_se_lanza_el_gate1_donde_no_puede_correr(entorno, monkeypatch):
