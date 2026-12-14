@@ -1,0 +1,69 @@
+servicio: pedidos
+descripcion: Creación, validación, seguimiento y estado de los pedidos. Calcula precios
+  a partir del catálogo, verifica disponibilidad, permite cancelación antes de envío
+  y controla flujo de estados.
+base_datos: pedidos_db
+puerto: 3001
+eventos:
+  publica: true
+  consume: []
+entidades:
+- nombre: pedido
+  campos:
+  - nombre: cliente_id
+    tipo: uuid
+    descripcion: identificador del cliente en Keycloak
+    requerido: true
+  - nombre: estado
+    tipo: enumeracion
+    requerido: true
+    valores:
+    - pendiente
+    - confirmado
+    - en_preparacion
+    - enviado
+    - entregado
+    - cancelado
+    - expirado
+  - nombre: total
+    tipo: decimal
+    requerido: true
+    min: 0.0
+- nombre: pedido_item
+  campos:
+  - nombre: pedido_id
+    tipo: referencia
+    requerido: true
+    entidad: pedido
+  - nombre: producto_id
+    tipo: uuid
+    descripcion: identificador del producto en el catálogo
+    requerido: true
+  - nombre: cantidad
+    tipo: entero
+    requerido: true
+    min: 1
+    max: 10
+  - nombre: precio_unitario
+    tipo: decimal
+    requerido: true
+    min: 0.0
+  - nombre: subtotal
+    tipo: decimal
+    requerido: true
+    min: 0.0
+- nombre: carrito
+  campos:
+  - nombre: cliente_id
+    tipo: uuid
+    descripcion: identificador del cliente en Keycloak
+    requerido: true
+  - nombre: producto_id
+    tipo: uuid
+    descripcion: identificador del producto en el catálogo
+    requerido: true
+  - nombre: cantidad
+    tipo: entero
+    requerido: true
+    min: 1
+    max: 10

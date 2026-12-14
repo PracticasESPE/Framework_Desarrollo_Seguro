@@ -1,0 +1,6 @@
+api@internal | PathPrefix(`/api`) |  | enabled
+avisos@file | PathPrefix(`/api/avisos`) | cabeceras@file,limite@file,autenticacion@file | enabled
+dashboard@internal | PathPrefix(`/`) | dashboard_redirect@internal,dashboard_stripprefix@internal | enabled
+pedidos@file | PathPrefix(`/api/pedidos`) | cabeceras@file,limite@file,autenticacion@file | enabled
+ping@internal | PathPrefix(`/ping`) |  | enabled
+web-to-8443@internal | HostRegexp(`^.+$`) | redirect-web-to-8443@internal | enabled

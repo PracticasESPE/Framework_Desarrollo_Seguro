@@ -1,0 +1,30 @@
+Sistema salida/demo-sprint5
+  OK    red fwdemo5_pedidos-datos es interna: true
+  OK    miembros de fwdemo5_pedidos-datos: pedidos, pedidos-db
+  OK    red fwdemo5_avisos-datos es interna: true
+  OK    miembros de fwdemo5_avisos-datos: avisos, avisos-db
+  OK    pedidos -> pedidos-db (por nombre): conecta
+  OK    pedidos -> pedidos-db (IP 172.25.0.2): conecta
+  OK    pedidos -> avisos-db (por nombre): no conecta (nombre no resuelto, ENOTFOUND)
+  OK    pedidos -> avisos-db (IP 172.24.0.2): no conecta (sin respuesta)
+  OK    avisos -> pedidos-db (por nombre): no conecta (nombre no resuelto, ENOTFOUND)
+  OK    avisos -> pedidos-db (IP 172.25.0.2): no conecta (sin respuesta)
+  OK    avisos -> avisos-db (por nombre): conecta
+  OK    avisos -> avisos-db (IP 172.24.0.2): conecta
+  OK    traefik -> pedidos-db (por nombre): no conecta (nombre no resuelto)
+  OK    traefik -> pedidos-db (IP 172.25.0.2): no conecta
+  OK    traefik -> avisos-db (por nombre): no conecta (nombre no resuelto)
+  OK    traefik -> avisos-db (IP 172.24.0.2): no conecta
+  OK    gateway-auth -> pedidos-db (por nombre): no conecta (nombre no resuelto)
+  OK    gateway-auth -> pedidos-db (IP 172.25.0.2): no conecta
+  OK    gateway-auth -> avisos-db (por nombre): no conecta (nombre no resuelto)
+  OK    gateway-auth -> avisos-db (IP 172.24.0.2): no conecta
+  OK    keycloak -> pedidos-db (por nombre): no conecta
+  OK    keycloak -> pedidos-db (IP 172.25.0.2): no conecta (sin respuesta)
+  OK    keycloak -> avisos-db (por nombre): no conecta
+  OK    keycloak -> avisos-db (IP 172.24.0.2): no conecta (sin respuesta)
+  OK    rabbitmq -> pedidos-db (por nombre): no conecta (nombre no resuelto)
+  OK    rabbitmq -> pedidos-db (IP 172.25.0.2): no conecta
+  OK    rabbitmq -> avisos-db (por nombre): no conecta (nombre no resuelto)
+  OK    rabbitmq -> avisos-db (IP 172.24.0.2): no conecta
+Todo correcto: cada base solo la alcanza su servicio.

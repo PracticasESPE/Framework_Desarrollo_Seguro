@@ -26,7 +26,10 @@ El Gate 2 va antes de levantar: un sistema rechazado no se ejecuta.
   está guardado en el repositorio. `sistema.json` (servicios, lógica aceptada y pendientes) es de
   la ejecución real y no describe lo que se levanta aquí. El resultado prueba la plantilla y la
   integración, no la calidad del código del LLM.
-- **Sin eventos.** Este sistema no declara eventos, así que no levanta RabbitMQ.
+- **Sin RabbitMQ.** La arquitectura de citas declara 10 dependencias asíncronas, pero las
+  especificaciones guardadas son anteriores al event bus (#249) y no llevan `eventos`, así que este
+  job no levanta RabbitMQ. Está pendiente para el sprint 6; la demostración de RabbitMQ está en
+  [sprint5-informe.md](sprint5-informe.md).
 
 ## Las tablas
 

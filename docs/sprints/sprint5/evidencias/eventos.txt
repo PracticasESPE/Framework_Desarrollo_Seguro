@@ -1,0 +1,11 @@
+Eventos de pedidos hacia avisos (cola avisos.eventos)
+  OK    creación 1 en /api/pedidos/pedido: 201 (esperado 201)
+  OK    creación 2 en /api/pedidos/pedido: 201 (esperado 201)
+  OK    creación 3 en /api/pedidos/pedido: 201 (esperado 201)
+  OK    mensajes en espera con avisos detenido: 3 (esperado 3)
+  OK    mensajes en espera tras arrancar avisos: 0 (esperado 0)
+  OK    eventos registrados por el consumidor: 3 (esperado 3)
+    Evento recibido: pedidos.pedido.creado (89a86ddc-feb2-403b-80bc-e57b9d11f1b7)
+    Evento recibido: pedidos.pedido.creado (cd29b301-1e26-4501-82da-34d51e0335a6)
+    Evento recibido: pedidos.pedido.creado (dc836dfb-c11c-4e3e-a746-acef1cd17799)
+Todo correcto.
