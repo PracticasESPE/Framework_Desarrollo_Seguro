@@ -1,4 +1,4 @@
-"""Retroalimentación: DecisionValidada para las decisiones de arquitectura aceptadas por OPA (09/12)."""
+"""Retroalimentación del 09/12: DecisionValidada desde las decisiones aceptadas por OPA."""
 
 from types import SimpleNamespace
 
@@ -20,7 +20,7 @@ class DriverFalso:
 
 
 def test_solo_toma_decisiones_de_arquitectura_aceptadas_por_opa():
-    assert "tipo: 'arquitectura', estado: 'aceptada'" in CONSULTA_VALIDADAS
+    assert "d.tipo = 'arquitectura' AND d.estado = 'aceptada'" in CONSULTA_VALIDADAS
     assert "rechazo" not in CONSULTA_VALIDADAS and "patron" not in CONSULTA_VALIDADAS
 
 

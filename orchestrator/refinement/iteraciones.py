@@ -65,7 +65,10 @@ def resumen_de(maquina: MaquinaRefinamiento) -> dict[str, Any]:
 def registrar_iteracion(
     sesion: Any, ejecucion_id: str, numero: int, maquina: MaquinaRefinamiento
 ) -> None:
-    """Escribe o actualiza el nodo `Iteracion` de esta ejecución. `sesion` es una sesión de Neo4j."""
+    """Escribe o actualiza el nodo `Iteracion` de esta ejecución.
+
+    `sesion` es una sesión de Neo4j.
+    """
     datos = resumen_de(maquina)
     sesion.run(
         CONSULTA_REGISTRO,
@@ -83,7 +86,8 @@ def enviar_telegram(texto: str, configuracion: Configuracion | None = None) -> i
     if config.telegram_bot_token is None or not config.telegram_chat_id:
         raise RuntimeError("Telegram no está configurado (TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID)")
     url = f"https://api.telegram.org/bot{config.telegram_bot_token.get_secret_value()}/sendMessage"
-    respuesta = httpx.post(url, json={"chat_id": config.telegram_chat_id, "text": texto}, timeout=15)
+    cuerpo = {"chat_id": config.telegram_chat_id, "text": texto}
+    respuesta = httpx.post(url, json=cuerpo, timeout=15)
     cuerpo = respuesta.json()
     if not cuerpo.get("ok"):
         raise RuntimeError(f"Telegram respondió HTTP {respuesta.status_code}")
