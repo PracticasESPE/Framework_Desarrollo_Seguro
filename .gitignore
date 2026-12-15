@@ -30,6 +30,8 @@ npm-debug.log*
 # Salidas del framework
 salida/
 salida_proyecto/
+# Cuentas y sesiones del panel (acceso.sqlite3): nunca al repositorio
+datos/
 *.sarif
 !tests/datos/sarif/*.sarif
 !tests/datos/gates/security/sarif/*.sarif
