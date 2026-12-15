@@ -776,6 +776,18 @@ jobs:
           set -o pipefail
           node scripts/probar-aislamiento-bd.mjs salida/sistema | tee salida/integracion/aislamiento.txt
 
+      # Con el sistema levantado y antes del límite de peticiones, que agota el cupo. El reporte se
+      # copia al resumen también si hay fallos.
+      - name: "Fase 9: Pruebas e2e por el gateway"
+        run: |
+          node --test "templates/pruebas_e2e/pruebas/*.test.js"
+          uv run framework integracion e2e salida/sistema
+          npm ci --ignore-scripts --no-audit --no-fund --prefix salida/sistema/e2e
+          estado=0
+          npm test --prefix salida/sistema/e2e || estado=$?
+          cp salida/sistema/e2e/reporte/supertest.txt salida/integracion/e2e.txt || estado=1
+          exit "$estado"
+
       # Va al final: agota el cupo de peticiones de esta IP.
       - name: Límite de peticiones del gateway
         env:
@@ -836,6 +848,7 @@ jobs:
             salida/sistema/docker-compose.yml
             salida/sistema/gate1.json
             salida/sistema/refinamiento.json
+            salida/sistema/e2e/reporte/
           if-no-files-found: warn
 
       - name: Apagar el sistema

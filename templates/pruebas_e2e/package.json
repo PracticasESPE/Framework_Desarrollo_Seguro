@@ -1,0 +1,27 @@
+{
+  "name": "pruebas-e2e-del-sistema",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pruebas end-to-end del sistema generado, a través de su gateway (Jest y Supertest).",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "jest --runInBand --json --outputFile=reporte/jest.json"
+  },
+  "devDependencies": {
+    "jest": "^30.0.0",
+    "supertest": "^7.0.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testRegex": "sistema\\.e2e\\.test\\.js$",
+    "globalSetup": "<rootDir>/sondeo.js",
+    "reporters": [
+      "default",
+      "<rootDir>/reporter.js"
+    ],
+    "testTimeout": 300000,
+    "transform": {}
+  }
+}
