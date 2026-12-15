@@ -1,4 +1,5 @@
-"""Retroalimentación del 09/12: nodos DecisionValidada para las decisiones de arquitectura que OPA aprobó.
+"""Retroalimentación del 09/12: nodos DecisionValidada para las decisiones de arquitectura
+que OPA aprobó.
 
 Una decisión de arquitectura (`Decision` con tipo «arquitectura» y estado «aceptada») ya pasó por
 las reglas de OPA en el ciclo LLM ↔ OPA. Aquí se registra como `DecisionValidada`, enlazada con
@@ -14,7 +15,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 CONSULTA_VALIDADAS = """
-MATCH (:Ejecucion {id: $ejecucion_id})-[:TIENE_DECISION]->(d:Decision {tipo: 'arquitectura', estado: 'aceptada'})
+MATCH (:Ejecucion {id: $ejecucion_id})-[:TIENE_DECISION]->(d:Decision)
+WHERE d.tipo = 'arquitectura' AND d.estado = 'aceptada'
 MERGE (v:DecisionValidada {id: $ejecucion_id + ':' + d.id})
 SET v.ejecucion_id = $ejecucion_id,
     v.decision_id = d.id,
