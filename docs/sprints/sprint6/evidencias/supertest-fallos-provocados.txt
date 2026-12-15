@@ -1,0 +1,47 @@
+Sistema de citas con dos fallos provocados: la ruta de «citas» cambiada en el gateway y el
+índice único cuenta_email_key borrado en la base de «auth». Casos fallidos según Jest:
+
+  auth › cuenta › repetir email responde 409
+  citas › cita › actualiza y guarda el cambio (200)
+  citas › cita › borra (204) y después responde 404
+  citas › cita › crea (201), lee el registro y lo lista (200)
+  citas › cita › lista con su token (200)
+  citas › cita › un campo desconocido responde 400
+  citas › con el token de auth responde 401
+  citas › con un token mal formado responde 401
+  citas › especialidad › actualiza y guarda el cambio (200)
+  citas › especialidad › borra (204) y después responde 404
+  citas › especialidad › crea (201), lee el registro y lo lista (200)
+  citas › especialidad › lista con su token (200)
+  citas › especialidad › repetir nombre responde 409
+  citas › especialidad › un campo desconocido responde 400
+  citas › hijo › actualiza y guarda el cambio (200)
+  citas › hijo › borra (204) y después responde 404
+  citas › hijo › crea (201), lee el registro y lo lista (200)
+  citas › hijo › lista con su token (200)
+  citas › hijo › un campo desconocido responde 400
+  citas › horario › actualiza y guarda el cambio (200)
+  citas › horario › borra (204) y después responde 404
+  citas › horario › crea (201), lee el registro y lo lista (200)
+  citas › horario › lista con su token (200)
+  citas › horario › un campo desconocido responde 400
+  citas › medico › actualiza y guarda el cambio (200)
+  citas › medico › borra (204) y después responde 404
+  citas › medico › crea (201), lee el registro y lo lista (200)
+  citas › medico › lista con su token (200)
+  citas › medico › repetir email responde 409
+  citas › medico › un campo desconocido responde 400
+  citas › sede › actualiza y guarda el cambio (200)
+  citas › sede › borra (204) y después responde 404
+  citas › sede › crea (201), lee el registro y lo lista (200)
+  citas › sede › lista con su token (200)
+  citas › sede › repetir nombre responde 409
+  citas › sede › un campo desconocido responde 400
+  citas › sin token responde 401
+  citas › teleconsulta › actualiza y guarda el cambio (200)
+  citas › teleconsulta › borra (204) y después responde 404
+  citas › teleconsulta › crea (201), lee el registro y lo lista (200)
+  citas › teleconsulta › lista con su token (200)
+  citas › teleconsulta › un campo desconocido responde 400
+
+Tests:       42 failed, 1 skipped, 176 passed, 219 total

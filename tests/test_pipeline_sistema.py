@@ -35,11 +35,11 @@ def _posicion(texto: str) -> int:
     return next(i for i, orden in enumerate(ordenes) if texto in orden)
 
 
-def test_el_job_recorre_las_fases_1_a_8_en_orden():
+def test_el_job_recorre_las_fases_1_a_9_en_orden():
     nombres = [paso.get("name", "") for paso in _job()["steps"]]
     fases = [n.split(":")[0] for n in nombres if n.startswith("Fase")]
 
-    assert fases == [f"Fase {n}" for n in ("1", "2", "3", "4", "5", "6", "7", "8", "7")]
+    assert fases == [f"Fase {n}" for n in ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9")]
 
 
 def _paso(prefijo: str) -> dict:
@@ -102,6 +102,14 @@ def test_la_integracion_se_prueba_con_el_sistema_levantado():
         "scripts/probar-rate-limit.mjs",
     ):
         assert _posicion(prueba) >= levantar, prueba
+
+
+def test_las_pruebas_e2e_corren_con_el_sistema_levantado_y_antes_de_agotar_el_cupo():
+    e2e = _posicion("framework integracion e2e")
+
+    assert _posicion("framework integracion tablas") < e2e < _posicion("probar-rate-limit.mjs")
+    assert "npm ci --ignore-scripts" in _paso("Fase 9")["run"]
+    assert "continue-on-error" not in _paso("Fase 9")
 
 
 def test_las_evidencias_no_incluyen_los_secretos_del_sistema():

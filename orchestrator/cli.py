@@ -2669,6 +2669,28 @@ def integracion_tablas(
         typer.echo(f"  {servicio}: {'tablas creadas' if nueva else 'ya tenía tablas'}")
 
 
+@integracion_app.command("e2e")
+def integracion_e2e(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema (la que tiene sistema.json)."),
+    ],
+) -> None:
+    """Genera las pruebas end-to-end del sistema, que entran por su gateway (fase 9)."""
+    from orchestrator.integration.compose import ErrorIntegracion
+    from orchestrator.integration.e2e import escribir_e2e
+
+    try:
+        destino = escribir_e2e(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"Pruebas e2e escritas en {destino}")
+    typer.echo("Con el sistema levantado y sus tablas creadas:")
+    typer.echo(f"  npm ci --ignore-scripts --prefix {destino}")
+    typer.echo(f"  npm test --prefix {destino}")
+
+
 refinamiento_app = typer.Typer(
     help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
 )
