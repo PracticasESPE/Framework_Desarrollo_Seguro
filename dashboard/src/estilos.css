@@ -1123,6 +1123,23 @@ progress::-moz-progress-bar {
   margin-left: auto;
 }
 
+/* El tema de PrimeReact va en una capa CSS: sin esto, el color global de los enlaces le gana. */
+a.p-button.tarjeta__accion {
+  color: var(--primary-color-text, #fff);
+}
+
+/* Por dónde sigue el documento cuando la fase ya terminó */
+.siguiente {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.siguiente__nota {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
 /* Formato del documento: el círculo de color que lo identifica en las listas */
 .formato {
   flex: none;

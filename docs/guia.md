@@ -463,6 +463,7 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 - Cuatro cifras: **Críticos, Altos, Medios y Bajos**.
 - La lista numerada: el número 1 es lo primero que hay que arreglar. Cada fila trae severidad, herramienta, regla, **CWE** (o «sin CWE» si no tiene), archivo y línea.
+- Debajo, el botón **«Continuar a la fase 7: …»**, con el aviso de que por ahora se salta la fase 6. Todas las fases terminadas traen ese botón para pasar a la siguiente.
 
 > 💬 **Di:** «Un gate puede dejar muchos hallazgos, y la pregunta es por dónde empezar. Esta fase junta lo que encontró el Gate 1 con lo que la IA dejó pendiente en la fase 3, le pone su CWE cuando lo tiene, que es el identificador internacional de esa debilidad, y los ordena por urgencia. No usa IA ni gasta cuota. Es la lista de trabajo para la fase 6, que será la de corregirlos.»
 
@@ -470,7 +471,7 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 ### **Paso 9: fase 7, integrar el sistema (3 minutos)**
 
-**Haz:** haz clic en la **fase 7** y pulsa **«Integrar el sistema»** (o «Volver a integrar»). También tarda segundos.
+**Haz:** pulsa **«Continuar a la fase 7»** (o haz clic en la fase 7) y después **«Integrar el sistema»** (o «Volver a integrar»). También tarda segundos.
 
 **Se ve:** el panel **«Integración de microservicios»**, con la insignia del número de servicios y:
 
@@ -503,7 +504,7 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 **Haz:** haz clic en la **fase 6** y después en la **9**.
 
-**Se ve:** el estado **«Aún no disponible»** y el texto «Esta fase todavía no se lanza desde el dashboard».
+**Se ve:** el estado **«Aún no disponible»** y el texto «Esta fase todavía no se lanza desde el dashboard». En la 6, además, el botón **«Continuar a la fase 7»** para no quedarse ahí.
 
 > 💬 **Di:** «Y esto lo mostramos a propósito: el dashboard no finge lo que todavía no hace. La 6 es corregir los hallazgos, la 9 son las pruebas, la 10 la contenerización y la 11 el análisis dinámico con el Gate 3. Parte de ese trabajo ya corre por terminal y en GitHub Actions, por ejemplo las pruebas de integración con Testcontainers y las pruebas end-to-end por el gateway, pero todavía no tiene botón aquí.»
 
@@ -634,6 +635,7 @@ La documentación interactiva de la API está en http://127.0.0.1:8000/docs, con
 | Al pulsar un botón sale «Ya hay una ejecución en curso»                         | El motor procesa una cosa a la vez: espera a que termine la otra o pulsa «Cancelar» en ella                                                                                               |
 | Sale «Falta la fase 1», «Falta la fase 2» o «Falta la fase 3»                   | Cada fase parte de la anterior: procesa el documento, propón y aprueba la arquitectura, y genera los servicios, en ese orden                                                              |
 | Una fase dice «Aún no disponible» | Es correcto: la 6, 9, 10 y 11 todavía no se lanzan desde el dashboard (Parte 2, paso 11) |
+| No aparece el botón «Continuar a la fase N» | Sale cuando la fase actual ya terminó y la siguiente se puede abrir: espera a que acabe, o mira si la fase dice «Falta la fase X». La fase 8 es la última con botón. Si debería salir y no sale, recarga con `Ctrl + F5` |
 | Sale «Tu sesión terminó. Vuelve a iniciar sesión.» | Pasó una hora sin usarla o 12 horas en total: vuelve a entrar. No se pierde nada de lo hecho |
 | Sale «Acceso restringido» | La cuenta no tiene el rol operador: créala con `acceso crear-operador` (Parte 1) |
 | La fase 8 dice que no corre aquí o que faltan herramientas | Necesita Docker en marcha, Node, Git Bash y Spectral (Parte 0, paso 8), con el motor local y no el del contenedor. Instala lo que falte y **reinicia la API** |

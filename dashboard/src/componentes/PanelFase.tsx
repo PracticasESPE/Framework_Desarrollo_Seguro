@@ -71,10 +71,13 @@ export function PanelFase(props: Props) {
       </p>
 
       {situacion.clave === 'fuera' ? (
-        <p className="vacio">
-          Esta fase todavía no se lanza desde el dashboard. Cuando lo haga, aquí verás su estado y lo
-          que deje para este documento.
-        </p>
+        <>
+          <p className="vacio">
+            Esta fase todavía no se lanza desde el dashboard. Cuando lo haga, aquí verás su estado y
+            lo que deje para este documento.
+          </p>
+          <Siguiente {...props} />
+        </>
       ) : (
         <>
           <Acciones {...props} />
@@ -83,6 +86,7 @@ export function PanelFase(props: Props) {
               {error}
             </p>
           )}
+          <Siguiente {...props} />
           {ejecucion && (
             <ProgresoEjecucion
               fase={fase.numero}
@@ -96,6 +100,29 @@ export function PanelFase(props: Props) {
         </>
       )}
     </section>
+  )
+}
+
+/** Desde aquí se puede seguir: la fase dejó su resultado o no se lanza desde el dashboard. */
+const PERMITE_SEGUIR: SituacionFase['clave'][] = ['hecha', 'incompleta', 'con_hallazgos', 'fuera']
+
+/** El enlace a la siguiente fase que se lanza desde el dashboard, si ya se puede lanzar. */
+function Siguiente({ documento, fase, estado, situacion }: Props) {
+  if (!estado || !PERMITE_SEGUIR.includes(situacion.clave)) return null
+  const siguiente = estado.fases.find((f) => f.fase > fase.numero)
+  if (!siguiente || faseQueFalta(siguiente.fase, estado) !== null) return null
+  const saltada = fase.numero + 1
+  return (
+    <div className="siguiente">
+      <a className="boton" href={enlace({ pagina: 'documento', id: documento.id, fase: siguiente.fase })}>
+        Continuar a la fase {siguiente.fase}: {siguiente.nombre}
+      </a>
+      {siguiente.fase > saltada && (
+        <p className="siguiente__nota">
+          Por ahora se salta la fase {saltada}: todavía no se lanza desde el dashboard.
+        </p>
+      )}
+    </div>
   )
 }
 
