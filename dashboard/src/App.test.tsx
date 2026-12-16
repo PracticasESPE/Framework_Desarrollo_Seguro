@@ -1388,6 +1388,52 @@ describe('Fases 5, 7 y 8', () => {
 
     expect(await screen.findByText(/todavía no se lanza desde el dashboard/)).toBeInTheDocument()
   })
+
+  it('con la fase 3 hecha ofrece continuar a la 4', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(3) } })
+    abrir(`${PAGINA}/fase/3`)
+
+    expect(await screen.findByRole('link', { name: 'Continuar a la fase 4: Gate 1' })).toHaveAttribute(
+      'href',
+      `${PAGINA}/fase/4`,
+    )
+    expect(screen.queryByText(/se salta/)).not.toBeInTheDocument()
+  })
+
+  it('con la fase 5 hecha ofrece continuar a la 7 y explica que se salta la 6', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
+    abrir(`${PAGINA}/fase/5`)
+
+    expect(
+      await screen.findByRole('link', { name: 'Continuar a la fase 7: Integración' }),
+    ).toHaveAttribute('href', `${PAGINA}/fase/7`)
+    expect(screen.getByText(/se salta la fase 6/)).toBeInTheDocument()
+  })
+
+  it('desde la 6, que no se lanza aquí, ofrece continuar a la 7', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
+    abrir(`${PAGINA}/fase/6`)
+
+    expect(
+      await screen.findByRole('link', { name: 'Continuar a la fase 7: Integración' }),
+    ).toBeInTheDocument()
+  })
+
+  it('una fase pendiente no ofrece continuar', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(4) } })
+    abrir(`${PAGINA}/fase/5`)
+
+    await screen.findByRole('button', { name: 'Priorizar los hallazgos' })
+    expect(screen.queryByRole('link', { name: /Continuar a la fase/ })).not.toBeInTheDocument()
+  })
+
+  it('la última fase del dashboard no ofrece continuar', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(7) } })
+    abrir(`${PAGINA}/fase/8`)
+
+    await screen.findByRole('button', { name: 'Volver a pasar el Gate 2' })
+    expect(screen.queryByRole('link', { name: /Continuar a la fase/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('Gestionar el documento', () => {

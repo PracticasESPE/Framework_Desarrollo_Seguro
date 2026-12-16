@@ -121,7 +121,9 @@
 .sakai-login-marco .acceso form { gap: .75rem; }
 .sakai-login-marco .acceso label { font-weight: 600; }
 .sakai-login-marco .acceso .p-password { display: flex; }
-.sakai-login-marco .p-password input { padding-right: 2.5rem; }
+/* PrimeReact envuelve el campo y su icono: sin esto queda más angosto que el de usuario. */
+.sakai-login-marco .acceso .p-password > * { flex: 1; min-width: 0; }
+.sakai-login-marco .p-password input { width: 100%; padding-right: 2.5rem; }
 .sakai-login-marco button[type='submit'] { margin-top: .65rem; }
 
 @media (max-width: 991px) {
