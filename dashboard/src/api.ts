@@ -368,6 +368,28 @@ export interface ResultadoPriorizacion {
   primeros: HallazgoPriorizado[]
 }
 
+export type EstadoPropuesta = 'lista' | 'aplicada' | 'descartada' | 'manual'
+
+export interface PropuestaDeCorreccion {
+  id: number
+  estado: EstadoPropuesta
+  severidad: string
+  servicio: string
+  archivo: string | null
+  /** Lo que se pedía corregir en ese archivo. */
+  hallazgos: string[]
+  explicacion: string | null
+  /** El cambio propuesto, en formato unificado; null si queda para revisión manual. */
+  diff: string | null
+  motivo: string | null
+}
+
+export interface ResultadoCorrecciones {
+  documento: string
+  carpeta: string
+  propuestas: PropuestaDeCorreccion[]
+}
+
 export interface ResultadoSistemaIntegrado {
   documento: string
   carpeta: string
@@ -478,8 +500,7 @@ export type EstadoFaseDocumento =
 
 /** Una fase de un documento, según lo que dejó en disco (orchestrator/api.py). */
 export interface FaseDelDocumento {
-  /** La 6 (refinar) todavía no se lanza desde el dashboard. */
-  fase: 1 | 2 | 3 | 4 | 5 | 7 | 8
+  fase: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
   nombre: string
   estado: EstadoFaseDocumento
   /** Qué dejó la fase, p. ej. «4 de 6 servicios». Vacío si no se hizo. */
@@ -494,6 +515,7 @@ export interface EstadoDocumento {
   /** Último Gate 1 sobre esos servicios, para verlo sin volver a ejecutarlo. */
   gate1: ResultadoGate1 | null
   priorizacion: ResultadoPriorizacion | null
+  correcciones: ResultadoCorrecciones | null
   integracion: ResultadoSistemaIntegrado | null
   gate2: ResultadoGate2 | null
 }
@@ -556,16 +578,38 @@ export async function iniciarFase4(documento: string): Promise<Ejecucion> {
 }
 
 /**
- * Lanza la fase 5 (priorizar), 7 (integración) u 8 (Gate 2) sobre la última generación. Ninguna
- * usa el LLM; la 8 necesita Docker, Node y Spectral.
+ * Lanza la fase 5 (priorizar), 6 (proponer correcciones), 7 (integración) u 8 (Gate 2) sobre la
+ * última generación. Solo la 6 usa el LLM; la 8 necesita Docker, Node y Spectral.
  */
-export async function iniciarFasePosterior(documento: string, fase: 5 | 7 | 8): Promise<Ejecucion> {
+export async function iniciarFasePosterior(
+  documento: string,
+  fase: 5 | 6 | 7 | 8,
+): Promise<Ejecucion> {
   const respuesta = await fetch('/ejecuciones', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ documento, fase }),
   })
   return leer<Ejecucion>(respuesta)
+}
+
+export type AccionSobrePropuesta = 'aplicar' | 'descartar'
+
+/** Aplicar escribe el cambio en el servicio; descartar solo lo apunta. Devuelve cómo quedan. */
+export async function decidirCorreccion(
+  documento: string,
+  numero: number,
+  accion: AccionSobrePropuesta,
+): Promise<ResultadoCorrecciones> {
+  const respuesta = await fetch(
+    `/documentos/${encodeURIComponent(documento)}/correcciones/${numero}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accion }),
+    },
+  )
+  return leer<ResultadoCorrecciones>(respuesta)
 }
 
 export async function listarEjecuciones(estado?: EstadoEjecucion): Promise<Ejecucion[]> {

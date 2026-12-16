@@ -31,7 +31,7 @@ export function Priorizacion({
         De <strong>{resultado.documento}</strong>, sobre{' '}
         <code>salida/servicios/{resultado.carpeta}</code>. Junta lo que encontró el Gate 1 (
         {resultado.del_gate1}) con las reglas del documento que la fase 3 dejó sin implementar (
-        {resultado.pendientes}). La fase 6 los corregirá en este orden.
+        {resultado.pendientes}). La fase 6 propone cómo corregirlos, en este orden.
       </p>
 
       {resultado.sin_aprobar > 0 && (

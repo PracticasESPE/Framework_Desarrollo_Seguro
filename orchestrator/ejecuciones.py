@@ -53,6 +53,7 @@ from orchestrator.generation.sistema import mensaje_breve as motivo_breve
 from orchestrator.ingest.requisito import ModeloRequisitos, Requisito
 from orchestrator.llm import ErrorLLM, ProveedorEnCadena, ProveedorLLM, describir_uso
 from orchestrator.resultados_fases import (
+    ResultadoCorrecciones,
     ResultadoGate2,
     ResultadoPriorizacion,
     ResultadoSistemaIntegrado,
@@ -179,6 +180,7 @@ class Evento(BaseModel):
     servicios: ResultadoSistema | None = None
     gate1: ResultadoGate1 | None = None
     priorizacion: ResultadoPriorizacion | None = None
+    correcciones: ResultadoCorrecciones | None = None
     integracion: ResultadoSistemaIntegrado | None = None
     gate2: ResultadoGate2 | None = None
 
@@ -222,6 +224,7 @@ class DetalleEjecucion(EstadoEjecucion):
     servicios: ResultadoSistema | None = None
     gate1: ResultadoGate1 | None = None
     priorizacion: ResultadoPriorizacion | None = None
+    correcciones: ResultadoCorrecciones | None = None
     integracion: ResultadoSistemaIntegrado | None = None
     gate2: ResultadoGate2 | None = None
 
@@ -341,6 +344,7 @@ class Ejecucion:
         servicios = next((e.servicios for e in reversed(eventos) if e.servicios), None)
         gate1 = next((e.gate1 for e in reversed(eventos) if e.gate1), None)
         priorizacion = next((e.priorizacion for e in reversed(eventos) if e.priorizacion), None)
+        correcciones = next((e.correcciones for e in reversed(eventos) if e.correcciones), None)
         integracion = next((e.integracion for e in reversed(eventos) if e.integracion), None)
         gate2 = next((e.gate2 for e in reversed(eventos) if e.gate2), None)
         return DetalleEjecucion(
@@ -352,6 +356,7 @@ class Ejecucion:
             servicios=servicios,
             gate1=gate1,
             priorizacion=priorizacion,
+            correcciones=correcciones,
             integracion=integracion,
             gate2=gate2,
         )

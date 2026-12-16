@@ -323,6 +323,7 @@ function estado(
     servicios: null,
     gate1: null,
     priorizacion: null,
+    correcciones: null,
     integracion: null,
     gate2: null,
     ...extra,
@@ -345,7 +346,7 @@ interface Simulacion {
   /** Lo que devuelve GET /ejecuciones al cargar la página, de la más reciente a la más antigua. */
   ejecuciones?: Ejecucion[]
   /** Respuesta de POST /ejecuciones según la fase: [cuerpo, código]. */
-  alIniciar?: Partial<Record<1 | 2 | 3 | 4 | 5 | 7 | 8, [unknown, number]>>
+  alIniciar?: Partial<Record<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8, [unknown, number]>>
   alCancelar?: [unknown, number]
   /** Lo guardado en disco por las fases 1 y 2. */
   requisitos?: unknown
@@ -1289,10 +1290,10 @@ describe('Fase 4 (Gate 1)', () => {
   })
 })
 
-describe('Fases 5, 7 y 8', () => {
-  const nombres = ['Requisitos', 'Arquitectura', 'Microservicios', 'Gate 1', 'Priorizar', 'Integración', 'Gate 2']
-  const numeros = [1, 2, 3, 4, 5, 7, 8] as const
-  /** Estado con las primeras `hechas` fases terminadas; la 6 todavía no existe. */
+describe('Fases 5 a 8', () => {
+  const nombres = ['Requisitos', 'Arquitectura', 'Microservicios', 'Gate 1', 'Priorizar', 'Corregir', 'Integración', 'Gate 2']
+  const numeros = [1, 2, 3, 4, 5, 6, 7, 8] as const
+  /** Estado con las primeras `hechas` fases terminadas. */
   const conHechas = (hechas: number) =>
     estado([], {
       servicios: SERVICIOS,
@@ -1375,18 +1376,34 @@ describe('Fases 5, 7 y 8', () => {
   })
 
   it('sin Node ni Spectral lo dice y no ofrece pasar el Gate 2', async () => {
-    simular({ estados: { [DOCUMENTO.id]: conHechas(6) } }, true)
+    simular({ estados: { [DOCUMENTO.id]: conHechas(7) } }, true)
     abrir(`${PAGINA}/fase/8`)
 
     expect(await screen.findByText(/Node, Spectral/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Gate 2/ })).not.toBeInTheDocument()
   })
 
-  it('la 6 sigue sin lanzarse desde el dashboard', async () => {
-    simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
+  it('corregir espera a la fase 5', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(4) } })
     abrir(`${PAGINA}/fase/6`)
 
-    expect(await screen.findByText(/todavía no se lanza desde el dashboard/)).toBeInTheDocument()
+    expect(await screen.findByText(/Primero termina la fase 5/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Buscar correcciones' })).toBeNull()
+  })
+
+  it('con la fase 5 hecha, la 6 explica qué hace y ofrece buscar correcciones', async () => {
+    const fetchSimulado = simular({
+      estados: { [DOCUMENTO.id]: conHechas(5) },
+      alIniciar: { 6: [{ ...EJECUCION, id: 'e'.repeat(32), fase_actual: 6 }, 201] },
+    })
+    const { usuario } = abrir(`${PAGINA}/fase/6`)
+
+    expect(await screen.findByText(/no cambia nada hasta que tú lo apliques/)).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'Buscar correcciones' }))
+
+    expect(llamadasDeFase(fetchSimulado, 6)[0]?.[1]).toEqual(
+      expect.objectContaining({ body: JSON.stringify({ documento: DOCUMENTO.id, fase: 6 }) }),
+    )
   })
 
   it('con la fase 3 hecha ofrece continuar a la 4', async () => {
@@ -1397,20 +1414,19 @@ describe('Fases 5, 7 y 8', () => {
       'href',
       `${PAGINA}/fase/4`,
     )
-    expect(screen.queryByText(/se salta/)).not.toBeInTheDocument()
   })
 
-  it('con la fase 5 hecha ofrece continuar a la 7 y explica que se salta la 6', async () => {
+  it('con la fase 5 hecha ofrece continuar a la 6', async () => {
     simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
     abrir(`${PAGINA}/fase/5`)
 
-    expect(
-      await screen.findByRole('link', { name: 'Continuar a la fase 7: Integración' }),
-    ).toHaveAttribute('href', `${PAGINA}/fase/7`)
-    expect(screen.getByText(/se salta la fase 6/)).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Continuar a la fase 6: Corregir' })).toHaveAttribute(
+      'href',
+      `${PAGINA}/fase/6`,
+    )
   })
 
-  it('desde la 6, que no se lanza aquí, ofrece continuar a la 7', async () => {
+  it('corregir es opcional: desde la 6 sin hacer se puede seguir a la 7', async () => {
     simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
     abrir(`${PAGINA}/fase/6`)
 
@@ -1428,7 +1444,7 @@ describe('Fases 5, 7 y 8', () => {
   })
 
   it('la última fase del dashboard no ofrece continuar', async () => {
-    simular({ estados: { [DOCUMENTO.id]: conHechas(7) } })
+    simular({ estados: { [DOCUMENTO.id]: conHechas(8) } })
     abrir(`${PAGINA}/fase/8`)
 
     await screen.findByRole('button', { name: 'Volver a pasar el Gate 2' })

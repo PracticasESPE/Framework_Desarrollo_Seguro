@@ -187,6 +187,7 @@ function documento(...fases: FaseDelDocumento[]): EstadoDocumento {
     servicios: null,
     gate1: null,
     priorizacion: null,
+    correcciones: null,
     integracion: null,
     gate2: null,
   }
