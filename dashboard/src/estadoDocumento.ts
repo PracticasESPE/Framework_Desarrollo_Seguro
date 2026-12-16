@@ -57,6 +57,7 @@ const DEL_ESTADO = new Map<number, (estado: EstadoDocumento) => unknown>([
   [3, (estado) => estado.servicios],
   [4, (estado) => estado.gate1],
   [5, (estado) => estado.priorizacion],
+  [6, (estado) => estado.correcciones],
   [7, (estado) => estado.integracion],
   [8, (estado) => estado.gate2],
 ])
@@ -75,6 +76,7 @@ const REQUIERE = new Map<number, number>([
   [3, 2],
   [4, 3],
   [5, 4],
+  [6, 5],
   [7, 3],
   [8, 7],
 ])

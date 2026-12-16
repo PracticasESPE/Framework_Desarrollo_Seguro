@@ -6,6 +6,7 @@ import {
   type EstadoDocumento,
 } from '../api'
 import { ArquitecturaPropuesta } from './ArquitecturaPropuesta'
+import { Correcciones } from './Correcciones'
 import { Gate1Servicios } from './Gate1Servicios'
 import { Gate2Sistema } from './Gate2Sistema'
 import { Priorizacion } from './Priorizacion'
@@ -17,10 +18,12 @@ interface Props {
   documento: DocumentoCargado
   fase: number
   estado: EstadoDocumento
+  /** Algo cambió desde el propio resultado: hay que releer el estado del documento. */
+  onCambio: () => void
 }
 
 /** Todo lo que dejó una fase del documento, sin ejecutarla otra vez: sale de lo guardado en disco. */
-export function DetalleFase({ documento, fase, estado }: Props) {
+export function DetalleFase({ documento, fase, estado, onCambio }: Props) {
   switch (fase) {
     case 1:
       return (
@@ -45,6 +48,10 @@ export function DetalleFase({ documento, fase, estado }: Props) {
     case 5:
       return estado.priorizacion ? (
         <Priorizacion resultado={estado.priorizacion} incrustado />
+      ) : null
+    case 6:
+      return estado.correcciones ? (
+        <Correcciones documento={documento.id} resultado={estado.correcciones} onCambio={onCambio} />
       ) : null
     case 7:
       return estado.integracion ? (

@@ -1,6 +1,6 @@
-# **Guía del dashboard: fases 1 a 5, 7 y 8 del framework**
+# **Guía del dashboard: fases 1 a 8 del framework**
 
-> **Estado (15/12):** desde el dashboard se hacen **siete fases**: 1 (requisitos), 2 (arquitectura), 3 (microservicios), 4 (Security Gate 1), 5 (priorizar los hallazgos), 7 (integración) y 8 (Security Gate 2). La 6, 9, 10 y 11 dicen «Aún no disponible».
+> **Estado (15/12):** desde el dashboard se hacen **ocho fases**: 1 (requisitos), 2 (arquitectura), 3 (microservicios), 4 (Security Gate 1), 5 (priorizar los hallazgos), 6 (corregirlos), 7 (integración) y 8 (Security Gate 2). La 9, 10 y 11 dicen «Aún no disponible».
 >
 > **Cómo usar esta guía:** la **Parte 2** es el paso a paso para mostrar y explicar el front, con dónde hacer clic, qué se ve y qué decir. La terminal aparece solo para instalar, levantar y apagar (Partes 0, 1 y 3).
 
@@ -39,7 +39,11 @@ tsc · ESLint · Semgrep · Gitleaks · Trivy · Hadolint ──► OPA decide: 
    ▼  FASE 5: priorizar (sin LLM, segundos)
 Hallazgos ordenados por urgencia, cada uno con su CWE, archivo y línea
    │
-   ▼  FASE 7: integrar (sin LLM, segundos)
+   ▼  FASE 6: corregir (con LLM; es opcional)
+El LLM propone cada corrección ──► se prueba en una copia (tsc · Jest · ESLint)
+   │
+   ▼  ⏸ PUNTO DE CONTROL: una persona lee el cambio y pulsa «Aplicar» o «Descartar»
+   │  FASE 7: integrar (sin LLM, segundos)
 Docker Compose: Traefik + Keycloak + una base de datos por servicio (+ RabbitMQ si hay eventos)
    │
    ▼  FASE 8: Security Gate 2, sobre el sistema completo
@@ -197,11 +201,12 @@ Si `grafo estado` o `grafo resumen` dicen **«Neo4j rechazó el usuario o la con
 
 ### **0.4 Ensayo general en el dashboard**
 
-El día anterior, deja listo el **documento A** de la Parte 2: uno pequeño (por ejemplo `evaluation\datasets\01_tienda_en_linea\requisitos.docx`) con las fases **1, 2, 3, 4, 5, 7 y 8 hechas**. Así:
+El día anterior, deja listo el **documento A** de la Parte 2: uno pequeño (por ejemplo `evaluation\datasets\01_tienda_en_linea\requisitos.docx`) con las fases **1 a 8 hechas**. Así:
 
 - se llena la caché del LLM, y en la demo la fase 2 responde en segundos y sin gastar cuota;
 - **la fase 3 queda generada**: tarda desde minutos hasta más de una hora y puede agotar la cuota diaria, así que no se lanza en vivo;
 - **los dos gates quedan con su resultado guardado**: el Gate 1 tarda unos 2 minutos por servicio y el Gate 2 instala y compila cada servicio;
+- **la fase 6 queda con sus propuestas guardadas**: buscarlas gasta cuota y tarda varios minutos. Deja al menos una sin aplicar para pulsar «Aplicar» en vivo;
 - compruebas que «Abrir en Mermaid Live» carga el diagrama (necesita internet);
 - compruebas cómo sale la prueba de inyección de prompt (Parte 2, paso 3).
 
@@ -270,7 +275,7 @@ Cada paso tiene tres cosas: **Haz** (dónde hacer clic), **Se ve** (qué señala
 
 **Antes de empezar, ten dos documentos:**
 
-- **Documento A, ya terminado hasta la fase 8** (hecho en el ensayo). Con él se enseñan las fases que tardan: la 3, la 4 y la 8.
+- **Documento A, ya terminado hasta la fase 8** (hecho en el ensayo). Con él se enseñan las fases que tardan: la 3, la 4, la 6 y la 8.
 - **Documento B, pequeño y sin procesar** (por ejemplo `evaluation\datasets\01_tienda_en_linea\requisitos.docx`). Con él se hace en vivo la subida y la fase 1.
 
 | Paso | Qué se muestra                           | Documento | En vivo o guardado | Minutos | ¿Versión corta? |
@@ -283,16 +288,17 @@ Cada paso tiene tres cosas: **Haz** (dónde hacer clic), **Se ve** (qué señala
 | 6    | Fase 3: microservicios                   | A         | Guardado           | 5       | Sí              |
 | 7    | Fase 4: Security Gate 1                  | A         | Guardado           | 6       | Sí              |
 | 8    | Fase 5: priorizar los hallazgos          | A         | En vivo (segundos) | 3       | Sí              |
-| 9    | Fase 7: integrar el sistema              | A         | En vivo (segundos) | 3       | Sí              |
-| 10   | Fase 8: Security Gate 2                  | A         | Guardado           | 5       | Sí              |
-| 11   | Las fases que aún no tienen botón (6, 9, 10 y 11) | A | —               | 1       | Sí              |
-| 12   | Gestión de documentos                    | Todos     | En vivo            | 3       | No              |
-| 13   | Repositorio de archivos                  | A         | En vivo            | 3       | No              |
-| 14   | Administrar un documento y preferencias  | B         | En vivo            | 2       | No              |
-| 15   | Qué pasa por dentro (si preguntan)       | —         | —                  | 4       | No              |
-| 16   | Cierre                                   | —         | —                  | 1       | Sí              |
+| 9    | Fase 6: corregir los hallazgos           | A         | Guardado           | 4       | Sí              |
+| 10   | Fase 7: integrar el sistema              | A         | En vivo (segundos) | 3       | Sí              |
+| 11   | Fase 8: Security Gate 2                  | A         | Guardado           | 5       | Sí              |
+| 12   | Las fases que aún no tienen botón (9, 10 y 11) | A   | —                  | 1       | Sí              |
+| 13   | Gestión de documentos                    | Todos     | En vivo            | 3       | No              |
+| 14   | Repositorio de archivos                  | A         | En vivo            | 3       | No              |
+| 15   | Administrar un documento y preferencias  | B         | En vivo            | 2       | No              |
+| 16   | Qué pasa por dentro (si preguntan)       | —         | —                  | 4       | No              |
+| 17   | Cierre                                   | —         | —                  | 1       | Sí              |
 
-Completo son unos **58 minutos**; la versión corta, unos **40**.
+Completo son unos **62 minutos**; la versión corta, unos **44**.
 
 ---
 
@@ -333,7 +339,7 @@ Completo son unos **58 minutos**; la versión corta, unos **40**.
 | **Menú lateral** | **Usar el framework** (el inicio), **Gestión de documentos** (la lista completa) y, dentro, **Repositorio de archivos** (todo lo que se ha generado). El botón ☰ lo abre y lo cierra |
 | **Inicio** | A la izquierda, la carga del documento y los **Documentos recientes**. A la derecha, **Actividad del motor** (qué está procesando ahora) y **Cómo avanza un documento** (las 11 fases) |
 
-> 💬 **Di:** «Esta es la idea completa. Entra un documento de requisitos escrito por un cliente y, pasando por 11 fases, sale un sistema de microservicios seguro. Aquí a la derecha están las 11 fases; las que tienen la marca cuadrada son los *Security Gates*, las paradas de seguridad. Hoy desde esta pantalla se hacen siete: de la 1 a la 5, la 7 y la 8. Y la regla de todo el framework es una: **la IA propone, pero las reglas deciden y una persona aprueba cada paso caro**.»
+> 💬 **Di:** «Esta es la idea completa. Entra un documento de requisitos escrito por un cliente y, pasando por 11 fases, sale un sistema de microservicios seguro. Aquí a la derecha están las 11 fases; las que tienen la marca cuadrada son los *Security Gates*, las paradas de seguridad. Hoy desde esta pantalla se hacen ocho: de la 1 a la 8. Y la regla de todo el framework es una: **la IA propone, pero las reglas deciden y una persona aprueba cada paso caro**.»
 
 ---
 
@@ -370,8 +376,8 @@ Documentos / requisitos.docx
 requisitos.docx   Cargado el … · tamaño · SHA-256 …
 ┌────────────────────────────────────────────────────────────────────┐
 │ (1)     (2)     (3)     (4)    (5)     (6)    (7)     (8)   …  (11)│  ← la pista de fases
-│ Requis. Arquit. Microse. Gate 1 Prior. Refinar Integr. Gate 2      │
-│ 42 %    Pend.   Pend.   Pend.  Pend.  Aún no  Pend.   Pend.        │
+│ Requis. Arquit. Microse. Gate 1 Prior. Correg. Integr. Gate 2      │
+│ 42 %    Pend.   Pend.   Pend.  Pend.  Pend.   Pend.   Pend.        │
 └────────────────────────────────────────────────────────────────────┘
 ┌────────────────────────────────────────────────────────────────────┐
 │ Adquisición de requisitos                              En curso    │  ← el panel de la fase elegida
@@ -463,13 +469,34 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 - Cuatro cifras: **Críticos, Altos, Medios y Bajos**.
 - La lista numerada: el número 1 es lo primero que hay que arreglar. Cada fila trae severidad, herramienta, regla, **CWE** (o «sin CWE» si no tiene), archivo y línea.
-- Debajo, el botón **«Continuar a la fase 7: …»**, con el aviso de que por ahora se salta la fase 6. Todas las fases terminadas traen ese botón para pasar a la siguiente.
+- Debajo, el botón **«Continuar a la fase 6: …»**. Todas las fases terminadas traen ese botón para pasar a la siguiente.
 
-> 💬 **Di:** «Un gate puede dejar muchos hallazgos, y la pregunta es por dónde empezar. Esta fase junta lo que encontró el Gate 1 con lo que la IA dejó pendiente en la fase 3, le pone su CWE cuando lo tiene, que es el identificador internacional de esa debilidad, y los ordena por urgencia. No usa IA ni gasta cuota. Es la lista de trabajo para la fase 6, que será la de corregirlos.»
+> 💬 **Di:** «Un gate puede dejar muchos hallazgos, y la pregunta es por dónde empezar. Esta fase junta lo que encontró el Gate 1 con lo que la IA dejó pendiente en la fase 3, le pone su CWE cuando lo tiene, que es el identificador internacional de esa debilidad, y los ordena por urgencia. No usa IA ni gasta cuota. Es la lista de trabajo para la fase 6, que es la de corregirlos.»
 
 ---
 
-### **Paso 9: fase 7, integrar el sistema (3 minutos)**
+### **Paso 9: fase 6, corregir los hallazgos (4 minutos)**
+
+**Haz:** pulsa **«Continuar a la fase 6»** (o haz clic en la fase 6). Enseña las propuestas guardadas del ensayo: **«Buscar correcciones»** gasta cuota y tarda varios minutos, porque cada propuesta se compila y se prueba.
+
+**Se ve:** el panel con una tarjeta por archivo. Cada una dice qué problemas atiende y en qué estado está:
+
+| La tarjeta dice | Significa | Qué se puede hacer |
+| --- | --- | --- |
+| **Por revisar** | La IA propuso un cambio y ese cambio compiló, pasó las pruebas del servicio y ESLint | Leer lo que cambia (en verde lo nuevo, en rojo lo que se quita) y pulsar **«Aplicar»** o **«Descartar»** |
+| **Aplicada** | Una persona la aprobó y ya está en el código | Volver a pasar el Gate 1 |
+| **Descartada** | Una persona no la quiso. El código no cambió | Nada |
+| **Para revisar a mano** | No se pudo corregir sola: el hallazgo está fuera de la lógica de negocio (plantilla, Dockerfile, dependencias) o ninguna propuesta pasó las pruebas | Leer el motivo |
+
+Pulsa **«Aplicar»** en una propuesta por revisar. Después señala la pista: **la fase 4 volvió a «Pendiente»**, porque el código cambió y el Gate 1 anterior ya no vale.
+
+Si no quieres corregir nada, el botón **«Continuar a la fase 7»** está igual: esta fase es opcional.
+
+> 💬 **Di:** «Aquí la IA intenta arreglar lo de la lista, pero no toca nada por su cuenta. Lee el archivo, propone el cambio y el motor lo prueba primero en una copia: tiene que compilar, pasar las pruebas del servicio y quitar el aviso. Solo si pasa, me lo enseña. Yo leo la diferencia y decido. Y en cuanto aplico algo, el Gate 1 deja de valer y hay que pasarlo otra vez: una corrección de la IA se revisa igual que el código original.»
+
+---
+
+### **Paso 10: fase 7, integrar el sistema (3 minutos)**
 
 **Haz:** pulsa **«Continuar a la fase 7»** (o haz clic en la fase 7) y después **«Integrar el sistema»** (o «Volver a integrar»). También tarda segundos.
 
@@ -484,7 +511,7 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 ---
 
-### **Paso 10: fase 8, el Security Gate 2 (5 minutos)**
+### **Paso 11: fase 8, el Security Gate 2 (5 minutos)**
 
 **Haz:** haz clic en la **fase 8**. Enseña el resultado guardado: lanzarla instala y compila cada servicio y tarda varios minutos.
 
@@ -500,21 +527,21 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 ---
 
-### **Paso 11: las fases que aún no tienen botón (1 minuto)**
+### **Paso 12: las fases que aún no tienen botón (1 minuto)**
 
-**Haz:** haz clic en la **fase 6** y después en la **9**.
+**Haz:** haz clic en la **fase 9**.
 
-**Se ve:** el estado **«Aún no disponible»** y el texto «Esta fase todavía no se lanza desde el dashboard». En la 6, además, el botón **«Continuar a la fase 7»** para no quedarse ahí.
+**Se ve:** el estado **«Aún no disponible»** y el texto «Esta fase todavía no se lanza desde el dashboard».
 
-> 💬 **Di:** «Y esto lo mostramos a propósito: el dashboard no finge lo que todavía no hace. La 6 es corregir los hallazgos, la 9 son las pruebas, la 10 la contenerización y la 11 el análisis dinámico con el Gate 3. Parte de ese trabajo ya corre por terminal y en GitHub Actions, por ejemplo las pruebas de integración con Testcontainers y las pruebas end-to-end por el gateway, pero todavía no tiene botón aquí.»
+> 💬 **Di:** «Y esto lo mostramos a propósito: el dashboard no finge lo que todavía no hace. La 9 son las pruebas, la 10 la contenerización y la 11 el análisis dinámico con el Gate 3. Parte de ese trabajo ya corre por terminal y en GitHub Actions, por ejemplo las pruebas de integración con Testcontainers y las pruebas end-to-end por el gateway, pero todavía no tiene botón aquí.»
 
 ---
 
-### **Paso 12: Gestión de documentos (3 minutos) · Abner**
+### **Paso 13: Gestión de documentos (3 minutos) · Abner**
 
 **Haz:** en el menú lateral, pulsa **«Gestión de documentos»**.
 
-**Se ve:** la tabla **«Documentos cargados»**, con Documento, Cargado, Tamaño, **Avance** y **Estado**. Avance son siete marcas, una por cada fase con botón. Estado dice qué le falta:
+**Se ve:** la tabla **«Documentos cargados»**, con Documento, Cargado, Tamaño, **Avance** y **Estado**. Avance son ocho marcas, una por cada fase con botón. Estado dice qué le falta:
 
 | Si dice | Significa |
 | --- | --- |
@@ -524,7 +551,7 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 | `Falta el Gate 1` / `Falta el Gate 2` | Hay algo generado que todavía no se revisó |
 | `Gate 1: 4 de 6 aprobados` / `Gate 2: …` | El gate se pasó y encontró algo |
 | `En curso: fase N` | El motor está trabajando en ese documento |
-| `Las 7 fases hechas` | Todo hecho y sin rechazos |
+| `Las 8 fases hechas` | Todo hecho y sin rechazos |
 
 > 💬 **Di:** «Con esto, de un vistazo sé en qué va cada proyecto. Y ese estado no está en el navegador: sale de lo que cada fase dejó en disco. Puedo cerrar todo, reiniciar la máquina, volver mañana y seguir donde quedé.»
 
@@ -532,7 +559,7 @@ requisitos.docx   Cargado el … · tamaño · SHA-256 …
 
 ---
 
-### **Paso 13: Repositorio de archivos (3 minutos)**
+### **Paso 14: Repositorio de archivos (3 minutos)**
 
 **Haz:** en el menú lateral, pulsa **«Repositorio de archivos»** y elige el documento A en el selector **Documento**.
 
@@ -552,7 +579,7 @@ Enseña dos cosas: abre el **Diagrama C4** con el ojo y después entra a la carp
 
 ---
 
-### **Paso 14: administrar un documento y preferencias (2 minutos)**
+### **Paso 15: administrar un documento y preferencias (2 minutos)**
 
 **Haz:** abre el documento B y enseña:
 
@@ -565,21 +592,22 @@ Enseña dos cosas: abre el **Diagrama C4** con el ojo y después entra a la carp
 
 ---
 
-### **Paso 15: qué pasa por dentro (4 minutos, solo si preguntan) · Abner**
+### **Paso 16: qué pasa por dentro (4 minutos, solo si preguntan) · Abner**
 
 > 💬 **Di:** «El dashboard es React y es solo la cara del motor, que es una API en FastAPI. Cada botón es una petición a esa API, así que lo mismo podría pedirlo otro sistema.»
 
 | Lo que hago en la pantalla | Lo que pide a la API |
 | --- | --- |
 | Subir un documento | `POST /documentos` |
-| Lanzar cualquier fase (1 a 5, 7 u 8) | `POST /ejecuciones`, con el número de fase |
+| Lanzar cualquier fase (1 a 8) | `POST /ejecuciones`, con el número de fase |
+| «Aplicar» o «Descartar» una corrección | `POST /documentos/{id}/correcciones/{número}` |
 | Ver el progreso en vivo | `GET /ejecuciones/{id}/eventos`, por Server-Sent Events |
 | «Cancelar» | `POST /ejecuciones/{id}/cancelar` |
 | Abrir la página de un documento | `GET /documentos/{id}/estado`, que se lee del disco |
 
 Cuatro ideas para responder casi cualquier pregunta:
 
-1. **Cada fase parte de lo que dejó otra en disco.** La 2 necesita la 1, la 3 la 2, la 4 la 3, la 5 la 4, la 7 la 3 y la 8 la 7. Si falta, el panel dice «Primero termina la fase N» con un enlace.
+1. **Cada fase parte de lo que dejó otra en disco.** La 2 necesita la 1, la 3 la 2, la 4 la 3, la 5 la 4, la 6 la 5, la 7 la 3 y la 8 la 7. Si falta, el panel dice «Primero termina la fase N» con un enlace.
 2. **Una ejecución a la vez.** Mientras el motor trabaja, los botones que lanzan otra se desactivan; ver lo guardado sigue disponible.
 3. **Repetir una fase deja pendientes las que dependen de ella**, para que no se muestre como válido un Gate sobre código que ya cambió.
 4. **Lo que escribe la IA se muestra siempre como texto**, nunca como HTML, y el panel se sirve con una política de contenido estricta.
@@ -588,11 +616,11 @@ La documentación interactiva de la API está en http://127.0.0.1:8000/docs, con
 
 ---
 
-### **Paso 16: cierre (1 minuto)**
+### **Paso 17: cierre (1 minuto)**
 
 **Haz:** deja en pantalla la pista de fases del documento A, con las fases hechas marcadas. Al terminar, pulsa **«Cerrar sesión»**.
 
-> 💬 **Di:** «Recapitulando lo que vimos sin salir de esta pantalla. Entró un documento en lenguaje natural. Salieron requisitos clasificados, una arquitectura validada por reglas y con sus decisiones justificadas, microservicios con código y pruebas, un análisis de seguridad de cada uno, la lista de qué corregir primero, el sistema integrado con gateway e identidad y un segundo análisis sobre el sistema completo. En cada paso caro decidió una persona, en cada aprobación decidió una regla, y de todo quedó evidencia.»
+> 💬 **Di:** «Recapitulando lo que vimos sin salir de esta pantalla. Entró un documento en lenguaje natural. Salieron requisitos clasificados, una arquitectura validada por reglas y con sus decisiones justificadas, microservicios con código y pruebas, un análisis de seguridad de cada uno, la lista de qué corregir primero, correcciones probadas que aprobó una persona, el sistema integrado con gateway e identidad y un segundo análisis sobre el sistema completo. En cada paso caro decidió una persona, en cada aprobación decidió una regla, y de todo quedó evidencia.»
 
 ---
 
@@ -634,12 +662,16 @@ La documentación interactiva de la API está en http://127.0.0.1:8000/docs, con
 | Recargaste la página y no aparece el progreso                                   | La API se reinició (el progreso vive en su memoria). Los resultados siguen en `salida\`: abre el documento y elige cada fase en la pista para verlos           |
 | Al pulsar un botón sale «Ya hay una ejecución en curso»                         | El motor procesa una cosa a la vez: espera a que termine la otra o pulsa «Cancelar» en ella                                                                                               |
 | Sale «Falta la fase 1», «Falta la fase 2» o «Falta la fase 3»                   | Cada fase parte de la anterior: procesa el documento, propón y aprueba la arquitectura, y genera los servicios, en ese orden                                                              |
-| Una fase dice «Aún no disponible» | Es correcto: la 6, 9, 10 y 11 todavía no se lanzan desde el dashboard (Parte 2, paso 11) |
+| Una fase dice «Aún no disponible» | Es correcto: la 9, 10 y 11 todavía no se lanzan desde el dashboard (Parte 2, paso 12) |
+| La fase 6 termina con todo «Para revisar a mano» | No es un fallo: esos hallazgos están fuera de la lógica de negocio o ninguna propuesta pasó tsc, Jest y ESLint. Cada tarjeta dice el motivo. Se puede seguir a la fase 7 |
+| La fase 6 dice que falta el ESLint del framework | Pasa una vez el Gate 1, que lo instala, o usa el paso 8 de la Parte 0 |
+| Al pulsar «Aplicar» sale que el archivo cambió | El código se modificó después de buscar la propuesta: pulsa **«Volver a buscar correcciones»** |
+| Después de aplicar una corrección, la 4 y la 5 dicen «Pendiente» | Es correcto: el código cambió. Vuelve a pasar el Gate 1 y a priorizar |
 | No aparece el botón «Continuar a la fase N» | Sale cuando la fase actual ya terminó y la siguiente se puede abrir: espera a que acabe, o mira si la fase dice «Falta la fase X». La fase 8 es la última con botón. Si debería salir y no sale, recarga con `Ctrl + F5` |
 | Sale «Tu sesión terminó. Vuelve a iniciar sesión.» | Pasó una hora sin usarla o 12 horas en total: vuelve a entrar. No se pierde nada de lo hecho |
 | Sale «Acceso restringido» | La cuenta no tiene el rol operador: créala con `acceso crear-operador` (Parte 1) |
 | La fase 8 dice que no corre aquí o que faltan herramientas | Necesita Docker en marcha, Node, Git Bash y Spectral (Parte 0, paso 8), con el motor local y no el del contenedor. Instala lo que falte y **reinicia la API** |
-| La fase 5, la 7 o la 8 dicen «Primero termina la fase N» | Cada una espera a otra: la 5 a la 4, la 7 a la 3 y la 8 a la 7. El mensaje trae el enlace a esa fase |
+| La fase 5, la 6, la 7 o la 8 dicen «Primero termina la fase N» | Cada una espera a otra: la 5 a la 4, la 6 a la 5, la 7 a la 3 y la 8 a la 7. El mensaje trae el enlace a esa fase |
 | Al pulsar la fase 1 o la 2 sale un aviso rojo en vez del detalle                | El archivo de esa fase no está en `salida\` o no se pudo leer. Si lo borraste, repite la fase                                                                                             |
 | La fase 3 dice «cuota diaria agotada» o termina con servicios sin completar     | Es el plan gratuito: la cuota diaria no se espera. Pulsa «Generar los que faltan» cuando se renueve (no repite lo completo) o prueba `LLM_NIVEL_PRUEBAS=rapido`, que gasta mucho menos pero cambia los resultados |
 | Un servicio sale «Incompleto» o una entidad «Sin lógica (para revisión)»        | No es un fallo de la demo: el LLM no logró código que compile en 3 intentos. Es el diseño: el motor no se fía del LLM                                                                     |
@@ -650,7 +682,7 @@ La documentación interactiva de la API está en http://127.0.0.1:8000/docs, con
 | El Gate 1 tarda o parece detenido                                               | Son unos 2 minutos por servicio. Si la barra sigue en 0 % tras «Preparando las herramientas», está descargando (imágenes de Docker, base de Trivy o ESLint) y el registro dice cuál. Mira el avance con `docker images` en otra terminal: deben ir apareciendo `gitleaks`, `trivy` y `hadolint` (Semgrep es la que más pesa, 1,5 GB). Se puede «Cancelar». En la demo, enseña la fase 4 de un documento que ya lo pasó |
 | El Gate 1 dice «Trivy fs falló por un error de la herramienta (código 1)», repetido, y cada reintento tarda unos 5 minutos | No pudo bajar la base de vulnerabilidades dentro del límite de Trivy. Con la versión actual del script se baja antes, con 30 minutos de margen. Comprueba que exista `.trivy-cache\db\trivy.db`; si tu red es muy lenta, descárgala tú (paso 8 de la instalación). Si `public.ecr.aws` está bloqueado, define `DB_TRIVY` y **reinicia la API** |
 | Actualizaste el código (`git pull`) o cambiaste `scripts\gate1-servicios.sh` y el dashboard no muestra los avisos nuevos | **Cancela** el Gate 1 en curso (editar el script mientras corre puede romperlo), **reinicia la API** y vuelve a pulsar «Pasar el Gate 1» |
-| Un servicio sale «Rechazado»                                                    | Es el gate funcionando: abre «Lo que bloquea el servicio» y la lista de hallazgos. Si es `no-unused-vars` o un espacio irregular, lo dejó el LLM; si es un probable falso positivo, lo decide una persona. Hoy el hallazgo no se corrige solo: es el refinamiento del sprint 5. Editar el archivo a mano sirve, pero el propio archivo avisa que se regenera, y hay que repetir el Gate 1 |
+| Un servicio sale «Rechazado»                                                    | Es el gate funcionando: abre «Lo que bloquea el servicio» y la lista de hallazgos. Si es `no-unused-vars` o un espacio irregular, lo dejó el LLM; si es un probable falso positivo, lo decide una persona. Prioriza en la fase 5 y deja que la fase 6 proponga la corrección. Editar el archivo a mano sirve, pero el propio archivo avisa que se regenera, y hay que repetir el Gate 1 |
 | En la fase 3 aparece «Pendiente: RF-0X…» en una entidad                          | No es un fallo: es lo que el LLM no pudo implementar en ese método. La entidad compila y pasa sus pruebas; lo pendiente no se prueba (Parte 2, paso 6) |
 | La fase 3 o la 4 no muestran resultados                                         | No hay nada guardado para ese documento: la fase no se hizo, o se generaron de nuevo los servicios (el Gate 1 anterior deja de valer)                                                     |
 | El enlace «Abrir en Mermaid Live» no carga el diagrama                          | Copia el código del desplegable y pégalo en https://mermaid.live a mano. Esto debió salir en el ensayo                                                                                    |
@@ -709,8 +741,9 @@ docker ps        # no debe aparecer framework-geo-neo4j-1
 | 13/12 | #263 | Fases 5, 7 y 8 en la API y el dashboard: «Priorizar los hallazgos», «Integrar el sistema» y «Pasar el Gate 2», cada una con su tarjeta de resultado | Solo se podían correr por terminal; ahora el recorrido hasta el Gate 2 se muestra sin salir del panel |
 | 14/12 | #266 | Pruebas de integración con Testcontainers en cada microservicio generado (PostgreSQL y RabbitMQ reales) | Las pruebas unitarias no comprobaban que el servicio funcionara contra su base de datos |
 | 14/12 | #268 | Pruebas end-to-end con Supertest a través del gateway, en el pipeline de GitHub Actions | Faltaba probar el sistema como lo usa un cliente: con token, por Traefik y contra cada base |
+| 15/12 | (sin PR) | Fase 6 en la API y el dashboard: el LLM propone correcciones para la lista de la fase 5, se prueban en una copia con tsc, Jest y ESLint, y una persona pulsa «Aplicar» o «Descartar». Aplicar deja pendientes los gates | La lista de la fase 5 no llevaba a ninguna parte en el panel: había que corregir a mano |
 
-**Pendiente en el dashboard:** los botones de las fases 6, 9, 10 y 11.
+**Pendiente en el dashboard:** los botones de las fases 9, 10 y 11.
 
 ---
 

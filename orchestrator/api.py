@@ -100,11 +100,14 @@ from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
 from orchestrator.llm import ProveedorLLM, crear_proveedor
+from orchestrator.refinement import correcciones as correcciones_fase6
 from orchestrator.resultados_fases import (
+    ResultadoCorrecciones,
     ResultadoGate2,
     ResultadoPriorizacion,
     ResultadoSistemaIntegrado,
 )
+from orchestrator.trabajos_fase6 import correcciones_guardadas, detalle_de, trabajo_fase6, vista
 from orchestrator.trabajos_fases_5_8 import (
     gate1_vigente,
     gate2_guardado,
@@ -426,8 +429,8 @@ def fabrica_contexto() -> CrearContexto | None:
     return contexto_graphrag_en_neo4j
 
 
-# Las fases que se lanzan desde la API. La 6 (refinar) aún no está en el motor.
-FaseEjecutable = Literal[1, 2, 3, 4, 5, 7, 8]
+# Las fases que se lanzan desde la API.
+FaseEjecutable = Literal[1, 2, 3, 4, 5, 6, 7, 8]
 
 
 class FaseDelDocumento(BaseModel):
@@ -447,6 +450,7 @@ class EstadoDocumento(BaseModel):
         default=None, description="Resultado del último Gate 1 sobre esos servicios, si se pasó"
     )
     priorizacion: ResultadoPriorizacion | None = None
+    correcciones: ResultadoCorrecciones | None = None
     integracion: ResultadoSistemaIntegrado | None = None
     gate2: ResultadoGate2 | None = None
 
@@ -504,7 +508,7 @@ def ver_estado_del_documento(
     del LLM): se puede reanudar sin repetir los que ya están.
     """
     try:
-        obtener_documento(carpeta, id_documento)
+        documento, _ = obtener_documento(carpeta, id_documento)
     except DocumentoNoEncontrado as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -547,7 +551,7 @@ def ver_estado_del_documento(
                 con_hallazgos=gate1.aprobados < len(gate1.servicios),
             )
         )
-    posteriores = _resultados_posteriores(destino_servicios, id_documento)
+    posteriores = _resultados_posteriores(destino_servicios, documento)
     fases += _fases_posteriores(posteriores, en_curso)
     return EstadoDocumento(
         documento=id_documento,
@@ -564,18 +568,20 @@ NOMBRES_FASES = {
     3: "Microservicios",
     4: "Gate 1",
     5: "Priorizar",
+    6: "Corregir",
     7: "Integración",
     8: "Gate 2",
 }
 
 
-def _resultados_posteriores(carpeta: Path, id_documento: str) -> dict[str, Any]:
-    """Lo que dejaron las fases 5, 7 y 8 sobre la última generación, si sigue vigente."""
-    ultima = ultima_fase3(carpeta, id_documento)
+def _resultados_posteriores(carpeta: Path, documento: DocumentoCargado) -> dict[str, Any]:
+    """Lo que dejaron las fases 5 a 8 sobre la última generación, si sigue vigente."""
+    ultima = ultima_fase3(carpeta, documento.id)
     if ultima is None:
-        return {"priorizacion": None, "integracion": None, "gate2": None}
+        return {"priorizacion": None, "correcciones": None, "integracion": None, "gate2": None}
     return {
         "priorizacion": priorizacion_guardada(ultima),
+        "correcciones": correcciones_guardadas(documento, ultima),
         "integracion": integracion_guardada(ultima),
         "gate2": gate2_guardado(ultima),
     }
@@ -585,6 +591,7 @@ def _fases_posteriores(
     resultados: dict[str, Any], en_curso: set[int | None]
 ) -> list[FaseDelDocumento]:
     priorizacion = resultados["priorizacion"]
+    correcciones = resultados["correcciones"]
     integracion = resultados["integracion"]
     gate2 = resultados["gate2"]
     decision = None if gate2 is None else ("Aprobado" if gate2.aprobado else "Rechazado")
@@ -594,6 +601,12 @@ def _fases_posteriores(
             NOMBRES_FASES[5],
             en_curso,
             None if priorizacion is None else f"{priorizacion.total} hallazgos",
+        ),
+        _fase_del_documento(
+            6,
+            NOMBRES_FASES[6],
+            en_curso,
+            None if correcciones is None else detalle_de(correcciones),
         ),
         _fase_del_documento(
             7,
@@ -703,9 +716,10 @@ class SolicitudEjecucion(BaseModel):
         "microservicios, que parte de la arquitectura aprobada en la fase 2 y gasta llamadas "
         "al LLM. 4: Security Gate 1 (análisis estático) sobre los servicios de la fase 3; no usa "
         "el LLM pero necesita Docker y tarda unos 2 minutos por servicio. 5: ordena los hallazgos "
-        "del Gate 1 y lo que la fase 3 dejó pendiente. 7: escribe el Compose, las rutas y el realm "
-        "del sistema generado. 8: Security Gate 2 sobre ese sistema; necesita Docker, Node y "
-        "Spectral. Las tres van sin LLM",
+        "del Gate 1 y lo que la fase 3 dejó pendiente. 6: el LLM propone correcciones para esa "
+        "lista y las prueba en una copia; no cambia el código hasta que se aplican. 7: escribe "
+        "el Compose, las rutas y el realm del sistema generado. 8: Security Gate 2 sobre ese "
+        "sistema; necesita Docker, Node y Spectral. La 5, la 7 y la 8 van sin LLM",
     )
     reanudar: bool = Field(
         default=False,
@@ -740,6 +754,15 @@ def _trabajo_posterior(
     return trabajo_fase8(documento, carpeta)
 
 
+def _trabajo_de_correcciones(
+    documento: DocumentoCargado, carpeta: Path, crear_llm: Callable[[], ProveedorLLM]
+) -> Trabajo:
+    ultima = ultima_fase3(carpeta, documento.id)
+    if ultima is None or priorizacion_guardada(ultima) is None:
+        _rechazar("Falta la fase 5: prioriza los hallazgos antes de buscar correcciones")
+    return trabajo_fase6(documento, carpeta, crear_llm)
+
+
 def _rechazar(motivo: str) -> NoReturn:
     raise HTTPException(status_code=409, detail=motivo)
 
@@ -753,7 +776,7 @@ def _rechazar(motivo: str) -> NoReturn:
         404: respuesta_de_error("No existe el documento"),
         409: respuesta_de_error(
             "Ya hay una ejecución en curso (el motor procesa un documento a la vez), falta la "
-            "fase de la que parte la pedida (2→1, 3→2, 4→3, 5→4, 7→3, 8→7) o a este motor le "
+            "fase de la que parte la pedida (2→1, 3→2, 4→3, 5→4, 6→5, 7→3, 8→7) o a este motor le "
             "faltan sus herramientas (4 y 8)"
         ),
     },
@@ -800,6 +823,8 @@ def iniciar_ejecucion(
         raise HTTPException(status_code=422, detail="«reanudar» solo vale para la fase 3")
     if solicitud.fase in (5, 7, 8):
         trabajo = _trabajo_posterior(solicitud.fase, documento, destino_servicios, gate2)
+    elif solicitud.fase == 6:
+        trabajo = _trabajo_de_correcciones(documento, destino_servicios, crear_llm)
     elif solicitud.fase == 4:
         if not gate1:
             raise HTTPException(
@@ -843,6 +868,64 @@ def iniciar_ejecucion(
         raise HTTPException(status_code=409, detail=str(error)) from error
     respuesta.headers["Location"] = f"/ejecuciones/{ejecucion.id}"
     return al_crear
+
+
+class DecisionSobrePropuesta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    accion: Literal["aplicar", "descartar"]
+
+
+@motor.post(
+    "/documentos/{id_documento}/correcciones/{numero}",
+    tags=["documentos"],
+    summary="Aplicar o descartar una corrección propuesta por la fase 6",
+    responses={
+        404: respuesta_de_error("El documento o la propuesta no existen"),
+        409: respuesta_de_error(
+            "La propuesta ya se decidió, el archivo cambió o el motor está procesando el documento"
+        ),
+    },
+)
+def decidir_correccion(
+    id_documento: IdDocumento,
+    numero: int,
+    decision: DecisionSobrePropuesta,
+    request: Request,
+    carpeta: Carpeta,
+    destino_servicios: CarpetaServicios,
+    registro: Registro,
+) -> ResultadoCorrecciones:
+    """Aplicar escribe el cambio en el servicio e invalida el Gate 1 y el Gate 2."""
+    try:
+        documento, _ = obtener_documento(carpeta, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    try:
+        with registro.sin_ejecutar(id_documento):
+            ultima, guardadas = _decidir(destino_servicios, id_documento, numero, decision)
+    except (EjecucionEnCurso, DocumentoEnBorrado) as error:
+        _rechazar(str(error))
+    auditar(request, f"correccion_{decision.accion}", documento=id_documento)
+    return vista(documento, ultima, guardadas)
+
+
+def _decidir(
+    carpeta: Path, id_documento: str, numero: int, decision: DecisionSobrePropuesta
+) -> tuple[Path, correcciones_fase6.Correcciones]:
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        raise HTTPException(status_code=404, detail="El documento no tiene servicios generados")
+    accion = {
+        "aplicar": correcciones_fase6.aplicar,
+        "descartar": correcciones_fase6.descartar,
+    }[decision.accion]
+    try:
+        return ultima, accion(ultima, numero)
+    except correcciones_fase6.PropuestaNoExiste as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except correcciones_fase6.ErrorPropuesta as error:
+        _rechazar(str(error))
 
 
 @motor.get(

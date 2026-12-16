@@ -1,10 +1,12 @@
-"""Lo que las fases 5, 7 y 8 muestran en el dashboard.
+"""Lo que las fases 5, 6, 7 y 8 muestran en el dashboard.
 
 Son vistas reducidas de lo que dejan los módulos de cada fase: sin rutas de la máquina, sin el
 contenido del `.env` y con la lista de hallazgos acotada.
 """
 
 from __future__ import annotations
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +40,26 @@ class ResultadoPriorizacion(BaseModel):
     )
     por_severidad: dict[str, int]
     primeros: list[HallazgoPriorizado] = Field(description="Los más urgentes, en orden")
+
+
+class PropuestaDeCorreccion(BaseModel):
+    id: int
+    estado: Literal["lista", "aplicada", "descartada", "manual"]
+    severidad: str
+    servicio: str
+    archivo: str | None = None
+    hallazgos: list[str] = Field(description="Lo que se pedía corregir en ese archivo")
+    explicacion: str | None = None
+    diff: str | None = Field(default=None, description="El cambio propuesto, en formato unificado")
+    motivo: str | None = Field(default=None, description="Por qué queda para revisión manual")
+
+
+class ResultadoCorrecciones(BaseModel):
+    """Fase 6: lo que propone la IA y qué se decidió sobre cada propuesta."""
+
+    documento: str
+    carpeta: str
+    propuestas: list[PropuestaDeCorreccion]
 
 
 class RutaDelSistema(BaseModel):

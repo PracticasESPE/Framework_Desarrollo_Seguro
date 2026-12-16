@@ -52,7 +52,9 @@ interface Props {
 export function Documento(props: Props) {
   const { documento, fases, faseElegida, seguimiento, ocupado, fallo, version } = props
   // App monta una página nueva por documento (key), así que el id no cambia aquí.
-  const carga = useEstadoDocumento(documento.id, version)
+  // También se relee cuando se decide algo desde el resultado de una fase.
+  const [decisiones, setDecisiones] = useState(0)
+  const carga = useEstadoDocumento(documento.id, `${version}|${decisiones}`)
   const estado = carga.tipo === 'listo' ? carga.estado : undefined
   const propia = seguimiento.seguida?.documento === documento.id ? seguimiento.seguida : null
   const otra = seguimiento.seguida && !propia && !seguimiento.terminada ? seguimiento.seguida : null
@@ -131,6 +133,7 @@ export function Documento(props: Props) {
           ocupado={ocupado}
           error={fallo?.fase === fase.numero ? fallo.mensaje : null}
           onLanzar={(reanudar) => props.onLanzar(fase.numero, reanudar)}
+          onCambio={() => setDecisiones((n) => n + 1)}
         />
       ) : (
         <p className="vacio">El pipeline no tiene una fase {activa}.</p>

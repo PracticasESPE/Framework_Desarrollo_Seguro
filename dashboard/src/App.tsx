@@ -43,6 +43,7 @@ const INICIAR = new Map<number, (documento: string, reanudar: boolean) => Promis
   [3, (documento, reanudar) => iniciarFase3(documento, reanudar)],
   [4, (documento) => iniciarFase4(documento)],
   [5, (documento) => iniciarFasePosterior(documento, 5)],
+  [6, (documento) => iniciarFasePosterior(documento, 6)],
   [7, (documento) => iniciarFasePosterior(documento, 7)],
   [8, (documento) => iniciarFasePosterior(documento, 8)],
 ])

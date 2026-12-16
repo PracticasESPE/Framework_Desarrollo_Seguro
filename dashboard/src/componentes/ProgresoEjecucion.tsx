@@ -49,6 +49,13 @@ const TEXTOS_FASE5 = {
   reintento: 'volver a priorizar',
 }
 
+const TEXTOS_FASE6 = {
+  titulo: 'Progreso de las correcciones',
+  intro:
+    'Fase 6 con %: la IA propone un cambio por archivo y cada uno se prueba en una copia con tsc, Jest y ESLint. Tarda alrededor de un minuto por archivo.',
+  reintento: 'volver a buscar correcciones',
+}
+
 const TEXTOS_FASE7 = {
   titulo: 'Progreso de la integración',
   intro: 'Fase 7 con %: se escriben el Docker Compose, las rutas del gateway y el realm.',
@@ -68,6 +75,7 @@ const TEXTOS = new Map([
   [3, TEXTOS_FASE3],
   [4, TEXTOS_FASE4],
   [5, TEXTOS_FASE5],
+  [6, TEXTOS_FASE6],
   [7, TEXTOS_FASE7],
   [8, TEXTOS_FASE8],
 ])

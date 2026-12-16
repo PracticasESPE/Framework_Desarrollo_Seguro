@@ -50,6 +50,8 @@ interface Props {
   error: string | null
   /** Con `reanudar`, la fase 3 genera solo los servicios que faltan. */
   onLanzar: (reanudar: boolean) => void
+  /** Se decidió algo desde el resultado de la fase: hay que releer el estado del documento. */
+  onCambio: () => void
 }
 
 /** Todo lo de una fase del documento: qué hace, cómo lanzarla, su progreso y lo que dejó. */
@@ -71,13 +73,10 @@ export function PanelFase(props: Props) {
       </p>
 
       {situacion.clave === 'fuera' ? (
-        <>
-          <p className="vacio">
-            Esta fase todavía no se lanza desde el dashboard. Cuando lo haga, aquí verás su estado y
-            lo que deje para este documento.
-          </p>
-          <Siguiente {...props} />
-        </>
+        <p className="vacio">
+          Esta fase todavía no se lanza desde el dashboard. Cuando lo haga, aquí verás su estado y lo
+          que deje para este documento.
+        </p>
       ) : (
         <>
           <Acciones {...props} />
@@ -103,25 +102,23 @@ export function PanelFase(props: Props) {
   )
 }
 
-/** Desde aquí se puede seguir: la fase dejó su resultado o no se lanza desde el dashboard. */
-const PERMITE_SEGUIR: SituacionFase['clave'][] = ['hecha', 'incompleta', 'con_hallazgos', 'fuera']
+/** Desde aquí se puede seguir: la fase dejó su resultado. */
+const PERMITE_SEGUIR: SituacionFase['clave'][] = ['hecha', 'incompleta', 'con_hallazgos']
+/** Fases que se pueden dejar sin hacer: desde ellas se sigue aunque no tengan resultado. */
+const OPCIONALES = new Set([6])
 
-/** El enlace a la siguiente fase que se lanza desde el dashboard, si ya se puede lanzar. */
+/** El enlace a la siguiente fase, si ya se puede lanzar. */
 function Siguiente({ documento, fase, estado, situacion }: Props) {
-  if (!estado || !PERMITE_SEGUIR.includes(situacion.clave)) return null
+  if (!estado) return null
+  const sinHacer = situacion.clave === 'pendiente' && OPCIONALES.has(fase.numero)
+  if (!sinHacer && !PERMITE_SEGUIR.includes(situacion.clave)) return null
   const siguiente = estado.fases.find((f) => f.fase > fase.numero)
   if (!siguiente || faseQueFalta(siguiente.fase, estado) !== null) return null
-  const saltada = fase.numero + 1
   return (
     <div className="siguiente">
       <a className="boton" href={enlace({ pagina: 'documento', id: documento.id, fase: siguiente.fase })}>
         Continuar a la fase {siguiente.fase}: {siguiente.nombre}
       </a>
-      {siguiente.fase > saltada && (
-        <p className="siguiente__nota">
-          Por ahora se salta la fase {saltada}: todavía no se lanza desde el dashboard.
-        </p>
-      )}
     </div>
   )
 }
@@ -241,6 +238,8 @@ function botonesDe(
       return [pendiente ? boton('Pasar el Gate 1') : boton('Volver a pasar el Gate 1', false)]
     case 5:
       return [pendiente ? boton('Priorizar los hallazgos') : boton('Volver a priorizar', false)]
+    case 6:
+      return [pendiente ? boton('Buscar correcciones') : boton('Volver a buscar correcciones', false)]
     case 7:
       return [pendiente ? boton('Integrar el sistema') : boton('Volver a integrar', false)]
     case 8:
@@ -258,7 +257,7 @@ function textoFaltan(estado: EstadoDocumento): string {
 }
 
 /** Lo que dejó la fase: lo que acaba de llegar en vivo o, si no, lo guardado en disco. */
-function Resultado({ documento, fase, estado, ejecucion }: Props) {
+function Resultado({ documento, fase, estado, ejecucion, onCambio }: Props) {
   const eventos = ejecucion?.eventos ?? []
   const enVivo = resultadoEnVivo(fase.numero, eventos)
   if (enVivo) return enVivo
@@ -271,6 +270,7 @@ function Resultado({ documento, fase, estado, ejecucion }: Props) {
       documento={documento}
       fase={fase.numero}
       estado={estado}
+      onCambio={onCambio}
     />
   )
 }
@@ -332,6 +332,15 @@ const EXPLICACION = new Map<number, { intro: string; pasos: string[] }>([
     pasos: [
       'A cada hallazgo se le asigna su debilidad (CWE) y un puesto según la severidad.',
       'No usa el LLM ni Docker: tarda segundos.',
+    ],
+  }],
+  [6, {
+    intro:
+      'La IA propone cómo corregir los hallazgos de la fase 5. Te enseña cada cambio y no cambia nada hasta que tú lo apliques.',
+    pasos: [
+      'Trabaja solo sobre las reglas de negocio de cada entidad, que es lo que escribió la IA en la fase 3. Lo demás queda para revisión manual.',
+      'Cada propuesta se prueba en una copia del servicio: solo se ofrece si compila, pasan sus pruebas y ESLint no encuentra errores nuevos.',
+      'Gasta llamadas al LLM y tarda alrededor de un minuto por archivo, hasta 10 archivos. Es opcional: puedes seguir a la fase 7 sin corregir nada.',
     ],
   }],
   [7, {
