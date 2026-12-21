@@ -17,7 +17,7 @@ o pendientes. Lo parcial no se presenta como terminado.
 | 17/12 | Pipeline de las fases 1 a 9 con un documento | Pendiente. Requiere ejecutar el LLM y Docker sobre un documento | — |
 | 18/12 | Informe del sprint 6 y lista de pendientes | Hecho (este documento) | `docs/sprints/sprint6-informe.md` |
 
-Los PR #264 a #270 están fusionados en `dev`, salvo el lint de #271 (pendiente de fusionar).
+El contenido de los PR #264 a #269 está en `dev` desde el PR #270, ya fusionado. El lint de #271 sigue pendiente de fusionar.
 
 ## Pendientes para después del receso (19/12 a 03/01)
 
