@@ -2691,6 +2691,58 @@ def integracion_e2e(
     typer.echo(f"  npm test --prefix {destino}")
 
 
+@integracion_app.command("contrato")
+def integracion_contrato(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema levantado (la que tiene sistema.json)."),
+    ],
+    contratos: Annotated[
+        Path, typer.Option(help="Carpeta con los contratos OpenAPI que deja el Gate 2.")
+    ] = Path("salida/openapi/sistema"),
+    ejemplos: Annotated[
+        int, typer.Option(min=1, help="Casos que Schemathesis genera por operación y fase.")
+    ] = 10,
+    salida: Annotated[
+        Path | None, typer.Option(help="Dónde dejar los reportes (por defecto <carpeta>/contrato).")
+    ] = None,
+    paralelo: Annotated[
+        int, typer.Option(min=1, help="Servicios que se prueban a la vez (uno por contenedor).")
+    ] = 1,
+) -> None:
+    """Pruebas de contrato y fuzzing con Schemathesis sobre cada servicio (fase 9).
+
+    Necesita el sistema levantado y sus contratos (Gate 2). Sale con código 1 si algún servicio
+    respondió con un error 500 o si quedó alguna operación sin probar; los demás hallazgos se
+    reportan sin hacer fallar el comando.
+    """
+    from orchestrator.integration import contrato
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    opciones = contrato.Opciones(
+        contratos=contratos,
+        salida=salida or carpeta / "contrato",
+        ejemplos=ejemplos,
+        paralelo=paralelo,
+    )
+    try:
+        resumen = contrato.probar_contratos(carpeta, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for s in resumen.servicios:
+        typer.echo(
+            f"  {s.servicio}: {s.operaciones} operaciones, {s.errores500} errores 500, "
+            f"{s.sin_probar} sin probar"
+        )
+    typer.echo(
+        f"Errores 500 en total: {resumen.errores500}; sin probar: {resumen.sin_probar}. "
+        f"Reporte en {opciones.salida}"
+    )
+    if not resumen.aprobado:
+        raise typer.Exit(1)
+
+
 refinamiento_app = typer.Typer(
     help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
 )
