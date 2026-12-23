@@ -54,7 +54,61 @@ Spectral (contratos de API) · Conftest (Compose) ──► OPA decide: «Aproba
 
 ---
 
-## **Parte 0: instalación y comprobación (una sola vez, y repasar 30 minutos antes de la demo)**
+## **La forma corta: levantar todo con Docker**
+
+El dashboard, el motor, Neo4j y las herramientas de los Security Gates van en el mismo Docker Compose. **Solo necesitas Docker Desktop abierto («Engine running») y tu `.env`** (cómo llenarlo está en la Parte 0, paso 3). No hace falta instalar Python, Node, OPA ni ninguna herramienta de seguridad: con esta forma te saltas las Partes 0 y 1 enteras.
+
+Todo en PowerShell, en la carpeta del proyecto.
+
+**1. Levántalo.**
+
+```powershell
+docker compose up -d --build --wait api
+```
+
+La primera vez construye la imagen: cuenta unos 15 a 30 minutos según tu internet, y unos 7 GB de disco. Las siguientes veces tarda unos 2 minutos, porque carga el conocimiento en Neo4j cada vez que se levanta.
+
+**2. Crea tu cuenta (solo la primera vez).**
+
+```powershell
+docker compose exec api python -m orchestrator.cli acceso crear-operador nombre.apellido
+```
+
+Te pide la contraseña dos veces, de 12 caracteres o más. **Mientras la escribes no se ve nada, es normal.** Esta cuenta vive en Docker: es distinta de la que hayas creado con el motor local.
+
+**3. Entra en http://127.0.0.1:8001.** Desde ahí es igual: sigue con la Parte 2.
+
+### El día a día
+
+| Quieres                                   | Comando                                    |
+| ----------------------------------------- | ------------------------------------------ |
+| Levantarlo otro día                       | `docker compose up -d --wait api`          |
+| Levantarlo después de un `git pull`       | `docker compose up -d --build --wait api`  |
+| Apagarlo (no se pierde nada)              | `docker compose stop`                      |
+| Ver qué está pasando si algo falla        | `docker compose logs --tail 100 api`       |
+
+**Nunca uses `docker compose down -v`:** la `-v` borra los volúmenes, que es donde están tus documentos, tus resultados, tus cuentas y el grafo.
+
+### Traer los documentos que ya tenías en `salida\`
+
+Docker guarda los documentos en su propio volumen, así que al entrar por primera vez la lista sale vacía. Para copiar los que hiciste con el motor local (tu carpeta se monta en solo lectura, no se toca):
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}\salida:/origen:ro" api sh -c "tar -C /origen --exclude=node_modules --exclude=.dependencias --exclude=./security -cf - . | tar -C /app/salida -xf -"
+```
+
+Recarga la página y ahí están. Si ya tenías en Docker un documento con el mismo nombre de archivo, se reemplaza por el de `salida\`.
+
+### Qué queda fuera
+
+- **Arrancar los microservicios generados.** La fase 7 escribe su propio `docker-compose.yml`, pero levantar ese sistema se hace desde tu máquina: el motor no tiene acceso a Docker, a propósito, porque ejecuta código que escribió el LLM.
+- **Ollama y opencode**, si los usas como proveedor de LLM, siguen corriendo en tu máquina. Con Groq, Gemini, OpenRouter o DeepSeek no hay que hacer nada.
+
+---
+
+## **Parte 0: instalación y comprobación con el motor local (una sola vez, y repasar 30 minutos antes de la demo)**
+
+> Si usas la forma corta con Docker, sáltate esta parte y la Parte 1.
 
 Esta es la única parte con terminal larga. Si todo lo de aquí está en verde, el dashboard no debería dar errores de entorno durante la demo. Todo en PowerShell, en la carpeta del proyecto.
 
@@ -265,7 +319,7 @@ Otras pestañas que conviene tener abiertas:
 - **Neo4j:** http://localhost:7474 (usuario `neo4j`, con la contraseña de tu `.env`), solo si preguntan por el grafo
 - **La carpeta `salida\`** en el explorador, para enseñar lo que se guarda en disco
 
-**Alternativa con todo en Docker:** `docker compose up -d --build --wait`, la cuenta se crea con `docker compose exec api python -m orchestrator.cli acceso crear-operador nombre.apellido` y el panel queda en http://127.0.0.1:8001. Ese Compose exige el `.env` completo, sus cuentas son distintas de las locales y en el contenedor no corren los Security Gates.
+**Alternativa con todo en Docker**, sin instalar Python, Node ni OPA: ver «La forma corta: levantar todo con Docker», al principio de la guía.
 
 ---
 
@@ -670,7 +724,7 @@ La documentación interactiva de la API está en http://127.0.0.1:8000/docs, con
 | No aparece el botón «Continuar a la fase N» | Sale cuando la fase actual ya terminó y la siguiente se puede abrir: espera a que acabe, o mira si la fase dice «Falta la fase X». La fase 8 es la última con botón. Si debería salir y no sale, recarga con `Ctrl + F5` |
 | Sale «Tu sesión terminó. Vuelve a iniciar sesión.» | Pasó una hora sin usarla o 12 horas en total: vuelve a entrar. No se pierde nada de lo hecho |
 | Sale «Acceso restringido» | La cuenta no tiene el rol operador: créala con `acceso crear-operador` (Parte 1) |
-| La fase 8 dice que no corre aquí o que faltan herramientas | Necesita Docker en marcha, Node, Git Bash y Spectral (Parte 0, paso 8), con el motor local y no el del contenedor. Instala lo que falte y **reinicia la API** |
+| La fase 8 dice que no corre aquí o que faltan herramientas | Con Docker Compose vienen en la imagen: reconstrúyela con `docker compose up -d --build --wait api`. Con el motor local necesita Docker en marcha, Node, Git Bash y Spectral (Parte 0, paso 8): instala lo que falte y **reinicia la API** |
 | La fase 5, la 6, la 7 o la 8 dicen «Primero termina la fase N» | Cada una espera a otra: la 5 a la 4, la 6 a la 5, la 7 a la 3 y la 8 a la 7. El mensaje trae el enlace a esa fase |
 | Al pulsar la fase 1 o la 2 sale un aviso rojo en vez del detalle                | El archivo de esa fase no está en `salida\` o no se pudo leer. Si lo borraste, repite la fase                                                                                             |
 | La fase 3 dice «cuota diaria agotada» o termina con servicios sin completar     | Es el plan gratuito: la cuota diaria no se espera. Pulsa «Generar los que faltan» cuando se renueve (no repite lo completo) o prueba `LLM_NIVEL_PRUEBAS=rapido`, que gasta mucho menos pero cambia los resultados |

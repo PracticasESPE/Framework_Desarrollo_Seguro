@@ -16,7 +16,8 @@ set +e
 PEDIDO=${1//\\//}
 SISTEMA_ABS=""
 if [ -n "$PEDIDO" ]; then SISTEMA_ABS=$(cd "$PEDIDO" 2>/dev/null && pwd -P); fi
-cd "$(git rev-parse --show-toplevel)" || exit 2
+# En la imagen del motor no hay .git: la raíz es la carpeta que contiene a scripts/.
+cd "$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/.." && pwd))" || exit 2
 RAIZ=$PWD
 # Docker necesita la ruta nativa en Git Bash de Windows, y que no convierta las del contenedor.
 if command -v cygpath >/dev/null 2>&1; then RAIZ=$(cygpath -m "$RAIZ"); fi
@@ -102,7 +103,11 @@ reglas_propias() {
     | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s||'[]');console.log([...new Set(r.map(x=>String(x.code)).filter(c=>c.startsWith('fw-')))].sort().join(' '))})"
 }
 
-conftest() { MSYS_NO_PATHCONV=1 docker run --rm -v "$RAIZ:/project" -w /project "$CONFTEST_IMG" "$@"; }
+# Con GATES_NATIVOS=1 (la imagen del motor) Conftest está instalado; si no, corre con Docker.
+conftest() {
+  if [ -n "${GATES_NATIVOS:-}" ]; then command conftest "$@"; return; fi
+  MSYS_NO_PATHCONV=1 docker run --rm -v "$RAIZ:/project" -w /project "$CONFTEST_IMG" "$@"
+}
 
 # El código generado se ejecuta aquí, así que no hereda el entorno de la terminal (claves,
 # contraseñas, cadenas de conexión): solo lo que Node necesita. Son las mismas listas que usa la
@@ -214,6 +219,7 @@ fi
 
 echo "=== 4/4 Conftest: políticas de Docker Compose ($POLITICAS) ==="
 for intento in 1 2 3; do
+  if [ -n "${GATES_NATIVOS:-}" ]; then break; fi
   docker pull --quiet "$CONFTEST_IMG" >/dev/null && break
   if [ "$intento" -lt 3 ]; then
     echo "::warning::Reintento $intento de 2 al descargar $CONFTEST_IMG"

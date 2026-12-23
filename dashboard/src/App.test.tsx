@@ -1196,7 +1196,7 @@ describe('Fase 3', () => {
 })
 
 describe('Fase 4 (Gate 1)', () => {
-  it('explica que el Gate 1 no corre en el contenedor y no ofrece lanzarlo', async () => {
+  it('explica cómo conseguir las herramientas que faltan y no ofrece lanzar el Gate 1', async () => {
     const api = simularApi({ estados: { [DOCUMENTO.id]: CON_FASE3 } })
     const atender = api.getMockImplementation()!
     api.mockImplementation((entrada, init) =>
@@ -1211,7 +1211,9 @@ describe('Fase 4 (Gate 1)', () => {
     )
     abrir(`${PAGINA}/fase/4`)
 
-    expect(await screen.findByText(/no corre dentro del contenedor/)).toBeInTheDocument()
+    const aviso = await screen.findByText(/le faltan herramientas para esta fase/)
+    expect(aviso).toHaveTextContent('docker compose up -d --build --wait api')
+    expect(aviso).not.toHaveTextContent('no corre dentro del contenedor')
     expect(screen.queryByRole('button', { name: /Gate 1/ })).not.toBeInTheDocument()
   })
 

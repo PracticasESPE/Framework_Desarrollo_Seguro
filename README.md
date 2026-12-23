@@ -111,19 +111,22 @@ Neo4j, RabbitMQ, Keycloak y PostgreSQL. **Todas son obligatorias:** si falta alg
 contraseña conocida. Desde la raíz del proyecto ejecuta:
 
 ```powershell
-docker compose up -d --build --wait
+docker compose up -d --build --wait api
 ```
 
 El [dashboard](http://127.0.0.1:8001/) y la API comparten el puerto `FRAMEWORK_PORT`.
-El mismo archivo inicia Neo4j y carga la base de conocimiento antes de arrancar la API.
-También inicia RabbitMQ, Keycloak y el PostgreSQL de usuarios. Los puertos se publican en
-`127.0.0.1`. Las salidas generadas y las cuentas del panel se conservan en el volumen de Docker.
+Ese comando inicia también Neo4j y carga la base de conocimiento antes de arrancar la API. Sin
+`api` al final se inician además RabbitMQ, Keycloak y el PostgreSQL de usuarios, que el panel no
+necesita. Los puertos se publican en `127.0.0.1`. Las salidas generadas y las cuentas del panel se
+conservan en el volumen de Docker.
+
+No hace falta instalar nada más: la imagen del motor trae Node, OPA y las herramientas de los
+Gates 1 y 2 (Semgrep, Gitleaks, Trivy, Hadolint, ESLint, Spectral y Conftest), y no monta el socket
+de Docker. El paso a paso está en [docs/guia.md](docs/guia.md).
 
 El contenedor del motor solo recibe del `.env` lo que usa (claves de LLM, Neo4j y Telegram), no
 las contraseñas de RabbitMQ, Keycloak ni las bases, y arranca sin capacidades añadidas. Las
-imágenes de terceros van fijadas por digest. **El Gate 1 (fase 4) no corre dentro de ese
-contenedor**: necesita Docker y los scripts del repositorio, y el panel lo avisa; pásalo con el
-motor local (`uv run python -m orchestrator.cli api`).
+imágenes de terceros van fijadas por digest.
 
 La base de evaluación se inicia solo cuando la necesitas con `docker compose up -d benchmark-db`.
 El entorno temporal de DAST se encuentra en el perfil `dast`, que usa su propio proyecto y su

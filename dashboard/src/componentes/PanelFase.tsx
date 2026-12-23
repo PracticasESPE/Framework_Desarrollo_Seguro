@@ -179,10 +179,9 @@ function Acciones({ documento, fase, estado, ocupado, onLanzar }: Props) {
 function SinHerramientas({ numero }: { numero: number }) {
   return (
     <p className="panel__bloqueo">
-      Esta fase no corre dentro del contenedor del motor: necesita Docker
-      {numero === 8 && ', Node, Spectral'} y los scripts del repositorio. Pásala desde tu equipo con
-      el motor local (<code>uv run python -m orchestrator.cli api</code>); si ya lo usas, comprueba
-      que tenga esas herramientas.
+      A este motor le faltan herramientas para esta fase. Con Docker Compose ya vienen en la imagen:
+      reconstrúyela con <code>docker compose up -d --build --wait api</code>. Con el motor local
+      hacen falta Docker{numero === 8 && ', Node, Spectral'} y los scripts del repositorio.
       {numero === 8 && (
         <>
           {' '}
