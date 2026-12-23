@@ -2733,5 +2733,62 @@ def refinamiento_identificar(
     typer.echo(f"Guardado en {(carpeta / ARCHIVO_REFINAMIENTO).as_posix()}")
 
 
+respaldo_app = typer.Typer(
+    help="Respaldo del repositorio, de Neo4j y de los volúmenes de Docker.", no_args_is_help=True
+)
+app.add_typer(respaldo_app, name="respaldo")
+
+
+@respaldo_app.command("crear")
+def respaldo_crear(
+    destino: Annotated[
+        Path, typer.Option(help="Carpeta donde dejar el respaldo (está fuera de git).")
+    ] = Path("respaldo"),
+    con_imagenes: Annotated[
+        bool, typer.Option("--con-imagenes", help="Guardar también las imágenes (varios GB).")
+    ] = False,
+) -> None:
+    """Copia el repositorio, Neo4j y los volúmenes, y comprueba la copia.
+
+    Se ejecuta desde la raíz del proyecto. Apaga Neo4j unos segundos (Neo4j Community solo vuelca
+    con la base apagada) y lo vuelve a encender.
+    """
+    from orchestrator import respaldo
+
+    try:
+        resultado = respaldo.crear_respaldo(Path.cwd(), respaldo.Opciones(destino, con_imagenes))
+        problemas = respaldo.verificar_respaldo(resultado.carpeta)
+    except respaldo.ErrorRespaldo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"Respaldo en {resultado.carpeta}")
+    for archivo in resultado.archivos:
+        typer.echo(f"  {archivo}")
+    for problema in problemas:
+        typer.echo(f"Problema: {problema}", err=True)
+    if problemas:
+        raise typer.Exit(1)
+    typer.echo("Verificado: cada archivo coincide con su SHA-256.")
+
+
+@respaldo_app.command("verificar")
+def respaldo_verificar(
+    carpeta: Annotated[Path, typer.Argument(help="La carpeta de un respaldo.")],
+) -> None:
+    """Comprueba que los archivos de un respaldo siguen igual que al crearlo."""
+    from orchestrator import respaldo
+
+    try:
+        problemas = respaldo.verificar_respaldo(carpeta)
+    except respaldo.ErrorRespaldo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for problema in problemas:
+        typer.echo(f"Problema: {problema}", err=True)
+    if problemas:
+        raise typer.Exit(1)
+    typer.echo("Verificado: cada archivo coincide con su SHA-256.")
+
+
 if __name__ == "__main__":
     app()

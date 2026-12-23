@@ -62,3 +62,6 @@ Thumbs.db
 
 # Capturas de evidencia para subir al Drive (solo local)
 Evidencias Drive/
+
+# Respaldos (framework respaldo crear): llevan las cuentas del panel y los documentos.
+respaldo/
