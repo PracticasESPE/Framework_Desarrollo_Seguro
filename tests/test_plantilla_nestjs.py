@@ -81,6 +81,7 @@ def test_genera_el_esqueleto_del_ejemplo(tmp_path: Path, ejemplo: dict):
         "src/comun/error-respuesta.dto.ts",
         "src/comun/errores-prisma.ts",
         "src/comun/paginacion.dto.ts",
+        "src/comun/validacion.spec.ts",
         "src/comun/validacion.ts",
         "src/configuracion/entorno.spec.ts",
         "src/configuracion/entorno.ts",
@@ -167,8 +168,8 @@ def test_el_dto_de_entrada_valida_cada_tipo(tmp_path: Path, ejemplo: dict):
         "  estado!: 'pendiente' | 'pagado' | 'enviado' | 'entregado' | 'cancelado';" in crear
     )
     assert (
-        "@IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })\n"
-        "  @Min(0)\n  @Max(99999999.99)\n  total!: number;" in crear
+        "@IsNumber({ allowNaN: false, allowInfinity: false })\n"
+        "  @MaximoDecimales(2)\n  @Min(0)\n  @Max(99999999.99)\n  total!: number;" in crear
     )
     assert (
         "@Transform(limpiarTexto)\n  @IsString()\n  @MinLength(10)\n  @MaxLength(300)\n"
@@ -183,6 +184,28 @@ def test_el_dto_de_entrada_valida_cada_tipo(tmp_path: Path, ejemplo: dict):
     assert "fechaEntrega?: string | null;" in crear  # opcional: null lo deja vacío
     assert "@IsInt()\n  @Min(1)\n  @Max(100)\n  cantidad!: number;" in linea
     assert "@IsOptional()\n  @IsBoolean()\n  regalo?: boolean | null;" in linea
+
+
+def test_los_decimales_no_usan_maxdecimalplaces_de_class_validator(tmp_path: Path, ejemplo: dict):
+    """Con un valor como 1e-10 (notación exponencial) lanza un TypeError: el servicio daba 500."""
+    carpeta = _generar(tmp_path, ejemplo)
+
+    for archivo in (carpeta / "src" / "dto").glob("*.dto.ts"):
+        assert "maxDecimalPlaces" not in archivo.read_text(encoding="utf-8"), archivo.name
+    crear = _leer(carpeta, "src/dto/crear-pedido.dto.ts")
+    assert "import { MaximoDecimales" in crear or "MaximoDecimales," in crear
+    assert "MaximoDecimales" in _importados(crear)
+
+
+def test_el_servicio_trae_la_prueba_de_los_decimales_en_notacion_exponencial(
+    tmp_path: Path, ejemplo: dict
+):
+    carpeta = _generar(tmp_path, ejemplo)
+
+    prueba = _leer(carpeta, "src/comun/validacion.spec.ts")
+
+    for caso in ("1e-10", "5e-324", "-1e-323"):
+        assert caso in prueba
 
 
 def _importados(texto: str) -> list[str]:
@@ -228,7 +251,10 @@ def test_cada_archivo_importa_solo_lo_que_usa(tmp_path: Path, ejemplo: dict, arc
 def test_sin_textos_no_importa_sus_utilidades(tmp_path: Path, ejemplo: dict):
     linea = _leer(_generar(tmp_path, ejemplo), "src/dto/crear-linea-pedido.dto.ts")
     assert "class-transformer" not in linea  # sin textos ni correos
-    assert "../comun/validacion" not in linea
+    # Sí importa de ../comun/validacion el decimal que usa, pero nada de las utilidades de texto.
+    for utilidad in ("limpiarTexto", "SIN_CONTROL", "MENSAJE_SIN_CONTROL", "normalizarCorreo"):
+        assert utilidad not in linea
+    assert "MaximoDecimales" in _importados(linea)
 
 
 def test_actualizar_no_admite_null_en_un_campo_obligatorio(tmp_path: Path, ejemplo: dict):
@@ -724,7 +750,7 @@ def test_cli_genera_el_servicio(tmp_path: Path):
     assert "Servicio pedidos generado" in resultado.output
     # El árbol de archivos y el resultado de la validación de la estructura.
     assert "|   |-- dto/\n|   |   |-- actualizar-linea-pedido.dto.ts" in resultado.output
-    assert "9 carpetas, 53 archivos" in resultado.output
+    assert "9 carpetas, 54 archivos" in resultado.output
     assert "Estructura validada; rutas: /api/pedidos/pedido, /api/pedidos/linea-pedido" in (
         resultado.output
     )

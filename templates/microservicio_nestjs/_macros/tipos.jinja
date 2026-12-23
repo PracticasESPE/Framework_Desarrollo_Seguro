@@ -98,7 +98,8 @@
 {{ sangria }}@Min({{ c.min }})
 {{ sangria }}@Max({{ c.max }})
 {%- elif c.tipo == 'decimal' %}
-{{ sangria }}@IsNumber({ maxDecimalPlaces: {{ c.escala }}, allowNaN: false, allowInfinity: false })
+{{ sangria }}@IsNumber({ allowNaN: false, allowInfinity: false })
+{{ sangria }}@MaximoDecimales({{ c.escala }})
 {{ sangria }}@Min({{ c.min }})
 {{ sangria }}@Max({{ c.max }})
 {%- elif c.tipo == 'booleano' %}
@@ -144,6 +145,7 @@
   {%- if c.tipo == 'texto' -%}{%- set _ = n.extend(['limpiarTexto', 'SIN_CONTROL', 'MENSAJE_SIN_CONTROL', 'PATRON_SIN_CONTROL']) -%}
   {%- elif c.tipo == 'correo' -%}{%- set _ = n.append('normalizarCorreo') -%}
   {%- elif c.tipo == 'fecha' -%}{%- set _ = n.extend(['FORMATO_FECHA', 'MENSAJE_FECHA']) -%}
+  {%- elif c.tipo == 'decimal' -%}{%- set _ = n.append('MaximoDecimales') -%}
   {%- endif -%}
 {%- endfor -%}
 {{ n | unique | sort | join(', ') }}
