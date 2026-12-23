@@ -222,6 +222,10 @@ def _orden(servicio: ServicioGenerado, red: str, opciones: Opciones) -> list[str
         f"{reporte.as_posix()}:/reporte",
     ]
     orden = ["docker", "run", "--rm", "--network", red]
+    # En Linux la carpeta del reporte es del usuario que ejecuta el motor y la imagen corre como
+    # «schemathesis»: sin su uid no puede escribir el reporte (Docker Desktop no lo exige).
+    if hasattr(os, "getuid"):
+        orden += ["--user", f"{os.getuid()}:{os.getgid()}"]
     for montaje in montajes:
         orden += ["-v", montaje]
     # `-e NOMBRE` sin valor: Docker lo toma del entorno del proceso, la clave no se ve en la orden.
