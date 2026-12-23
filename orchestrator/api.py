@@ -734,9 +734,10 @@ def _trabajo_posterior(
     """El trabajo de la fase 5, 7 u 8, o 409 con lo que falta para lanzarla."""
     if fase == 8 and not gate2:
         _rechazar(
-            "A este motor le falta Docker, Node, Spectral o los scripts del repositorio (el del "
-            "contenedor no los trae): pásalo desde tu equipo con el motor local. Spectral se "
-            "instala con «npm ci --ignore-scripts --prefix spectral»"
+            "A este motor le faltan herramientas del Gate 2. Con Docker Compose vienen en la "
+            "imagen (reconstrúyela con «docker compose up -d --build --wait api»). Con el motor "
+            "local hacen falta Docker, Node, Spectral («npm ci --ignore-scripts --prefix "
+            "spectral») y los scripts del repositorio"
         )
     ultima = ultima_fase3(carpeta, documento.id)
     if ultima is None:
@@ -829,8 +830,9 @@ def iniciar_ejecucion(
         if not gate1:
             raise HTTPException(
                 status_code=409,
-                detail="El Gate 1 necesita Docker y los scripts del repositorio, que no están "
-                "dentro del contenedor del motor: pásalo desde tu equipo con el motor local",
+                detail="A este motor le faltan herramientas del Gate 1. En el contenedor vienen "
+                "en la imagen (reconstrúyela con «docker compose up -d --build --wait api»). Con "
+                "el motor local hacen falta Docker y los scripts del repositorio",
             )
         if ultima_fase3(destino_servicios, documento.id) is None:
             raise HTTPException(

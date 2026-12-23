@@ -9,9 +9,14 @@
 //   - ningún servicio llega a la base de otro: ni por nombre (no lo resuelve) ni por su IP;
 //   - ni el gateway (Traefik y su validador), ni Keycloak, ni RabbitMQ llegan a ninguna base.
 // Solo abre y cierra conexiones TCP: no usa contraseñas ni toca los datos.
-import { spawnSync } from 'node:child_process';
+//
+// Las comprobaciones de conexión son independientes y las negativas esperan varios segundos a que
+// la conexión falle: se lanzan en grupos (AISLAMIENTO_PARALELO, 8 por defecto) y el informe sale
+// en el mismo orden de siempre. Una a una, con 6 servicios, tardaban más de 4 minutos en CI.
+import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 const carpeta = process.argv[2];
 if (!carpeta) {
@@ -23,9 +28,37 @@ const ESPERA_S = 3;
 // Lo que se pasa a un shell dentro del contenedor: solo nombres de servicio o direcciones IP.
 const DESTINO_SEGURO = /^[a-z0-9][a-z0-9.-]*$/;
 
+const PARALELO = Math.max(1, Number(process.env.AISLAMIENTO_PARALELO) || 8);
+const ejecutarArchivo = promisify(execFile);
+
 function docker(args, opciones = {}) {
   const r = spawnSync('docker', args, { encoding: 'utf8', cwd: carpeta, ...opciones });
   return { codigo: r.status, salida: (r.stdout ?? '').trim(), error: (r.stderr ?? '').trim() };
+}
+
+// Lo mismo que docker(), sin bloquear: varias comprobaciones pueden esperar a la vez.
+async function dockerAsync(args) {
+  try {
+    const { stdout, stderr } = await ejecutarArchivo('docker', args, { encoding: 'utf8', cwd: carpeta });
+    return { codigo: 0, salida: stdout.trim(), error: stderr.trim() };
+  } catch (fallo) {
+    const codigo = typeof fallo.code === 'number' ? fallo.code : null;
+    return { codigo, salida: (fallo.stdout ?? '').trim(), error: (fallo.stderr ?? '').trim() };
+  }
+}
+
+// Ejecuta las tareas de a `limite` a la vez; los resultados quedan en el orden de las tareas.
+async function enParalelo(tareas, limite) {
+  const resultados = new Array(tareas.length);
+  let siguiente = 0;
+  async function trabajador() {
+    while (siguiente < tareas.length) {
+      const i = siguiente++;
+      resultados[i] = await tareas[i]();
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limite, tareas.length) }, trabajador));
+  return resultados;
 }
 
 function contenedor(servicio) {
@@ -54,7 +87,7 @@ const CONECTAR_CON_NODE =
   ".on('error',x=>{console.log(x.code);process.exit(1)})" +
   ".on('timeout',()=>{console.log('sin respuesta');process.exit(1)})})";
 
-function conecta(id, herramienta, destino) {
+async function conecta(id, herramienta, destino) {
   if (!DESTINO_SEGURO.test(destino)) throw new Error(`destino no válido: ${destino}`);
   const ordenes = {
     node: ['/nodejs/bin/node', '-e', CONECTAR_CON_NODE, destino, String(PUERTO_BD)],
@@ -65,7 +98,7 @@ function conecta(id, herramienta, destino) {
       `timeout ${ESPERA_TOTAL_S} bash -c '</dev/tcp/${destino}/${PUERTO_BD}'`,
     ],
   };
-  const r = docker(['exec', id, ...ordenes[herramienta]]);
+  const r = await dockerAsync(['exec', id, ...ordenes[herramienta]]);
   if (r.codigo === 0) return 'conecta';
   let motivo = r.salida;
   if (!motivo && /bad address|resolve|Name or service|not known/i.test(r.error)) {
@@ -96,6 +129,12 @@ function comprobar(prueba, obtenido, esperado) {
 }
 const NO = /^no conecta/;
 
+// Las comprobaciones de conexión se juntan y se lanzan después, todas en grupos.
+const conexiones = [];
+function comprobarConexion(prueba, conectar, esperado) {
+  conexiones.push({ prueba, conectar, esperado });
+}
+
 console.log(`Sistema ${carpeta}`);
 
 // 1. Las redes de datos: internas y solo con el servicio y su base.
@@ -120,8 +159,12 @@ for (const s of servicios) {
 for (const s of servicios) {
   for (const otro of servicios) {
     const esperado = otro === s ? 'conecta' : NO;
-    comprobar(`${s} -> ${otro}-db (por nombre)`, conecta(ids[s], 'node', `${otro}-db`), esperado);
-    comprobar(`${s} -> ${otro}-db (IP ${bases[otro].ip})`, conecta(ids[s], 'node', bases[otro].ip), esperado);
+    comprobarConexion(`${s} -> ${otro}-db (por nombre)`, () => conecta(ids[s], 'node', `${otro}-db`), esperado);
+    comprobarConexion(
+      `${s} -> ${otro}-db (IP ${bases[otro].ip})`,
+      () => conecta(ids[s], 'node', bases[otro].ip),
+      esperado,
+    );
   }
 }
 
@@ -136,10 +179,20 @@ for (const [nombre, herramienta] of infraestructura) {
   if (!docker(['compose', 'ps', '-q', nombre]).salida) continue; // RabbitMQ solo si hay eventos
   const id = contenedor(nombre);
   for (const s of servicios) {
-    comprobar(`${nombre} -> ${s}-db (por nombre)`, conecta(id, herramienta, `${s}-db`), NO);
-    comprobar(`${nombre} -> ${s}-db (IP ${bases[s].ip})`, conecta(id, herramienta, bases[s].ip), NO);
+    comprobarConexion(`${nombre} -> ${s}-db (por nombre)`, () => conecta(id, herramienta, `${s}-db`), NO);
+    comprobarConexion(
+      `${nombre} -> ${s}-db (IP ${bases[s].ip})`,
+      () => conecta(id, herramienta, bases[s].ip),
+      NO,
+    );
   }
 }
+
+const obtenidos = await enParalelo(
+  conexiones.map((c) => c.conectar),
+  PARALELO,
+);
+conexiones.forEach((c, i) => comprobar(c.prueba, obtenidos[i], c.esperado));
 
 for (const fila of filas) console.log(`  ${fila}`);
 console.log(fallos === 0 ? 'Todo correcto: cada base solo la alcanza su servicio.' : `${fallos} comprobaciones fallaron.`);

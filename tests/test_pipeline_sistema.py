@@ -1,4 +1,4 @@
-"""El job «Pipeline de las fases 1–8»: el sistema generado, levantado e integrado.
+"""El job «Pipeline de las fases 1–9»: el sistema generado, levantado, integrado y probado.
 
 Se comprueba la forma del workflow (orden de las fases, gates antes de levantar y evidencias sin
 secretos) y que la fase 4 por línea de comandos deje lo que necesita la fase 5.
@@ -39,7 +39,9 @@ def test_el_job_recorre_las_fases_1_a_9_en_orden():
     nombres = [paso.get("name", "") for paso in _job()["steps"]]
     fases = [n.split(":")[0] for n in nombres if n.startswith("Fase")]
 
-    assert fases == [f"Fase {n}" for n in ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9")]
+    # La fase 9 tiene dos pasos: las pruebas e2e y las de contrato.
+    esperadas = ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9", "9")
+    assert fases == [f"Fase {n}" for n in esperadas]
 
 
 def _paso(prefijo: str) -> dict:
@@ -192,3 +194,73 @@ def test_la_fase_4_deja_el_gate1_json_que_lee_la_fase_5(tmp_path):
     assert gate.exit_code == 0, gate.output
     assert fase5.exit_code == 0, fase5.output
     assert (sistema / "refinamiento.json").is_file()
+
+
+# --- La fase 9 completa, los tiempos y la caché (#104) -----------------------------------------
+
+
+def test_el_job_se_llama_pipeline_de_las_fases_1_a_9():
+    assert _job()["name"] == "Pipeline de las fases 1–9"
+
+
+def test_las_pruebas_de_contrato_van_con_el_sistema_levantado_y_antes_del_limite_de_peticiones():
+    contrato = _posicion("framework integracion contrato")
+
+    assert _posicion("framework integracion tablas") < contrato < _posicion("probar-rate-limit.mjs")
+    orden = _job()["steps"][contrato]["run"]
+    # Los contratos los deja el Gate 2, que corre antes de levantar el sistema.
+    assert "--contratos salida/openapi/sistema" in orden
+    assert "continue-on-error" not in _job()["steps"][contrato]
+
+
+def test_las_pruebas_de_contrato_no_dejan_pasar_un_error_500():
+    paso = next(p for p in _job()["steps"] if "framework integracion contrato" in p.get("run", ""))
+
+    # `tee` esconde el código de salida del comando si no se activa pipefail.
+    assert "set -o pipefail" in paso["run"]
+
+
+def test_el_reporte_de_contrato_va_a_las_evidencias():
+    subida = next(
+        p for p in _job()["steps"] if p.get("uses", "").startswith("actions/upload-artifact")
+    )
+
+    assert "salida/sistema/contrato/" in subida["with"]["path"].split()
+
+
+def test_la_duracion_por_fase_se_escribe_siempre_y_no_hace_fallar_el_job():
+    paso = next(p for p in _job()["steps"] if "orchestrator.tiempos_ci" in p.get("run", ""))
+
+    assert "!cancelled()" in paso["if"]
+    assert paso["continue-on-error"] is True  # es informativa: un fallo suyo no es del pipeline
+    assert "GITHUB_STEP_SUMMARY" in paso["run"]
+    assert _job()["permissions"]["actions"] == "read"  # para leer los pasos del job con la API
+
+
+def test_la_duracion_se_pide_al_job_por_su_ejecutor_y_no_por_su_nombre():
+    """Si se renombra el job, la tabla no debe quedarse vacía en silencio."""
+    paso = next(p for p in _job()["steps"] if "orchestrator.tiempos_ci" in p.get("run", ""))
+
+    assert "RUNNER_NAME" in paso["run"]
+    assert "Pipeline de las fases" not in paso["run"]
+
+
+def test_la_caché_de_npm_y_la_de_trivy_van_despues_de_generar_los_servicios():
+    pasos = _job()["steps"]
+    cachés = {
+        p["with"]["path"]: i
+        for i, p in enumerate(pasos)
+        if p.get("uses", "").startswith("actions/cache")
+    }
+    generar = _posicion("framework servicio generar")
+
+    assert cachés["~/.npm"] > generar  # su clave sale de los package-lock.json generados
+    assert cachés[".trivy-cache"] < _posicion("scripts/gate1-servicios.sh")
+    clave = pasos[cachés["~/.npm"]]["with"]["key"]
+    assert "hashFiles('salida/sistema/*/package-lock.json')" in clave
+
+
+def test_el_job_cabe_en_su_limite_con_las_pruebas_de_contrato():
+    # Medido en la última ejecución verde: 19 min sin contrato. El contrato añade unos 10 min y el
+    # límite deja margen para una ejecución lenta de GitHub, sin dejar colgado un job roto.
+    assert 50 <= _job()["timeout-minutes"] <= 60

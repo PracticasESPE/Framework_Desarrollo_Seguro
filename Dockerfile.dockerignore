@@ -14,6 +14,14 @@
 !policies/**
 !templates/
 !templates/**
+!scripts/
+!scripts/**
+!semgrep_rules/
+!semgrep_rules/**
+!eslint/
+!eslint/**
+!spectral/
+!spectral/**
 **/node_modules
 **/dist
 **/__pycache__

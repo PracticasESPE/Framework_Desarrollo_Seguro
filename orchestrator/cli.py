@@ -2691,6 +2691,58 @@ def integracion_e2e(
     typer.echo(f"  npm test --prefix {destino}")
 
 
+@integracion_app.command("contrato")
+def integracion_contrato(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema levantado (la que tiene sistema.json)."),
+    ],
+    contratos: Annotated[
+        Path, typer.Option(help="Carpeta con los contratos OpenAPI que deja el Gate 2.")
+    ] = Path("salida/openapi/sistema"),
+    ejemplos: Annotated[
+        int, typer.Option(min=1, help="Casos que Schemathesis genera por operación y fase.")
+    ] = 10,
+    salida: Annotated[
+        Path | None, typer.Option(help="Dónde dejar los reportes (por defecto <carpeta>/contrato).")
+    ] = None,
+    paralelo: Annotated[
+        int, typer.Option(min=1, help="Servicios que se prueban a la vez (uno por contenedor).")
+    ] = 1,
+) -> None:
+    """Pruebas de contrato y fuzzing con Schemathesis sobre cada servicio (fase 9).
+
+    Necesita el sistema levantado y sus contratos (Gate 2). Sale con código 1 si algún servicio
+    respondió con un error 500 o si quedó alguna operación sin probar; los demás hallazgos se
+    reportan sin hacer fallar el comando.
+    """
+    from orchestrator.integration import contrato
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    opciones = contrato.Opciones(
+        contratos=contratos,
+        salida=salida or carpeta / "contrato",
+        ejemplos=ejemplos,
+        paralelo=paralelo,
+    )
+    try:
+        resumen = contrato.probar_contratos(carpeta, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for s in resumen.servicios:
+        typer.echo(
+            f"  {s.servicio}: {s.operaciones} operaciones, {s.errores500} errores 500, "
+            f"{s.sin_probar} sin probar"
+        )
+    typer.echo(
+        f"Errores 500 en total: {resumen.errores500}; sin probar: {resumen.sin_probar}. "
+        f"Reporte en {opciones.salida}"
+    )
+    if not resumen.aprobado:
+        raise typer.Exit(1)
+
+
 refinamiento_app = typer.Typer(
     help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
 )
@@ -2731,6 +2783,63 @@ def refinamiento_identificar(
             f"({', '.join(prioridad.identificado.cwe)}) {lugar}"
         )
     typer.echo(f"Guardado en {(carpeta / ARCHIVO_REFINAMIENTO).as_posix()}")
+
+
+respaldo_app = typer.Typer(
+    help="Respaldo del repositorio, de Neo4j y de los volúmenes de Docker.", no_args_is_help=True
+)
+app.add_typer(respaldo_app, name="respaldo")
+
+
+@respaldo_app.command("crear")
+def respaldo_crear(
+    destino: Annotated[
+        Path, typer.Option(help="Carpeta donde dejar el respaldo (está fuera de git).")
+    ] = Path("respaldo"),
+    con_imagenes: Annotated[
+        bool, typer.Option("--con-imagenes", help="Guardar también las imágenes (varios GB).")
+    ] = False,
+) -> None:
+    """Copia el repositorio, Neo4j y los volúmenes, y comprueba la copia.
+
+    Se ejecuta desde la raíz del proyecto. Apaga Neo4j unos segundos (Neo4j Community solo vuelca
+    con la base apagada) y lo vuelve a encender.
+    """
+    from orchestrator import respaldo
+
+    try:
+        resultado = respaldo.crear_respaldo(Path.cwd(), respaldo.Opciones(destino, con_imagenes))
+        problemas = respaldo.verificar_respaldo(resultado.carpeta)
+    except respaldo.ErrorRespaldo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"Respaldo en {resultado.carpeta}")
+    for archivo in resultado.archivos:
+        typer.echo(f"  {archivo}")
+    for problema in problemas:
+        typer.echo(f"Problema: {problema}", err=True)
+    if problemas:
+        raise typer.Exit(1)
+    typer.echo("Verificado: cada archivo coincide con su SHA-256.")
+
+
+@respaldo_app.command("verificar")
+def respaldo_verificar(
+    carpeta: Annotated[Path, typer.Argument(help="La carpeta de un respaldo.")],
+) -> None:
+    """Comprueba que los archivos de un respaldo siguen igual que al crearlo."""
+    from orchestrator import respaldo
+
+    try:
+        problemas = respaldo.verificar_respaldo(carpeta)
+    except respaldo.ErrorRespaldo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for problema in problemas:
+        typer.echo(f"Problema: {problema}", err=True)
+    if problemas:
+        raise typer.Exit(1)
+    typer.echo("Verificado: cada archivo coincide con su SHA-256.")
 
 
 if __name__ == "__main__":
