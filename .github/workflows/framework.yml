@@ -227,7 +227,7 @@ jobs:
 
       - name: "Fase 7: Integración de microservicios"
         run: |
-          echo "El sistema generado se integra y se prueba en el job «Pipeline de las fases 1–8»"
+          echo "El sistema generado se integra y se prueba en el job «Pipeline de las fases 1–9»"
           uv run python -m orchestrator.notify.cli omitir "Fase 7: Integración"
 
       - name: Instalar Spectral (Gate 2)
@@ -664,13 +664,16 @@ jobs:
   # Los servicios salen solo de la plantilla: la lógica que escribió el LLM no está guardada en el
   # repositorio, así que este job no dice nada sobre la calidad de ese código.
   pipeline-sistema:
-    name: Pipeline de las fases 1–8
+    name: Pipeline de las fases 1–9
     if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Última ejecución verde, medida: 19 min. Las pruebas de contrato añaden unos 10 min.
+    timeout-minutes: 50
     permissions:
       contents: read
       security-events: write
+      # Para leer los pasos de este mismo job y calcular la duración de cada fase.
+      actions: read
     env:
       EJEMPLO: evaluation/resultados/sprint4/fases_1_4/03_citas_medicas
     steps:
@@ -714,6 +717,27 @@ jobs:
           done
           cp "$EJEMPLO/sistema.json" salida/sistema/
           echo "Servicios generados solo con la plantilla (sin la lógica del LLM). sistema.json, la lista de servicios y pendientes, es de la ejecución real." >> "$GITHUB_STEP_SUMMARY"
+
+      # Los servicios salen de la misma plantilla y sus package-lock.json casi nunca cambian: la
+      # caché de npm evita descargar otra vez las mismas dependencias en el Gate 1 y el Gate 2.
+      - name: Caché de npm de los servicios generados
+        uses: actions/cache@v5
+        with:
+          path: ~/.npm
+          key: npm-servicios-${{ hashFiles('salida/sistema/*/package-lock.json') }}
+          restore-keys: npm-servicios-
+
+      # Una entrada de caché por día: la base de Trivy pesa unos 130 MB.
+      - name: Fecha para la caché de Trivy
+        id: fecha
+        run: echo "hoy=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Caché de la base de datos de Trivy
+        uses: actions/cache@v5
+        with:
+          path: .trivy-cache
+          key: trivy-db-${{ steps.fecha.outputs.hoy }}
+          restore-keys: trivy-db-
 
       - name: Preparar ESLint del framework
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix eslint
@@ -788,6 +812,16 @@ jobs:
           cp salida/sistema/e2e/reporte/supertest.txt salida/integracion/e2e.txt || estado=1
           exit "$estado"
 
+      # Schemathesis ataca cada servicio directamente, desde la red del sistema y con un token de
+      # Keycloak: por el gateway, el límite de 100 peticiones por minuto contestaría 429. El
+      # criterio de paso de la fase 9 es cero errores 500; los demás hallazgos solo se reportan.
+      - name: "Fase 9: Pruebas de contrato y fuzzing (Schemathesis)"
+        run: |
+          set -o pipefail
+          uv run framework integracion contrato salida/sistema \
+            --contratos salida/openapi/sistema --ejemplos 5 --paralelo 3 \
+            | tee salida/integracion/contrato.txt
+
       # Va al final: agota el cupo de peticiones de esta IP.
       - name: Límite de peticiones del gateway
         env:
@@ -807,6 +841,24 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           done
+
+      - name: Informe de las pruebas de contrato
+        if: ${{ !cancelled() && hashFiles('salida/sistema/contrato/informe.md') != '' }}
+        run: cat salida/sistema/contrato/informe.md >> "$GITHUB_STEP_SUMMARY"
+
+      # La API entrega los pasos con su hora de inicio y fin: no hace falta cronometrar los
+      # comandos. El job se busca por su ejecutor, para que renombrarlo no deje la tabla vacía.
+      # Es informativo: si GitHub no responde, no se rompe un pipeline que sí funcionó.
+      - name: Duración por fase
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs" \
+            --jq '.jobs[] | select(.runner_name == env.RUNNER_NAME)' \
+            | uv run python -m orchestrator.tiempos_ci | tee salida/integracion/tiempos.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Estado y registros si algo falló
         if: ${{ failure() && hashFiles('salida/sistema/docker-compose.yml') != '' }}
@@ -835,7 +887,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: pipeline-fases-1-8
+          name: pipeline-fases-1-9
           path: |
             salida/requisitos/
             salida/arquitectura/
@@ -849,6 +901,7 @@ jobs:
             salida/sistema/gate1.json
             salida/sistema/refinamiento.json
             salida/sistema/e2e/reporte/
+            salida/sistema/contrato/
           if-no-files-found: warn
 
       - name: Apagar el sistema
