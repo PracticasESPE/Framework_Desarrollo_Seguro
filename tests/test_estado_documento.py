@@ -28,6 +28,7 @@ def test_un_documento_recien_cargado_tiene_todo_pendiente(entorno):
         3: ("pendiente", None),
         4: ("pendiente", None),
         5: ("pendiente", None),
+        6: ("pendiente", None),
         7: ("pendiente", None),
         8: ("pendiente", None),
     }
@@ -43,6 +44,7 @@ def test_con_las_fases_1_y_2_en_disco_falta_la_3(entorno):
         3: ("pendiente", None),
         4: ("pendiente", None),
         5: ("pendiente", None),
+        6: ("pendiente", None),
         7: ("pendiente", None),
         8: ("pendiente", None),
     }
