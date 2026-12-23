@@ -1057,7 +1057,7 @@ jobs:
     name: Contenedor del motor (Dockerfile y Compose)
     if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -1083,6 +1083,19 @@ jobs:
 
       - name: Construir la imagen del motor
         run: docker build -t framework-geo:ci .
+
+      - name: Las herramientas de los Gates responden dentro de la imagen
+        run: |
+          docker run --rm --read-only --cap-drop ALL --tmpfs /tmp \
+            --tmpfs /home/framework:uid=10001,gid=10001 framework-geo:ci sh -ec '
+            semgrep --version
+            gitleaks version
+            trivy --version
+            hadolint --version
+            conftest --version
+            node eslint/node_modules/eslint/bin/eslint.js --version
+            spectral/node_modules/.bin/spectral --version
+          '
 
       - name: Probar que el motor responde con el sistema de archivos de solo lectura
         run: |

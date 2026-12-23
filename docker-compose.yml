@@ -1,7 +1,8 @@
 name: framework-geo
 
-# Arranque del framework: docker compose up -d --build --wait
-# El Gate 1 usa contenedores de análisis y se ejecuta desde el host.
+# Arranque del panel con todo dentro (fases 1 a 8), solo con Docker:
+#   docker compose up -d --build --wait api   ->  http://127.0.0.1:8001
+# Las herramientas de los Gates 1 y 2 van en la imagen del motor: no se monta el socket de Docker.
 # Gate 2: cada servicio declara un usuario sin root y va en solo lectura (lo que se escribe, en un
 # volumen o en tmpfs). La excepción es Keycloak en start-dev (ver policies/integracion/README.md).
 
@@ -47,6 +48,8 @@ x-framework: &framework
   # Sin root ni privilegios añadidos: el motor no necesita nada del kernel que no tenga un proceso
   # normal.
   user: '10001:10001'
+  # Recoge los procesos que dejan npm y las herramientas de los Gates al terminar o cancelarse.
+  init: true
   read_only: true
   tmpfs:
     - /tmp

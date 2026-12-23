@@ -18,8 +18,13 @@
 # que lee el motor (la decisión de OPA es `framework gates servicios`), y una copia de todos en
 # salida/security/sarif/servicios-github/ con su categoría para GitHub code scanning.
 # Como en gate1.sh, distingue «hallazgos» de «error de la herramienta», que se reintenta.
+#
+# Las herramientas corren con `docker run`. Con GATES_NATIVOS=1 (la imagen del motor, que ya las
+# trae instaladas) se llaman directamente, desde la carpeta que si no se montaría.
 set +e
-cd "$(git rev-parse --show-toplevel)" || exit 2
+# En la imagen del motor no hay .git: la raíz es la carpeta que contiene a scripts/.
+cd "$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/.." && pwd))" || exit 2
+NATIVO=${GATES_NATIVOS:-}
 RAIZ=$PWD
 # Node necesita la ruta nativa: en Git Bash de Windows, /d/... sería D:\d\... (en Linux, igual).
 RAIZ_NODE=$RAIZ
@@ -28,7 +33,7 @@ if command -v cygpath >/dev/null 2>&1; then RAIZ_NODE=$(cygpath -m "$RAIZ"); fi
 SERVICIOS=${1:-salida/servicios}
 SARIF_RAIZ=salida/security/sarif/servicios
 PUBLICAR=salida/security/sarif/servicios-github
-CACHE=.trivy-cache
+CACHE=${DIR_CACHE_TRIVY:-.trivy-cache}
 PAUSA=${PAUSA:-15}
 # Las mismas versiones que scripts/gate1.sh (lo comprueba tests/test_gate1_servicios.py).
 SEMGREP=semgrep/semgrep:1.172.0
@@ -47,9 +52,16 @@ if [ ! -d "$SERVICIOS" ]; then
   echo "::error::No existe $SERVICIOS: genera antes los servicios"
   exit 2
 fi
-# Sin Docker, cada herramienta fallaría con el código 1, que Semgrep, ESLint y Hadolint usan para
+# Sin Docker (o sin la herramienta instalada), cada una fallaría con un código que se confunde con
 # «hay hallazgos»: se detiene aquí con un error claro en lugar de dar un resultado engañoso.
-if ! docker info >/dev/null 2>&1; then
+if [ -n "$NATIVO" ]; then
+  for herramienta in semgrep gitleaks trivy hadolint; do
+    if ! command -v "$herramienta" >/dev/null 2>&1; then
+      echo "::error::Falta $herramienta: con GATES_NATIVOS=1 tiene que estar instalada"
+      exit 2
+    fi
+  done
+elif ! docker info >/dev/null 2>&1; then
   echo "::error::Docker no responde: el Gate 1 necesita Docker para Semgrep, Gitleaks, Trivy y Hadolint"
   exit 2
 fi
@@ -111,13 +123,82 @@ DB_TRIVY=${DB_TRIVY:-public.ecr.aws/aquasecurity/trivy-db:2}
 trivy_servicio() {
   local orden=$1
   shift
+  if [ -n "$NATIVO" ]; then
+    local opciones=(--timeout "$TIEMPO_TRIVY" --cache-dir "$CACHE")
+    # `trivy config` no usa la base de vulnerabilidades y no acepta la opción.
+    if [ "$orden" = fs ]; then opciones+=(--db-repository "$DB_TRIVY"); fi
+    ( cd "$dir" && trivy "$orden" "${opciones[@]}" "$@" . )
+    return
+  fi
   docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
     -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/$out:/salida" \
-    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" "$orden" --timeout "$TIEMPO_TRIVY" "$@"
+    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" "$orden" --timeout "$TIEMPO_TRIVY" "$@" /servicio
+}
+
+descargar_base_de_trivy() {
+  if [ -n "$NATIVO" ]; then
+    trivy image --cache-dir "$CACHE" --db-repository "$DB_TRIVY" \
+      --quiet --download-db-only --timeout "$TIEMPO_TRIVY"
+    return
+  fi
+  docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
+    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" image \
+    --quiet --download-db-only --timeout "$TIEMPO_TRIVY"
+}
+
+# Semgrep ve solo el código y las reglas propias, en src/ y semgrep_rules/: mismos ids de regla y
+# mismas rutas con las dos formas de ejecutarlo.
+semgrep_servicio() {
+  local opciones=(--config p/typescript --config p/nodejs --config semgrep_rules/
+    --metrics=off --error --severity ERROR --severity WARNING --no-git-ignore
+    --exclude generated --exclude "*.spec.ts")
+  if [ -n "$NATIVO" ]; then
+    local vista codigo
+    vista=$(mktemp -d) || return 2
+    cp -R "$dir/src" semgrep_rules "$vista"/ || return 2
+    ( cd "$vista" && semgrep scan "${opciones[@]}" --sarif-output="$RAIZ/$out/semgrep.sarif" src )
+    codigo=$?
+    rm -r "$vista"
+    return "$codigo"
+  fi
+  docker run --rm -w /src \
+    -v "$RAIZ/$dir/src:/src/src:ro" -v "$RAIZ/semgrep_rules:/src/semgrep_rules:ro" \
+    -v "$RAIZ/$out:/salida" "$SEMGREP" \
+    semgrep scan "${opciones[@]}" --sarif-output=/salida/semgrep.sarif src
+}
+
+gitleaks_servicio() {
+  local opciones=(dir --no-banner --redact --verbose --exit-code "$HALLAZGO" --report-format sarif)
+  if [ -n "$NATIVO" ]; then
+    ( cd "$dir" && gitleaks "${opciones[@]}" --config "$RAIZ/scripts/gitleaks-servicios.toml" \
+        --report-path "$RAIZ/$out/gitleaks.sarif" . )
+    return
+  fi
+  docker run --rm \
+    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro" \
+    -v "$RAIZ/$out:/salida" "$GITLEAKS" \
+    "${opciones[@]}" --config /gitleaks.toml --report-path /salida/gitleaks.sarif /servicio
+}
+
+hadolint_servicio() {
+  if [ -n "$NATIVO" ]; then
+    ( cd "$dir" && hadolint "$@" Dockerfile )
+    return
+  fi
+  docker run --rm -v "$RAIZ/$dir:/servicio:ro" -w /servicio "$HADOLINT" hadolint "$@" Dockerfile
+}
+
+hadolint_sarif() {
+  hadolint_servicio --no-fail --format sarif > "$out/hadolint.sarif"
 }
 
 echo "=== Preparación: imágenes de las herramientas y ESLint del framework ==="
-for img in "$SEMGREP" "$GITLEAKS" "$TRIVY_IMG" "$HADOLINT"; do
+IMAGENES=("$SEMGREP" "$GITLEAKS" "$TRIVY_IMG" "$HADOLINT")
+if [ -n "$NATIVO" ]; then
+  echo "::notice::Herramientas incluidas en la imagen del motor"
+  IMAGENES=()
+fi
+for img in "${IMAGENES[@]}"; do
   # La primera vez la descarga puede tardar minutos y `--quiet` no muestra avance: se avisa aquí.
   if docker image inspect "$img" >/dev/null 2>&1; then
     echo "::notice::Herramienta ya descargada: $img"
@@ -138,9 +219,7 @@ if [ -f "$CACHE/db/trivy.db" ]; then
   echo "::notice::Base de datos de vulnerabilidades de Trivy ya descargada"
 else
   echo "::notice::Descargando la base de datos de vulnerabilidades de Trivy (primera vez: unos 140 MB, puede tardar varios minutos)"
-  if reintentar docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
-    -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" image \
-    --quiet --download-db-only --timeout "$TIEMPO_TRIVY" >/dev/null; then
+  if reintentar descargar_base_de_trivy >/dev/null; then
     echo "::notice::Base de datos de Trivy descargada"
   else
     echo "::error::No se pudo descargar la base de datos de vulnerabilidades de Trivy"
@@ -171,8 +250,9 @@ for dir in "$SERVICIOS"/*/; do
   echo "################ $svc ($dir) ################"
 
   # Lo necesario para compilar: dependencias exactas del lock, sin scripts, y el cliente de Prisma.
-  if [ ! -d "$dir/node_modules" ]; then
-    ejecutar "$svc" "Preparación (npm ci)" "*" \
+  # Se mira el archivo que npm escribe al terminar: una instalación cortada deja la carpeta.
+  if [ ! -f "$dir/node_modules/.package-lock.json" ]; then
+    ejecutar "$svc" "Preparación (npm ci)" "$HALLAZGO" \
       bash -c "cd '$dir' && npm ci --ignore-scripts --no-audit --no-fund >/dev/null"
   fi
   if [ ! -d "$dir/src/generated" ]; then
@@ -206,39 +286,30 @@ for dir in "$SERVICIOS"/*/; do
   echo "=== $svc 3/7 Semgrep (reglas públicas y propias) ==="
   # --no-git-ignore: el código generado no está en Git; sin la opción, Semgrep no lo vería.
   # Las reglas propias se montan en semgrep_rules/, como en gate1.sh: mismos ids de regla.
-  ejecutar "$svc" "Semgrep" 1 docker run --rm -w /src \
-    -v "$RAIZ/$dir/src:/src/src:ro" -v "$RAIZ/semgrep_rules:/src/semgrep_rules:ro" \
-    -v "$RAIZ/$out:/salida" "$SEMGREP" \
-    semgrep scan --config p/typescript --config p/nodejs --config semgrep_rules/ \
-    --metrics=off --error --severity ERROR --severity WARNING --no-git-ignore \
-    --sarif-output=/salida/semgrep.sarif \
-    --exclude generated --exclude "*.spec.ts" src
+  ejecutar "$svc" "Semgrep" 1 semgrep_servicio
 
   echo "=== $svc 4/7 Gitleaks (secretos en el servicio) ==="
-  ejecutar "$svc" "Gitleaks" "$HALLAZGO" docker run --rm \
-    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro" \
-    -v "$RAIZ/$out:/salida" "$GITLEAKS" \
-    dir --no-banner --redact --verbose --exit-code "$HALLAZGO" --config /gitleaks.toml \
-    --report-format sarif --report-path /salida/gitleaks.sarif /servicio
+  ejecutar "$svc" "Gitleaks" "$HALLAZGO" gitleaks_servicio
 
+  SALIDA_TRIVY=/salida
+  if [ -n "$NATIVO" ]; then SALIDA_TRIVY="$RAIZ/$out"; fi
   echo "=== $svc 5/7 Trivy fs (dependencias) ==="
   ejecutar "$svc" "Trivy fs" "$HALLAZGO" trivy_servicio fs --quiet --scanners vuln \
-    --severity HIGH,CRITICAL --exit-code "$HALLAZGO" --skip-dirs "**/node_modules" /servicio
+    --severity HIGH,CRITICAL --exit-code "$HALLAZGO" --skip-dirs "**/node_modules"
   reintentar trivy_servicio fs --quiet --scanners vuln --severity HIGH,CRITICAL \
-    --skip-dirs "**/node_modules" --format sarif --output /salida/trivy-fs.sarif /servicio \
+    --skip-dirs "**/node_modules" --format sarif --output "$SALIDA_TRIVY/trivy-fs.sarif" \
     || echo "::warning::$svc: no se pudo generar trivy-fs.sarif"
 
   echo "=== $svc 6/7 Trivy config (Dockerfile) ==="
   ejecutar "$svc" "Trivy config" "$HALLAZGO" trivy_servicio config --quiet \
-    --severity HIGH,CRITICAL --exit-code "$HALLAZGO" --skip-dirs "**/node_modules" /servicio
+    --severity HIGH,CRITICAL --exit-code "$HALLAZGO" --skip-dirs "**/node_modules"
   reintentar trivy_servicio config --quiet --severity HIGH,CRITICAL \
-    --skip-dirs "**/node_modules" --format sarif --output /salida/trivy-config.sarif /servicio \
+    --skip-dirs "**/node_modules" --format sarif --output "$SALIDA_TRIVY/trivy-config.sarif" \
     || echo "::warning::$svc: no se pudo generar trivy-config.sarif"
 
   echo "=== $svc 7/7 Hadolint (Dockerfile) ==="
-  ejecutar "$svc" "Hadolint" 1 docker run --rm -v "$RAIZ/$dir:/servicio:ro" -w /servicio \
-    "$HADOLINT" hadolint --failure-threshold warning Dockerfile
-  reintentar bash -c "docker run --rm -v '$RAIZ/$dir:/servicio:ro' -w /servicio $HADOLINT hadolint --no-fail --format sarif Dockerfile > '$out/hadolint.sarif'" \
+  ejecutar "$svc" "Hadolint" 1 hadolint_servicio --failure-threshold warning
+  reintentar hadolint_sarif \
     || echo "::warning::$svc: no se pudo generar hadolint.sarif"
 
   # Los contenedores escriben como root; GitHub rechaza los SARIF vacíos (y el motor trata un

@@ -1,8 +1,10 @@
 """Ejecución de los scripts de los gates desde el motor (fases 4 y 8 en el dashboard).
 
-Los scripts necesitan Docker y Bash (el Gate 2, además, Node y Spectral). En Windows, el «bash»
-del PATH suele ser el de WSL, que no sirve: se usa el de Git. La salida se lee línea a línea para
-mostrar el avance, y la ejecución se puede cancelar sin esperar a que el script termine.
+Los scripts necesitan Bash y sus herramientas (el Gate 2, además, Node y Spectral). En el host
+las ejecutan con Docker; en la imagen del motor vienen instaladas y `GATES_NATIVOS=1` les dice que
+las llamen directamente. En Windows, el «bash» del PATH suele ser el de WSL, que no sirve: se usa
+el de Git. La salida se lee línea a línea para mostrar el avance, y la ejecución se puede cancelar
+sin esperar a que el script termine.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from orchestrator.gates.procesos import SinContencion, contener
+from orchestrator.generation.logica import entorno_de_compilacion
 
 RAIZ = Path(__file__).resolve().parents[2]
 SCRIPT = "scripts/gate1-servicios.sh"
@@ -32,16 +35,40 @@ Cancelacion = Callable[[], None]
 CorrerGate = Callable[[Path, AlLinea, Cancelacion], int]
 
 
+# Lo que cada gate busca en el PATH cuando corre sin Docker.
+NATIVAS_GATE1 = ("semgrep", "gitleaks", "trivy", "hadolint")
+NATIVAS_GATE2 = ("conftest",)
+# Variables propias de los scripts, que pasan aunque el resto del entorno se recorte.
+VARIABLES_DE_LOS_SCRIPTS = ("GATES_NATIVOS", "DIR_CACHE_TRIVY", "DB_TRIVY", "PAUSA")
+
+
+def gates_nativos() -> bool:
+    return os.environ.get("GATES_NATIVOS") == "1"
+
+
+def _hay(programas: tuple[str, ...]) -> bool:
+    return all(shutil.which(nombre) for nombre in programas)
+
+
 def gate1_disponible(raiz: Path = RAIZ) -> bool:
-    """El Gate 1 necesita el script del repositorio y Docker. La imagen del motor no trae ni uno
-    ni otro (sus herramientas corren en contenedores propios), así que ahí no puede lanzarse."""
-    return (raiz / SCRIPT).is_file() and shutil.which("docker") is not None
+    """El Gate 1 necesita su script y, para sus herramientas, Docker o tenerlas instaladas."""
+    herramientas = NATIVAS_GATE1 if gates_nativos() else ("docker",)
+    return (raiz / SCRIPT).is_file() and _hay(herramientas)
 
 
 def gate2_disponible(raiz: Path = RAIZ) -> bool:
     """El Gate 2 necesita además Node y npm (compila los servicios generados) y Spectral."""
-    herramientas = all(shutil.which(nombre) for nombre in ("docker", "node", "npm"))
-    return herramientas and (raiz / SCRIPT_GATE2).is_file() and (raiz / SPECTRAL).is_file()
+    herramientas = (*(NATIVAS_GATE2 if gates_nativos() else ("docker",)), "node", "npm")
+    return _hay(herramientas) and (raiz / SCRIPT_GATE2).is_file() and (raiz / SPECTRAL).is_file()
+
+
+def _entorno_del_script() -> dict[str, str]:
+    """En la imagen del motor, las claves del LLM son variables de entorno: el script, que corre
+    npm, tsc y ESLint sobre código generado, recibe el mismo entorno sin secretos que la fase 3."""
+    if not gates_nativos():
+        return dict(os.environ)
+    propias = {n: os.environ[n] for n in VARIABLES_DE_LOS_SCRIPTS if n in os.environ}
+    return {**entorno_de_compilacion(), **propias}
 
 
 class _PlazoVencido(Exception):
@@ -66,7 +93,7 @@ def correr_gate1_servicios(
     Docker, sin servicios, sin Python). Si `comprobar_cancelacion` lanza, el script se detiene.
     """
     # Rutas de Docker sin convertir en Git Bash y salida de Python en UTF-8.
-    entorno = {**os.environ, "MSYS_NO_PATHCONV": "1", "PYTHONIOENCODING": "utf-8"}
+    entorno = {**_entorno_del_script(), "MSYS_NO_PATHCONV": "1", "PYTHONIOENCODING": "utf-8"}
     return _correr(SCRIPT, carpeta, al_linea, comprobar_cancelacion, raiz, entorno)
 
 
@@ -90,7 +117,7 @@ def correr_gate2(
             raise _PlazoVencido
 
     try:
-        return _correr(SCRIPT_GATE2, carpeta, al_linea, comprobar, raiz, dict(os.environ))
+        return _correr(SCRIPT_GATE2, carpeta, al_linea, comprobar, raiz, _entorno_del_script())
     except _PlazoVencido:
         al_linea(f"::error::Se agotó el plazo de {PLAZO_GATE2_S / 60:.0f} minutos")
         return 2
