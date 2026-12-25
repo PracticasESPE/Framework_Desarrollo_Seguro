@@ -14,6 +14,14 @@
 # node_shared_openssl=false y openssl_quic=false. Cuando Debian la corrija y Google reconstruya la
 # imagen, el CI la descarga (el Dockerfile usa la etiqueta, no un digest), Trivy deja de verla y
 # esta entrada se borra.
+#
+# libc6 (CVE-2026-146838): Debian aún no publica la corrección (Trivy: "affected", sin versión
+# corregida). El desbordamiento exige que CP1255 sea el juego de caracteres de la configuración
+# regional activa del proceso, y solo la usa la locale yi_US. Comprobado en
+# gcr.io/distroless/nodejs22-debian13:nonroot el 23/12/2026: la imagen no trae ninguna
+# configuración regional (no existen /usr/lib/locale ni locale-archive, ni yi_US) y no define
+# LANG ni LC_*, así que el proceso solo puede estar en la locale C. Cuando Debian la corrija y
+# Google reconstruya la imagen, el CI la descarga, Trivy deja de verla y esta entrada se borra.
 vulnerabilities:
   - id: CVE-2026-124709
     purls:
@@ -35,3 +43,15 @@ vulnerabilities:
       comprobado en la imagen el 23/11/2026. Sin corrección en Debian en esa fecha.
       Revisado el 23/11/2026 (Marcelo).
     expired_at: 2026-12-06
+  - id: CVE-2026-146838
+    purls:
+      - pkg:deb/debian/libc6
+    statement: >-
+      Desbordamiento de búfer en wcrtomb y wcsrtombs de glibc cuando CP1255 es el juego de
+      caracteres de la configuración regional activa, algo que solo ocurre con la locale yi_US.
+      El servicio no la alcanza: la imagen base distroless no trae ninguna configuración regional
+      (no existen /usr/lib/locale ni locale-archive) y no define LANG ni LC_*, así que el proceso
+      solo puede estar en la locale C, comprobado en la imagen el 23/12/2026. Quien ataca por HTTP
+      no controla el entorno del contenedor. Sin corrección en Debian en esa fecha.
+      Revisado el 25/12/2026 (Abner Arboleda).
+    expired_at: 2027-01-06
