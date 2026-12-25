@@ -830,6 +830,15 @@ jobs:
           set -o pipefail
           node scripts/probar-rate-limit.mjs | tee salida/integracion/limite.txt
 
+      # Fase 10: la imagen de cada servicio, tal como la levanta el Compose, con su SARIF de Trivy
+      # (altas y críticas, con las excepciones con caducidad) y su SBOM en CycloneDX de Syft. Solo
+      # falla si una imagen corre como root o si su SBOM está vacío: las vulnerabilidades las decide
+      # el Gate 3.
+      - name: "Fase 10: Imágenes finales, Trivy image y Syft"
+        run: |
+          set -o pipefail
+          uv run framework integracion imagenes salida/sistema | tee salida/integracion/imagenes.txt
+
       - name: Resumen de la integración
         if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
         run: |
@@ -845,6 +854,10 @@ jobs:
       - name: Informe de las pruebas de contrato
         if: ${{ !cancelled() && hashFiles('salida/sistema/contrato/informe.md') != '' }}
         run: cat salida/sistema/contrato/informe.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Informe de las imágenes finales
+        if: ${{ !cancelled() && hashFiles('salida/imagenes/informe.md') != '' }}
+        run: cat salida/imagenes/informe.md >> "$GITHUB_STEP_SUMMARY"
 
       # La API entrega los pasos con su hora de inicio y fin: no hace falta cronometrar los
       # comandos. El job se busca por su ejecutor, para que renombrarlo no deje la tabla vacía.
@@ -881,6 +894,14 @@ jobs:
           sarif_file: salida/security/sarif/sistema/conftest.sarif
           category: conftest-sistema
 
+      # Un SARIF por servicio: GitHub rechaza varios con la misma herramienta y categoría, así que
+      # no se fija «category» y cada archivo trae la suya (fase10/<servicio>/trivy-image/).
+      - name: "Publicar SARIF: Trivy image de los servicios generados"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/imagenes/*.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/imagenes
+
       # Sin la carpeta del sistema entera: su .env lleva las contraseñas generadas. Los SARIF del
       # Gate 1 (6 servicios × 6 herramientas) van solo aquí: GitHub no admite tantos en un envío.
       - name: Guardar las evidencias como artefacto
@@ -897,6 +918,8 @@ jobs:
             salida/openapi/sistema/
             salida/gates/
             salida/integracion/
+            salida/imagenes/
+            salida/sbom/sistema/
             salida/sistema/docker-compose.yml
             salida/sistema/gate1.json
             salida/sistema/refinamiento.json

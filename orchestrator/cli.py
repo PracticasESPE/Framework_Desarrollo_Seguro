@@ -2743,6 +2743,63 @@ def integracion_contrato(
         raise typer.Exit(1)
 
 
+@integracion_app.command("imagenes")
+def integracion_imagenes(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema (la que tiene sistema.json y su Compose)."),
+    ],
+    sarif: Annotated[
+        Path | None,
+        typer.Option(help="Dónde dejar el SARIF de Trivy de cada imagen."),
+    ] = None,
+    sbom: Annotated[
+        Path | None, typer.Option(help="Dónde dejar el SBOM en CycloneDX de cada imagen.")
+    ] = None,
+    informe: Annotated[
+        Path | None, typer.Option(help="Dónde dejar el resumen.json y el informe.md.")
+    ] = None,
+) -> None:
+    """Fase 10: construye la imagen de cada servicio y la analiza con Trivy y Syft.
+
+    Deja un SARIF (vulnerabilidades altas y críticas) y un SBOM en CycloneDX por servicio. Las
+    vulnerabilidades no hacen fallar el comando: las decide el Gate 3. Sale con código 1 si una
+    imagen corre como root o si su SBOM no describe componentes.
+    """
+    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA
+    from orchestrator.integration import imagenes
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    salida = obtener_configuracion().directorio_salida
+    opciones = imagenes.Opciones(
+        sarif=sarif or salida / SARIF_DEL_SISTEMA / "imagenes",
+        sbom=sbom or salida / "sbom" / "sistema",
+        informe=informe or salida / "imagenes",
+    )
+    try:
+        resumen = imagenes.analizar_imagenes(carpeta, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for s in resumen.servicios:
+        typer.echo(
+            f"  {s.servicio}: {s.imagen}, {s.tamano_mb} MB, usuario {s.usuario or 'root'}, "
+            f"{s.criticas} críticas, {s.altas} altas, {s.componentes} componentes en el SBOM"
+        )
+    typer.echo(
+        f"Vulnerabilidades en total: {resumen.criticas} críticas y {resumen.altas} altas "
+        f"(las decide el Gate 3). Evidencias en {opciones.sarif.parent.as_posix()}, "
+        f"{opciones.sbom.as_posix()} y {opciones.informe.as_posix()}"
+    )
+    for s in resumen.servicios:
+        if not s.sin_privilegios:
+            typer.echo(f"  {s.servicio}: la imagen corre como root", err=True)
+        if s.componentes == 0:
+            typer.echo(f"  {s.servicio}: el SBOM no describe ningún componente", err=True)
+    if not resumen.aprobado:
+        raise typer.Exit(1)
+
+
 refinamiento_app = typer.Typer(
     help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
 )
