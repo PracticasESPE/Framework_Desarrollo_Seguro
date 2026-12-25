@@ -35,12 +35,12 @@ def _posicion(texto: str) -> int:
     return next(i for i, orden in enumerate(ordenes) if texto in orden)
 
 
-def test_el_job_recorre_las_fases_1_a_9_en_orden():
+def test_el_job_recorre_las_fases_en_orden():
     nombres = [paso.get("name", "") for paso in _job()["steps"]]
     fases = [n.split(":")[0] for n in nombres if n.startswith("Fase")]
 
-    # La fase 9 tiene dos pasos: las pruebas e2e y las de contrato.
-    esperadas = ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9", "9")
+    # La fase 9 tiene dos pasos (las pruebas e2e y las de contrato) y la 10 va después de ellas.
+    esperadas = ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9", "9", "10")
     assert fases == [f"Fase {n}" for n in esperadas]
 
 
@@ -264,3 +264,36 @@ def test_el_job_cabe_en_su_limite_con_las_pruebas_de_contrato():
     # Medido en la última ejecución verde: 19 min sin contrato. El contrato añade unos 10 min y el
     # límite deja margen para una ejecución lenta de GitHub, sin dejar colgado un job roto.
     assert 50 <= _job()["timeout-minutes"] <= 60
+
+
+def test_la_fase_10_construye_y_analiza_las_imagenes_con_el_sistema_ya_probado():
+    posicion = _posicion("framework integracion imagenes salida/sistema")
+    paso = _job()["steps"][posicion]
+
+    assert _posicion("framework integracion contrato") < posicion
+    assert paso["name"].startswith("Fase 10")
+    assert "set -o pipefail" in paso["run"]  # `tee` esconde el código de salida si no se activa
+    assert "continue-on-error" not in paso
+
+
+def test_las_evidencias_de_la_fase_10_van_al_artefacto_y_al_resumen():
+    pasos = _job()["steps"]
+    subida = next(p for p in pasos if p.get("uses", "").startswith("actions/upload-artifact"))
+    rutas = subida["with"]["path"].split()
+
+    # Los SARIF de las imágenes van dentro de salida/security/sarif/sistema/, que ya se sube.
+    assert "salida/security/sarif/sistema/" in rutas
+    assert "salida/sbom/sistema/" in rutas
+    assert "salida/imagenes/" in rutas
+    assert any("salida/imagenes/informe.md" in p.get("run", "") for p in pasos)
+
+
+def test_los_sarif_de_las_imagenes_se_publican_con_una_categoria_cada_uno():
+    publicar = next(
+        p for p in _job()["steps"] if p.get("with", {}).get("sarif_file", "").endswith("/imagenes")
+    )
+
+    assert publicar["uses"].startswith("github/codeql-action/upload-sarif")
+    assert publicar["with"]["sarif_file"] == "salida/security/sarif/sistema/imagenes"
+    # Sin «category»: cada SARIF trae la suya en runAutomationDetails.id (fase10/<servicio>/...).
+    assert "category" not in publicar["with"]
