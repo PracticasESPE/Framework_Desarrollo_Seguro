@@ -187,6 +187,30 @@ def test_la_orden_incluye_la_imagen_fijada(sistema):
     assert IMAGEN_SCHEMATHESIS in docker.corridas()[0]
 
 
+def test_en_linux_el_contenedor_corre_con_el_usuario_del_anfitrion(sistema, monkeypatch):
+    # La imagen corre como «schemathesis»; la carpeta del reporte es del usuario del runner y no
+    # admite escritura de otros: sin esto Schemathesis termina con «Permission denied» (CI, #279).
+    monkeypatch.setattr(contrato.os, "getuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(contrato.os, "getgid", lambda: 1002, raising=False)
+    docker = DockerSimulado(codigo=0)
+
+    probar_contratos(sistema, _opciones(sistema), docker)
+
+    orden = docker.corridas()[0]
+    assert orden[orden.index("--user") + 1] == "1001:1002"
+    assert orden.index("--user") < orden.index(IMAGEN_SCHEMATHESIS)
+
+
+def test_sin_usuarios_posix_la_orden_no_pide_usuario(sistema, monkeypatch):
+    # Windows no tiene uid: Docker Desktop monta las carpetas con permiso de escritura.
+    monkeypatch.delattr(contrato.os, "getuid", raising=False)
+    docker = DockerSimulado(codigo=0)
+
+    probar_contratos(sistema, _opciones(sistema), docker)
+
+    assert "--user" not in docker.corridas()[0]
+
+
 # --- Qué se concluye del reporte -----------------------------------------------------------------
 
 
