@@ -3014,5 +3014,34 @@ def refinamiento_iterar(
     typer.echo(f"Motivo: {resultado.motivo}")
 
 
+informe_app = typer.Typer(help="Informe de evidencia del sistema generado.", no_args_is_help=True)
+app.add_typer(informe_app, name="informe")
+
+
+@informe_app.command("generar")
+def informe_generar(
+    sistema: Annotated[Path, typer.Argument(help="sistema.json del pipeline (fase 3).")],
+    sarif: Annotated[
+        Path,
+        typer.Option("--sarif", help="Carpeta con un subdirectorio de SARIF por servicio."),
+    ],
+    salida: Annotated[
+        Path, typer.Option("--salida", help="Archivo HTML a generar.")
+    ] = Path("salida/informe/informe_evidencia.html"),
+) -> None:
+    """Genera el HTML del informe de evidencia (entidades, hallazgos de los gates y pendientes)."""
+    from orchestrator.report.datos import construir_informe
+    from orchestrator.report.informe import generar_informe
+
+    informe = construir_informe(sistema, sarif)
+    ruta = generar_informe(informe, salida)
+    typer.echo(f"Informe generado: {ruta}")
+    typer.echo(
+        f"Servicios: {len(informe.servicios)} · entidades con lógica: "
+        f"{informe.entidades_con_logica}/{informe.total_entidades} · "
+        f"hallazgos: {informe.total_hallazgos}"
+    )
+
+
 if __name__ == "__main__":
     app()
