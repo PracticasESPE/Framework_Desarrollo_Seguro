@@ -1,0 +1,14 @@
+PASS test/avisos.int-spec.ts (48.281 s)
+  aviso en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (288 ms)
+    √ actualiza el registro guardado (98 ms)
+    √ elimina el registro y después responde 404 (96 ms)
+    √ responde 404 a un id que no está en la base (163 ms)
+  avisos escucha los eventos de RabbitMQ
+    √ confirma un evento válido de pedidos (2145 ms)
+    √ descarta sin reencolar un mensaje de pedidos que no es un evento (1969 ms)
+Test Suites: 1 passed, 1 total
+Tests:       6 passed, 6 total
+Snapshots:   0 total
+Time:        48.907 s
+Ran all test suites.

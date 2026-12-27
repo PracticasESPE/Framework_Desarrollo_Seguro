@@ -227,7 +227,7 @@ jobs:
 
       - name: "Fase 7: Integración de microservicios"
         run: |
-          echo "Pendiente - se implementa en el sprint 5 (Traefik, RabbitMQ, Keycloak)"
+          echo "El sistema generado se integra y se prueba en el job «Pipeline de las fases 1–9»"
           uv run python -m orchestrator.notify.cli omitir "Fase 7: Integración"
 
       - name: Instalar Spectral (Gate 2)
@@ -261,7 +261,7 @@ jobs:
           uv run python -m orchestrator.notify.cli ejecutar "Fase 10: Contenedores" -- docker build -t fw-usuarios:ci services/usuarios
 
       # Gate 3 inicial: Trivy image y SBOM con Syft sobre la imagen de la fase 10, y DAST con
-      # ZAP y Nuclei, autenticados, contra un entorno desechable (docker-compose.dast.yml).
+      # ZAP y Nuclei, autenticados, contra un entorno desechable (docker-compose.yml).
       - name: "Fase 11: DAST y Security Gate 3"
         run: |
           uv run python -m orchestrator.notify.cli ejecutar "Fase 11: DAST y Security Gate 3" -- bash scripts/gate3.sh
@@ -530,6 +530,46 @@ jobs:
           npm run build
           npm test -- --ci
 
+      # Las pruebas de integración de la plantilla contra contenedores desechables (Testcontainers,
+      # #98): PostgreSQL en los dos ejemplos y, además, RabbitMQ en el par con eventos de la
+      # demostración, que reutiliza las dependencias de pedidos (el lock solo cambia en el nombre).
+      - name: Pruebas de integración (Jest y Testcontainers)
+        run: |
+          set -o pipefail
+          for e in pedidos avisos; do
+            uvx copier@9.19.1 copy --defaults \
+              --data-file "docs/sprints/sprint5/demo-eventos/$e.yml" \
+              templates/microservicio_nestjs "salida/integracion/$e"
+            ln -s "$PWD/salida/servicios/pedidos/node_modules" "salida/integracion/$e/node_modules"
+            (cd "salida/integracion/$e" &&
+              DATABASE_URL=postgresql://ci:ci@localhost:5432/ci npm run prisma:generate)
+          done
+          mkdir -p salida/reportes-jest
+          reportes="$PWD/salida/reportes-jest"
+          for servicio in servicios/pedidos servicios/historia_clinica integracion/pedidos integracion/avisos; do
+            nombre=${servicio/\//-}
+            (cd "salida/$servicio" && npm run test:integracion -- --ci --verbose \
+              --json --outputFile="$reportes/$nombre.json" 2>&1 | tee "$reportes/$nombre.txt")
+          done
+          {
+            echo "### Pruebas de integración (PostgreSQL y RabbitMQ con Testcontainers)"
+            for reporte in "$reportes"/*.txt; do
+              echo "**$(basename "$reporte" .txt)**"
+              echo '```'
+              grep -E "✓|✕|○|^(Tests|Test Suites):" "$reporte"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar los reportes de las pruebas de integración
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: pruebas-integracion
+          path: salida/reportes-jest/
+          retention-days: 14
+          if-no-files-found: warn
+
       # La misma versión de Hadolint que el Gate 1.
       - name: Hadolint del Dockerfile generado
         working-directory: salida/servicios/pedidos
@@ -616,6 +656,281 @@ jobs:
             salida/security/sarif/servicios/
             salida/gates/servicios/
           if-no-files-found: warn
+
+  # Fases 1 a 8 sobre un sistema generado completo: los 6 servicios de citas médicas. Las fases 1 a
+  # 3 parten de lo que el LLM produjo en una ejecución real (no gasta cuota); el resto se ejecuta
+  # aquí. El sistema solo se levanta si los dos gates lo aprueban, y entonces se prueba la
+  # integración: gateway, Keycloak, una base por servicio y límite de peticiones.
+  # Los servicios salen solo de la plantilla: la lógica que escribió el LLM no está guardada en el
+  # repositorio, así que este job no dice nada sobre la calidad de ese código.
+  pipeline-sistema:
+    name: Pipeline de las fases 1–9
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
+    runs-on: ubuntu-24.04
+    # Última ejecución verde, medida: 19 min. Las pruebas de contrato añaden unos 10 min.
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      security-events: write
+      # Para leer los pasos de este mismo job y calcular la duración de cada fase.
+      actions: read
+    env:
+      EJEMPLO: evaluation/resultados/sprint4/fases_1_4/03_citas_medicas
+    steps:
+      # Sin credenciales en .git/config: este job compila y ejecuta código generado.
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+
+      - name: Preparar Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Preparar OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: 1.21.x
+
+      - name: "Fase 1: Extracción del documento de requisitos"
+        run: uv run framework requisitos extraer evaluation/datasets/03_citas_medicas/requisitos.docx
+
+      # OPA vuelve a decidir sobre la arquitectura guardada; los ADR solo se escriben si aprueba.
+      - name: "Fase 2: Arquitectura aprobada por OPA"
+        run: >-
+          uv run framework arquitectura adr "$EJEMPLO/requisitos-docx.arquitectura.json"
+          --requisitos "$EJEMPLO/requisitos-docx.modelo_requisitos.json"
+          --sin-llm --destino salida/arquitectura/adr
+
+      # sistema.json es el resumen de aquella ejecución: dice qué servicios hay y qué quedó
+      # pendiente en su lógica.
+      - name: "Fase 3: Generación de los 6 microservicios"
+        run: |
+          for especificacion in "$EJEMPLO"/especificaciones/*.yml; do
+            uv run framework servicio generar "$especificacion" --destino salida/sistema
+          done
+          cp "$EJEMPLO/sistema.json" salida/sistema/
+          echo "Servicios generados solo con la plantilla (sin la lógica del LLM). sistema.json, la lista de servicios y pendientes, es de la ejecución real." >> "$GITHUB_STEP_SUMMARY"
+
+      # Los servicios salen de la misma plantilla y sus package-lock.json casi nunca cambian: la
+      # caché de npm evita descargar otra vez las mismas dependencias en el Gate 1 y el Gate 2.
+      - name: Caché de npm de los servicios generados
+        uses: actions/cache@v5
+        with:
+          path: ~/.npm
+          key: npm-servicios-${{ hashFiles('salida/sistema/*/package-lock.json') }}
+          restore-keys: npm-servicios-
+
+      # Una entrada de caché por día: la base de Trivy pesa unos 130 MB.
+      - name: Fecha para la caché de Trivy
+        id: fecha
+        run: echo "hoy=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Caché de la base de datos de Trivy
+        uses: actions/cache@v5
+        with:
+          path: .trivy-cache
+          key: trivy-db-${{ steps.fecha.outputs.hoy }}
+          restore-keys: trivy-db-
+
+      - name: Preparar ESLint del framework
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix eslint
+
+      # El script sale con 1 tanto con hallazgos como con una herramienta caída. Con hallazgos
+      # decide OPA, en el paso siguiente; una herramienta caída detiene aquí el job (podría dejar
+      # un SARIF sin resultados), igual que el código 2.
+      - name: "Fase 4: Security Gate 1 sobre cada servicio"
+        run: |
+          set -o pipefail
+          bash scripts/gate1-servicios.sh salida/sistema | tee salida/gate1.log || [ $? -eq 1 ]
+          ! grep "ERROR DE LA HERRAMIENTA" salida/gate1.log
+
+      # Sin «if»: si no hay SARIF que evaluar, el comando falla y nada se levanta.
+      - name: "Decisión OPA: Gate 1 de cada servicio"
+        run: uv run framework gates servicios --sistema salida/sistema
+
+      # También con un rechazo de OPA: es cuando hay algo que priorizar.
+      - name: "Fase 5: Hallazgos priorizados para el refinamiento"
+        if: ${{ !cancelled() && hashFiles('salida/sistema/gate1.json') != '' }}
+        run: uv run framework refinamiento identificar salida/sistema
+
+      - name: "Fase 6: Refinamiento iterativo"
+        run: echo "Pendiente - el ciclo de refinamiento con el LLM aún no está integrado"
+
+      - name: "Fase 7: Compose de integración"
+        run: uv run framework integracion compose salida/sistema
+
+      - name: Instalar Spectral
+        run: npm ci --ignore-scripts --prefix spectral
+
+      - name: "Fase 8: Security Gate 2 sobre el sistema generado"
+        run: bash scripts/gate2.sh salida/sistema
+
+      - name: "Decisión OPA: Gate 2 del sistema"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/*.sarif') != '' }}
+        run: uv run framework gates decidir --gate 2 --sistema salida/sistema --sin-grafo
+
+      # Sin «if»: con un gate rechazado, GitHub omite desde aquí y nada se levanta.
+      - name: "Fase 7: Sistema levantado e integrado"
+        working-directory: salida/sistema
+        run: |
+          set -o pipefail
+          mkdir -p ../integracion
+          docker compose up -d --build --wait --wait-timeout 600
+          docker compose ps --format 'table {{.Service}}\t{{.Status}}' | tee ../integracion/servicios.txt
+
+      - name: Crear las tablas de cada base
+        run: |
+          set -o pipefail
+          uv run framework integracion tablas salida/sistema | tee salida/integracion/tablas.txt
+
+      - name: Gateway y Keycloak (un token por servicio)
+        run: |
+          set -o pipefail
+          node scripts/probar-realm.mjs salida/sistema | tee salida/integracion/realm.txt
+
+      - name: Una base por servicio, sin acceso a las ajenas
+        run: |
+          set -o pipefail
+          node scripts/probar-aislamiento-bd.mjs salida/sistema | tee salida/integracion/aislamiento.txt
+
+      # Con el sistema levantado y antes del límite de peticiones, que agota el cupo. El reporte se
+      # copia al resumen también si hay fallos.
+      - name: "Fase 9: Pruebas e2e por el gateway"
+        run: |
+          node --test "templates/pruebas_e2e/pruebas/*.test.js"
+          uv run framework integracion e2e salida/sistema
+          npm ci --ignore-scripts --no-audit --no-fund --prefix salida/sistema/e2e
+          estado=0
+          npm test --prefix salida/sistema/e2e || estado=$?
+          cp salida/sistema/e2e/reporte/supertest.txt salida/integracion/e2e.txt || estado=1
+          exit "$estado"
+
+      # Schemathesis ataca cada servicio directamente, desde la red del sistema y con un token de
+      # Keycloak: por el gateway, el límite de 100 peticiones por minuto contestaría 429. El
+      # criterio de paso de la fase 9 es cero errores 500; los demás hallazgos solo se reportan.
+      - name: "Fase 9: Pruebas de contrato y fuzzing (Schemathesis)"
+        run: |
+          set -o pipefail
+          uv run framework integracion contrato salida/sistema \
+            --contratos salida/openapi/sistema --ejemplos 5 --paralelo 3 \
+            | tee salida/integracion/contrato.txt
+
+      # Va al final: agota el cupo de peticiones de esta IP.
+      - name: Límite de peticiones del gateway
+        env:
+          GATEWAY_URL: https://127.0.0.1:8443/api/auth/cuenta
+        run: |
+          set -o pipefail
+          node scripts/probar-rate-limit.mjs | tee salida/integracion/limite.txt
+
+      # Fase 10: la imagen de cada servicio, tal como la levanta el Compose, con su SARIF de Trivy
+      # (altas y críticas, con las excepciones con caducidad) y su SBOM en CycloneDX de Syft. Solo
+      # falla si una imagen corre como root o si su SBOM está vacío: las vulnerabilidades las decide
+      # el Gate 3.
+      - name: "Fase 10: Imágenes finales, Trivy image y Syft"
+        run: |
+          set -o pipefail
+          uv run framework integracion imagenes salida/sistema | tee salida/integracion/imagenes.txt
+
+      - name: Resumen de la integración
+        if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
+        run: |
+          for archivo in salida/integracion/*.txt; do
+            {
+              echo "### $(basename "$archivo" .txt)"
+              echo '```'
+              cat "$archivo"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Informe de las pruebas de contrato
+        if: ${{ !cancelled() && hashFiles('salida/sistema/contrato/informe.md') != '' }}
+        run: cat salida/sistema/contrato/informe.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Informe de las imágenes finales
+        if: ${{ !cancelled() && hashFiles('salida/imagenes/informe.md') != '' }}
+        run: cat salida/imagenes/informe.md >> "$GITHUB_STEP_SUMMARY"
+
+      # La API entrega los pasos con su hora de inicio y fin: no hace falta cronometrar los
+      # comandos. El job se busca por su ejecutor, para que renombrarlo no deje la tabla vacía.
+      # Es informativo: si GitHub no responde, no se rompe un pipeline que sí funcionó.
+      - name: Duración por fase
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs" \
+            --jq '.jobs[] | select(.runner_name == env.RUNNER_NAME)' \
+            | uv run python -m orchestrator.tiempos_ci | tee salida/integracion/tiempos.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Estado y registros si algo falló
+        if: ${{ failure() && hashFiles('salida/sistema/docker-compose.yml') != '' }}
+        working-directory: salida/sistema
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail 40
+
+      - name: "Publicar SARIF: Spectral del sistema generado"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/spectral.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/spectral.sarif
+          category: spectral-sistema
+
+      - name: "Publicar SARIF: Conftest del sistema generado"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/conftest.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/conftest.sarif
+          category: conftest-sistema
+
+      # Un SARIF por servicio: GitHub rechaza varios con la misma herramienta y categoría, así que
+      # no se fija «category» y cada archivo trae la suya (fase10/<servicio>/trivy-image/).
+      - name: "Publicar SARIF: Trivy image de los servicios generados"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/imagenes/*.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/imagenes
+
+      # Sin la carpeta del sistema entera: su .env lleva las contraseñas generadas. Los SARIF del
+      # Gate 1 (6 servicios × 6 herramientas) van solo aquí: GitHub no admite tantos en un envío.
+      - name: Guardar las evidencias como artefacto
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: pipeline-fases-1-9
+          path: |
+            salida/requisitos/
+            salida/arquitectura/
+            salida/security/sarif/sistema/
+            salida/security/sarif/servicios/
+            salida/security/conftest-sistema.txt
+            salida/openapi/sistema/
+            salida/gates/
+            salida/integracion/
+            salida/imagenes/
+            salida/sbom/sistema/
+            salida/sistema/docker-compose.yml
+            salida/sistema/gate1.json
+            salida/sistema/refinamiento.json
+            salida/sistema/e2e/reporte/
+            salida/sistema/contrato/
+          if-no-files-found: warn
+
+      - name: Apagar el sistema
+        if: ${{ always() && hashFiles('salida/sistema/docker-compose.yml') != '' }}
+        working-directory: salida/sistema
+        run: docker compose down -v
 
   # Fases 1 a 4 con un documento del dataset (#75, #76), con el LLM real: requisitos,
   # arquitectura con el ciclo LLM ↔ OPA, los microservicios de la fase 3 y el Gate 1 sobre ellos.
@@ -757,3 +1072,74 @@ jobs:
           semgrep scan --config p/typescript --config p/react --metrics=off --error
           --severity ERROR --severity WARNING
           --exclude "*.test.ts" --exclude "*.test.tsx" dashboard/src
+
+  # La imagen del motor (Dockerfile de la raíz) y el Compose de la raíz son lo que usa quien
+  # levanta el panel con Docker: se revisan, se construyen y se escanean como cualquier otra
+  # imagen del proyecto. Trivy lee la imagen desde un archivo: no se monta el socket de Docker.
+  contenedor-del-motor:
+    name: Contenedor del motor (Dockerfile y Compose)
+    if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+
+      - name: Hadolint (buenas prácticas del Dockerfile)
+        run: >-
+          docker run --rm -i hadolint/hadolint:v2.15.1
+          hadolint --failure-threshold warning - < Dockerfile
+
+      # Sin las contraseñas, `docker compose config` debe fallar: así no arranca con valores
+      # por defecto. Con ellas, el archivo debe ser válido.
+      - name: Compose de la raíz (exige sus contraseñas)
+        run: |
+          if docker compose config -q 2>/dev/null; then
+            echo "::error::El Compose arrancaría sin sus contraseñas"
+            exit 1
+          fi
+          NEO4J_PASSWORD=x RABBITMQ_USER=x RABBITMQ_PASSWORD=x KEYCLOAK_ADMIN=x \
+            KEYCLOAK_ADMIN_PASSWORD=x KEYCLOAK_PRUEBA_PASSWORD=x USUARIOS_DB_PASSWORD=x \
+            docker compose config -q
+
+      - name: Construir la imagen del motor
+        run: docker build -t framework-geo:ci .
+
+      - name: Las herramientas de los Gates responden dentro de la imagen
+        run: |
+          docker run --rm --read-only --cap-drop ALL --tmpfs /tmp \
+            --tmpfs /home/framework:uid=10001,gid=10001 framework-geo:ci sh -ec '
+            semgrep --version
+            gitleaks version
+            trivy --version
+            hadolint --version
+            conftest --version
+            node eslint/node_modules/eslint/bin/eslint.js --version
+            spectral/node_modules/.bin/spectral --version
+          '
+
+      - name: Probar que el motor responde con el sistema de archivos de solo lectura
+        run: |
+          docker run -d --name motor --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs /tmp --tmpfs /home/framework:uid=10001,gid=10001 \
+            -v motor_salida:/app/salida -v motor_datos:/app/datos \
+            -p 127.0.0.1:8000:8000 framework-geo:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/salud && exit 0
+            sleep 2
+          done
+          docker logs motor
+          exit 1
+
+      # Informativo en la primera ejecución: no se pudo ver el resultado de base antes de subirlo.
+      # Cuando salga limpio (o con las excepciones justificadas en .trivyignore.yaml), se quita
+      # `continue-on-error` para que bloquee.
+      - name: Trivy image (vulnerabilidades altas y críticas con corrección)
+        continue-on-error: true
+        run: |
+          docker save framework-geo:ci -o "$RUNNER_TEMP/motor.tar"
+          docker run --rm -v "$RUNNER_TEMP:/work" aquasec/trivy:0.71.1 image \
+            --input /work/motor.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1

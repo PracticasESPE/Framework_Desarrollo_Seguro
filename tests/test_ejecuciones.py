@@ -27,6 +27,8 @@ from orchestrator.ejecuciones import Ejecucion, RegistroEjecuciones
 from orchestrator.knowledge import ErrorGrafo
 from orchestrator.llm import ErrorLimiteLLM, ErrorProveedorLLM, ProveedorEnCadena
 
+pytestmark = pytest.mark.usefixtures("acceso_motor_simulado")
+
 TEXTO = """\
 # Tienda
 
@@ -117,7 +119,7 @@ def eventos(cliente: TestClient, id_ejecucion: str, ultimo: int | None = None) -
     with cliente.stream("GET", url, headers=cabeceras) as respuesta:
         assert respuesta.status_code == 200
         assert respuesta.headers["content-type"].startswith("text/event-stream")
-        assert respuesta.headers["cache-control"] == "no-cache"
+        assert respuesta.headers["cache-control"] == "no-cache, no-store"
         for linea in respuesta.iter_lines():
             if linea.startswith("id: "):
                 ids.append(linea.removeprefix("id: "))

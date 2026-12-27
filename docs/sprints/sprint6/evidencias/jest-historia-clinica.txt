@@ -1,0 +1,17 @@
+PASS test/historia-clinica.int-spec.ts (31.555 s)
+  paciente en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (302 ms)
+    √ actualiza el registro guardado (111 ms)
+    √ elimina el registro y después responde 404 (108 ms)
+    √ responde 404 a un id que no está en la base (59 ms)
+    √ la base rechaza un valor único repetido (409) (125 ms)
+  consulta_medica en PostgreSQL
+    √ guarda un registro y lo devuelve al pedirlo y al listarlo (138 ms)
+    √ actualiza el registro guardado (124 ms)
+    √ elimina el registro y después responde 404 (101 ms)
+    √ responde 404 a un id que no está en la base (52 ms)
+Test Suites: 1 passed, 1 total
+Tests:       9 passed, 9 total
+Snapshots:   0 total
+Time:        32.176 s
+Ran all test suites.

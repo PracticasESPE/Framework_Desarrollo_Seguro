@@ -1,0 +1,70 @@
+import {
+  type CallHandler,
+  type ExecutionContext,
+  Injectable,
+  type NestInterceptor,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { type Observable, tap } from 'rxjs';
+import type { Accion } from './evento';
+import { PublicadorEventos } from './publicador';
+
+// POST crea, PATCH y PUT actualizan, DELETE elimina; el resto (GET) no es un evento.
+function accionDe(metodo: string): Accion | undefined {
+  switch (metodo) {
+    case 'POST':
+      return 'creado';
+    case 'PATCH':
+    case 'PUT':
+      return 'actualizado';
+    case 'DELETE':
+      return 'eliminado';
+    default:
+      return undefined;
+  }
+}
+
+// La entidad de cada controlador, con un switch y no un objeto indexado por una variable (sin
+// acceso por clave dinámica: eslint-plugin-security, detect-object-injection).
+function entidadDe(controlador: string): string | undefined {
+  switch (controlador) {
+{%- for e in modelo %}
+    case '{{ e.clase }}Controller':
+      return '{{ e.nombre }}';
+{%- endfor %}
+    default:
+      return undefined;
+  }
+}
+
+function idDe(valor: unknown): string | undefined {
+  if (typeof valor === 'object' && valor !== null && 'id' in valor && typeof valor.id === 'string') {
+    return valor.id;
+  }
+  return undefined;
+}
+
+/**
+ * Publica un evento cuando una operación que cambia datos termina bien: después de crear,
+ * actualizar o eliminar. Así no hace falta tocar los servicios de entidad (que completa el LLM)
+ * ni sus pruebas. Si la operación falla, no se publica nada.
+ */
+@Injectable()
+export class PublicarEventosInterceptor implements NestInterceptor {
+  constructor(private readonly publicador: PublicadorEventos) {}
+
+  intercept(contexto: ExecutionContext, siguiente: CallHandler): Observable<unknown> {
+    if (contexto.getType() !== 'http') return siguiente.handle();
+    const peticion = contexto.switchToHttp().getRequest<Request>();
+    const accion = accionDe(peticion.method);
+    const entidad = entidadDe(contexto.getClass().name);
+    if (!accion || !entidad) return siguiente.handle();
+    return siguiente.handle().pipe(
+      tap((respuesta: unknown) => {
+        // Crear y actualizar devuelven el registro; eliminar responde 204 y el id va en la ruta.
+        const id = idDe(respuesta) ?? idDe(peticion.params);
+        if (id) this.publicador.publicar(entidad, accion, id);
+      }),
+    );
+  }
+}

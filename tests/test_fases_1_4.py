@@ -106,12 +106,15 @@ def test_revision_de_los_hallazgos_por_servicio_y_herramienta(tmp_path: Path, mo
     historias = revision["historias"]
     assert historias["bloqueantes"] == ["La herramienta hadolint no terminó"]
     (hallazgo,) = historias["herramientas"]["eslint"]
-    assert hallazgo | {"mensaje": ""} == {
+    assert hallazgo["huella"]  # para seguirlo en el refinamiento
+    assert hallazgo | {"mensaje": "", "huella": ""} == {
         "regla": "security/detect-object-injection",
         "severidad": "media",
         "archivo": "src/h.ts",
         "linea": 8,
         "mensaje": "",
+        "cwe": [],
+        "huella": "",
     }
     assert historias["herramientas"]["hadolint"] == "sin resultado (la herramienta no terminó)"
 

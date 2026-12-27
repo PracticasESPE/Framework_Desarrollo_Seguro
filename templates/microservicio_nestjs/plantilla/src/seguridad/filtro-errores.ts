@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { STATUS_CODES } from 'node:http';
+import { Observable, throwError } from 'rxjs';
 
 /** Cuerpo de toda respuesta de error: el de ErrorRespuestaDto y ErrorValidacionDto. */
 export interface CuerpoError {
@@ -67,7 +68,14 @@ export function cuerpoDeError(excepcion: unknown): CuerpoError {
 export class FiltroErrores implements ExceptionFilter {
   private readonly logger = new Logger('FiltroErrores');
 
-  catch(excepcion: unknown, host: ArgumentsHost): void {
+  catch(excepcion: unknown, host: ArgumentsHost): Observable<never> | void {
+    // Un error al atender un evento (RabbitMQ) no tiene respuesta HTTP: se registra y se
+    // propaga sin detalles al transporte.
+    if (host.getType() !== 'http') {
+      const traza = excepcion instanceof Error ? excepcion.stack : String(excepcion);
+      this.logger.error(`Error al atender un evento: ${traza}`);
+      return throwError(() => new Error('Error al atender un evento'));
+    }
     const respuesta = host.switchToHttp().getResponse<Response>();
     const cuerpo = cuerpoDeError(excepcion);
 

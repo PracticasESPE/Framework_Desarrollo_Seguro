@@ -10,6 +10,7 @@ import yaml
 from typer.testing import CliRunner
 
 from orchestrator.cli import app
+from orchestrator.generation.parametros import EventosServicio
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema, ServicioGenerado
 from orchestrator.integration.compose import (
     IMAGEN_POSTGRES,
@@ -56,6 +57,7 @@ def test_solo_los_servicios_completos_entran(compose):
     assert set(compose["services"]) == {
         "traefik",
         "gateway-auth",
+        "keycloak",
         "usuarios",
         "usuarios-db",
         "finanzas",
@@ -204,7 +206,9 @@ def test_el_env_de_ejemplo_no_lleva_contrasenas():
 
     for linea in (
         "USUARIOS_DB_PASSWORD=",
-        "KEYCLOAK_ISSUER=",
+        "KEYCLOAK_ADMIN_PASSWORD=",
+        "KEYCLOAK_PRUEBA_PASSWORD=",
+        "KEYCLOAK_PORT=8180",
         "GATEWAY_HTTP_PORT=8088",
         "GATEWAY_HTTPS_PORT=8443",
         "GATEWAY_DASHBOARD_PORT=8090",
@@ -225,19 +229,26 @@ def test_el_env_real_lleva_contrasenas_aleatorias_y_seguras_en_url():
     assert len(set(claves.values())) == 2
 
 
-def test_escribir_crea_los_cuatro_archivos(sistema):
+def test_escribir_crea_los_cinco_archivos(sistema):
     resultado = escribir_integracion(sistema)
 
-    for nombre in ("docker-compose.yml", "traefik/dynamic.yml", ".env.example", ".env"):
+    for nombre in (
+        "docker-compose.yml",
+        "traefik/dynamic.yml",
+        "keycloak/realm.json",
+        ".env.example",
+        ".env",
+    ):
         assert (sistema / nombre).is_file()
     compose = yaml.safe_load((sistema / "docker-compose.yml").read_text(encoding="utf-8"))
     dinamico = yaml.safe_load((sistema / "traefik/dynamic.yml").read_text(encoding="utf-8"))
     esperados = leer_servicios(sistema)
-    assert compose["services"] == construir_compose(esperados)["services"]
+    assert compose["services"] == construir_compose(esperados, resultado.realm)["services"]
     assert dinamico == construir_dinamico(esperados)
     assert set(resultado.archivos) == {
         "docker-compose.yml",
         "traefik/dynamic.yml",
+        "keycloak/realm.json",
         ".env.example",
         ".env",
     }
@@ -250,6 +261,7 @@ def test_una_segunda_ejecucion_no_pisa_el_env(sistema):
     propio = (
         "USUARIOS_DB_PASSWORD=la-que-puse-yo\nFINANZAS_DB_PASSWORD=otra-mia\n"
         "GATEWAY_COOKIE_SECRET=cookie-mia\nGATEWAY_CLIENT_SECRET=cliente-mio\n"
+        "KEYCLOAK_ADMIN_PASSWORD=admin-mia\nKEYCLOAK_PRUEBA_PASSWORD=prueba-mia\n"
     )
     (sistema / ".env").write_text(propio, encoding="utf-8")
 
@@ -322,6 +334,8 @@ def test_un_env_incompleto_recibe_solo_las_variables_que_faltan(sistema):
         "FINANZAS_DB_PASSWORD",
         "GATEWAY_COOKIE_SECRET",
         "GATEWAY_CLIENT_SECRET",
+        "KEYCLOAK_ADMIN_PASSWORD",
+        "KEYCLOAK_PRUEBA_PASSWORD",
     ]
 
 
@@ -350,7 +364,15 @@ def test_el_gateway_valida_el_jwt_con_oauth2_proxy(compose):
     assert "--skip-jwt-bearer-tokens=true" in comando
     assert "--skip-oidc-discovery=true" in comando  # arranca aunque Keycloak aún no esté
     assert "--oidc-extra-audience=usuarios-api,finanzas-api" in comando
-    assert any(c.startswith("--oidc-issuer-url=${KEYCLOAK_ISSUER:-") for c in comando)
+    # Valida el emisor del realm del sistema y descarga las claves por la red interna.
+    assert "--oidc-issuer-url=http://localhost:${KEYCLOAK_PORT:-8180}/realms/sistema-sistema" in (
+        comando
+    )
+    assert (
+        "--oidc-jwks-url=http://keycloak:8080/realms/sistema-sistema/protocol/openid-connect/certs"
+        in comando
+    )
+    assert "extra_hosts" not in auth
     assert auth["security_opt"] == ["no-new-privileges:true"]
     assert auth["cap_drop"] == ["ALL"]
     assert "healthcheck" in auth
@@ -395,3 +417,41 @@ def test_el_env_lleva_los_secretos_del_gateway():
     assert re.fullmatch(r"[A-Za-z0-9_-]{32,}", real["GATEWAY_CLIENT_SECRET"])
     assert "GATEWAY_COOKIE_SECRET=" in ejemplo
     assert "GATEWAY_CLIENT_SECRET=" in ejemplo
+
+
+def _con_broker() -> dict:
+    pedidos = _servicio("pedidos", 3001, "pedidos_db")
+    publica = pedidos.model_copy(update={"eventos": EventosServicio(publica=True)})
+    return construir_compose([publica])["services"]
+
+
+def test_ningun_contenedor_del_sistema_corre_como_root():
+    usuarios = {nombre: servicio.get("user") for nombre, servicio in _con_broker().items()}
+
+    assert usuarios == {
+        "traefik": "65532:65532",
+        "gateway-auth": "65532:65532",
+        "keycloak": "1000",
+        "rabbitmq": "100",
+        "pedidos": "65532:65532",
+        "pedidos-db": "70",
+    }
+
+
+def test_todo_el_sistema_va_en_solo_lectura_salvo_keycloak():
+    servicios = _con_broker()
+
+    escriben = [n for n, s in servicios.items() if s.get("read_only") is not True]
+
+    assert escriben == ["keycloak"]
+    # Lo que sí se escribe va en memoria o en su volumen.
+    assert servicios["pedidos-db"]["tmpfs"] == ["/tmp", "/var/run/postgresql"]
+    assert servicios["pedidos"]["tmpfs"] == ["/tmp"]
+    assert servicios["rabbitmq"]["tmpfs"] == ["/tmp"]
+
+
+def test_sin_root_nadie_necesita_capacidades():
+    """Las bases y el broker ya no cambian de usuario al arrancar."""
+    servicios = _con_broker()
+
+    assert all(s["cap_drop"] == ["ALL"] for s in servicios.values())

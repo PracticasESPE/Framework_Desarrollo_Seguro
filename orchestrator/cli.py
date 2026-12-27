@@ -160,6 +160,30 @@ def api(
     uvicorn.run("orchestrator.api:app", host=host, port=puerto, reload=recarga)
 
 
+acceso_app = typer.Typer(help="Cuentas del panel.", no_args_is_help=True)
+app.add_typer(acceso_app, name="acceso")
+
+
+@acceso_app.command("crear-operador")
+def agregar_operador(usuario: str) -> None:
+    """Crea una cuenta de operador y solicita su contraseña en la terminal."""
+    from orchestrator.acceso import crear_operador
+
+    clave = typer.prompt("Contraseña", hide_input=True, confirmation_prompt=True)
+    try:
+        crear_operador(usuario, clave)
+    except ValueError as error:
+        # Los detalles de validación de Pydantic pueden incluir el texto introducido.
+        from pydantic import ValidationError
+
+        if isinstance(error, ValidationError):
+            typer.echo("Usuario o contraseña fuera del formato permitido.", err=True)
+        else:
+            typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+    typer.echo("Cuenta de operador creada.")
+
+
 grafo_app = typer.Typer(help="Base de conocimiento en Neo4j.", no_args_is_help=True)
 app.add_typer(grafo_app, name="grafo")
 
@@ -561,6 +585,19 @@ def _guardar_ejecucion_del_pipeline(salida: Path, ejecucion_id: str) -> None:
     archivo.write_text(json.dumps({"ejecucion_id": ejecucion_id}), encoding="utf-8")
 
 
+def _contratos_para_el_gate(gate: int, sistema: Path, salida: Path) -> list[Path]:
+    from orchestrator.gates.integracion import contratos_del_sistema
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    if gate != 2:
+        raise typer.BadParameter("solo el Gate 2 revisa un sistema", param_hint="--sistema")
+    try:
+        return contratos_del_sistema(sistema, salida)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+
 @gates_app.command("decidir")
 def gates_decidir(
     gate: Annotated[int, typer.Option("--gate", min=1, max=3, help="Gate a decidir (1, 2 o 3).")],
@@ -596,6 +633,14 @@ def gates_decidir(
             "--salida", help="Carpeta de resultados del pipeline; por defecto la configurada."
         ),
     ] = None,
+    sistema: Annotated[
+        Path | None,
+        typer.Option(
+            "--sistema",
+            help="Gate 2: carpeta del sistema generado (la de sistema.json), en lugar del "
+            "servicio de referencia.",
+        ),
+    ] = None,
 ) -> None:
     """Pide a OPA la decisión de un gate, la muestra, la guarda y la registra en Neo4j."""
     import json
@@ -608,17 +653,23 @@ def gates_decidir(
         resumen_markdown,
     )
     from orchestrator.gates.fase4 import publicar_resumen_en_actions
+    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA
 
     config = obtener_configuracion()
     salida = carpeta_salida or config.directorio_salida
-    entrada = construir_entrada(gate, salida, sarif, compilacion_ok)
+    contratos, subcarpeta = None, Path("gates")
+    if sistema is not None:
+        contratos = _contratos_para_el_gate(gate, sistema, salida)
+        sarif = sarif or salida / SARIF_DEL_SISTEMA
+        subcarpeta = subcarpeta / "sistema"
+    entrada = construir_entrada(gate, salida, sarif, compilacion_ok, contratos=contratos)
     try:
         decision = evaluar(entrada)
     except ErrorDecision as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
 
-    destino = config.directorio_salida / "gates" / f"gate{gate}.json"
+    destino = config.directorio_salida / subcarpeta / f"gate{gate}.json"
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_text(
         json.dumps(
@@ -655,12 +706,16 @@ def gates_decidir(
             driver = conectar(config)
             try:
                 db = config.neo4j_database
-                ejecucion_id = ejecucion or _ejecucion_del_pipeline(config.directorio_salida)
+                ejecucion_id = ejecucion
+                # La del sistema va en una ejecución propia: en la del pipeline reemplazaría la
+                # decisión del mismo gate sobre el servicio de referencia.
+                if ejecucion_id is None and sistema is None:
+                    ejecucion_id = _ejecucion_del_pipeline(config.directorio_salida)
                 if ejecucion_id is None:
-                    ejecucion_id = crear_ejecucion(
-                        driver, documento="Decisión de gates", base_datos=db
-                    )
-                    _guardar_ejecucion_del_pipeline(config.directorio_salida, ejecucion_id)
+                    documento = "Gate 2 del sistema generado" if sistema else "Decisión de gates"
+                    ejecucion_id = crear_ejecucion(driver, documento=documento, base_datos=db)
+                    if sistema is None:
+                        _guardar_ejecucion_del_pipeline(config.directorio_salida, ejecucion_id)
                 registrar_hallazgos(
                     driver, ejecucion_id, entrada.hallazgos, fase=FASE_DEL_GATE[gate], base_datos=db
                 )
@@ -699,6 +754,13 @@ def gates_servicios(
             "--salida", help="Carpeta de resultados del pipeline; por defecto la configurada."
         ),
     ] = None,
+    sistema: Annotated[
+        Path | None,
+        typer.Option(
+            "--sistema",
+            help="Carpeta de la fase 3: deja en ella gate1.json, la entrada de la fase 5.",
+        ),
+    ] = None,
 ) -> None:
     """Decisión OPA del Gate 1 sobre cada servicio generado, con la política del Gate 1."""
     from orchestrator.gates.decision import ErrorDecision
@@ -734,6 +796,14 @@ def gates_servicios(
         typer.echo(f"  Decisión guardada en {d.destino.as_posix()}")
     resumen = resumen_markdown(decisiones)
     publicar_resumen_en_actions(resumen)
+    if sistema:
+        from orchestrator.gates.revision import gate1_del_sistema
+
+        try:
+            gate1_del_sistema(sistema, carpeta, salida / "gates" / "servicios")
+        except (OSError, ValueError) as error:
+            typer.echo(f"Error: no se pudo guardar gate1.json: {error}", err=True)
+            raise typer.Exit(1) from error
     rechazados = [d.servicio for d in decisiones if not d.decision.aprobado]
     typer.echo(
         f"{len(decisiones) - len(rechazados)} de {len(decisiones)} servicios aprobados"
@@ -1150,6 +1220,7 @@ def llm_estado() -> None:
     from orchestrator.llm import ErrorLLM
     from orchestrator.llm.cache import estadisticas
     from orchestrator.llm.fabrica import claves_de, nombres_de_respaldo
+    from orchestrator.llm.opencode import MODELO_PREDETERMINADO, localizar_opencode
 
     config = obtener_configuracion()
     principal = _proveedor_principal(config)
@@ -1163,6 +1234,10 @@ def llm_estado() -> None:
     for nombre in [principal, *respaldo]:
         if nombre == "ollama":
             typer.echo(f"  {nombre}: servidor local en {config.ollama_host}")
+        elif nombre == "opencode":
+            estado = "disponible" if localizar_opencode(config.opencode_bin) else "no instalado"
+            modelo = config.opencode_modelo or MODELO_PREDETERMINADO
+            typer.echo(f"  {nombre}: CLI {estado} ({modelo})")
         else:
             cuantas = len(claves_de(config, nombre))
             estado = "definida" if cuantas else "NO definida"
@@ -2530,6 +2605,8 @@ integracion_app = typer.Typer(help="Fase 7: integración de los servicios.", no_
 app.add_typer(integracion_app, name="integracion")
 
 DASHBOARD_TRAEFIK = "http://127.0.0.1:8090"
+CONSOLA_RABBITMQ = "http://127.0.0.1:15673"
+CONSOLA_KEYCLOAK = "http://127.0.0.1:8180"
 
 
 @integracion_app.command("compose")
@@ -2558,7 +2635,268 @@ def integracion_compose(
     for variable in resultado.variables_nuevas:
         typer.echo(f"  .env: se añadió {variable}, que le faltaba.")
     typer.echo(f"Para levantarlo: cd {carpeta}; docker compose up --build -d")
+    typer.echo(f"Con todo en marcha, crea las tablas: framework integracion tablas {carpeta}")
     typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
+    typer.echo(
+        f"Keycloak del sistema: {CONSOLA_KEYCLOAK}/admin, realm «{resultado.realm}» "
+        "(keycloak/realm.json). Tokens de prueba: cliente <servicio>-cli, usuario «prueba» y "
+        "KEYCLOAK_PRUEBA_PASSWORD del .env"
+    )
+    if resultado.con_eventos:
+        typer.echo(
+            f"Consola de RabbitMQ: {CONSOLA_RABBITMQ} (usuario «eventos», contraseña "
+            "RABBITMQ_PASSWORD del .env)"
+        )
+
+
+@integracion_app.command("tablas")
+def integracion_tablas(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema, con su Compose levantado."),
+    ],
+) -> None:
+    """Crea las tablas de cada base vacía del sistema levantado."""
+    from orchestrator.integration.compose import ErrorIntegracion
+    from orchestrator.integration.tablas import crear_tablas
+
+    try:
+        creadas = crear_tablas(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for servicio, nueva in creadas.items():
+        typer.echo(f"  {servicio}: {'tablas creadas' if nueva else 'ya tenía tablas'}")
+
+
+@integracion_app.command("e2e")
+def integracion_e2e(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema (la que tiene sistema.json)."),
+    ],
+) -> None:
+    """Genera las pruebas end-to-end del sistema, que entran por su gateway (fase 9)."""
+    from orchestrator.integration.compose import ErrorIntegracion
+    from orchestrator.integration.e2e import escribir_e2e
+
+    try:
+        destino = escribir_e2e(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"Pruebas e2e escritas en {destino}")
+    typer.echo("Con el sistema levantado y sus tablas creadas:")
+    typer.echo(f"  npm ci --ignore-scripts --prefix {destino}")
+    typer.echo(f"  npm test --prefix {destino}")
+
+
+@integracion_app.command("contrato")
+def integracion_contrato(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema levantado (la que tiene sistema.json)."),
+    ],
+    contratos: Annotated[
+        Path, typer.Option(help="Carpeta con los contratos OpenAPI que deja el Gate 2.")
+    ] = Path("salida/openapi/sistema"),
+    ejemplos: Annotated[
+        int, typer.Option(min=1, help="Casos que Schemathesis genera por operación y fase.")
+    ] = 10,
+    salida: Annotated[
+        Path | None, typer.Option(help="Dónde dejar los reportes (por defecto <carpeta>/contrato).")
+    ] = None,
+    paralelo: Annotated[
+        int, typer.Option(min=1, help="Servicios que se prueban a la vez (uno por contenedor).")
+    ] = 1,
+) -> None:
+    """Pruebas de contrato y fuzzing con Schemathesis sobre cada servicio (fase 9).
+
+    Necesita el sistema levantado y sus contratos (Gate 2). Sale con código 1 si algún servicio
+    respondió con un error 500 o si quedó alguna operación sin probar; los demás hallazgos se
+    reportan sin hacer fallar el comando.
+    """
+    from orchestrator.integration import contrato
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    opciones = contrato.Opciones(
+        contratos=contratos,
+        salida=salida or carpeta / "contrato",
+        ejemplos=ejemplos,
+        paralelo=paralelo,
+    )
+    try:
+        resumen = contrato.probar_contratos(carpeta, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for s in resumen.servicios:
+        typer.echo(
+            f"  {s.servicio}: {s.operaciones} operaciones, {s.errores500} errores 500, "
+            f"{s.sin_probar} sin probar"
+        )
+    typer.echo(
+        f"Errores 500 en total: {resumen.errores500}; sin probar: {resumen.sin_probar}. "
+        f"Reporte en {opciones.salida}"
+    )
+    if not resumen.aprobado:
+        raise typer.Exit(1)
+
+
+@integracion_app.command("imagenes")
+def integracion_imagenes(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema (la que tiene sistema.json y su Compose)."),
+    ],
+    sarif: Annotated[
+        Path | None,
+        typer.Option(help="Dónde dejar el SARIF de Trivy de cada imagen."),
+    ] = None,
+    sbom: Annotated[
+        Path | None, typer.Option(help="Dónde dejar el SBOM en CycloneDX de cada imagen.")
+    ] = None,
+    informe: Annotated[
+        Path | None, typer.Option(help="Dónde dejar el resumen.json y el informe.md.")
+    ] = None,
+) -> None:
+    """Fase 10: construye la imagen de cada servicio y la analiza con Trivy y Syft.
+
+    Deja un SARIF (vulnerabilidades altas y críticas) y un SBOM en CycloneDX por servicio. Las
+    vulnerabilidades no hacen fallar el comando: las decide el Gate 3. Sale con código 1 si una
+    imagen corre como root o si su SBOM no describe componentes.
+    """
+    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA
+    from orchestrator.integration import imagenes
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    salida = obtener_configuracion().directorio_salida
+    opciones = imagenes.Opciones(
+        sarif=sarif or salida / SARIF_DEL_SISTEMA / "imagenes",
+        sbom=sbom or salida / "sbom" / "sistema",
+        informe=informe or salida / "imagenes",
+    )
+    try:
+        resumen = imagenes.analizar_imagenes(carpeta, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for s in resumen.servicios:
+        typer.echo(
+            f"  {s.servicio}: {s.imagen}, {s.tamano_mb} MB, usuario {s.usuario or 'root'}, "
+            f"{s.criticas} críticas, {s.altas} altas, {s.componentes} componentes en el SBOM"
+        )
+    typer.echo(
+        f"Vulnerabilidades en total: {resumen.criticas} críticas y {resumen.altas} altas "
+        f"(las decide el Gate 3). Evidencias en {opciones.sarif.parent.as_posix()}, "
+        f"{opciones.sbom.as_posix()} y {opciones.informe.as_posix()}"
+    )
+    for s in resumen.servicios:
+        if not s.sin_privilegios:
+            typer.echo(f"  {s.servicio}: la imagen corre como root", err=True)
+        if s.componentes == 0:
+            typer.echo(f"  {s.servicio}: el SBOM no describe ningún componente", err=True)
+    if not resumen.aprobado:
+        raise typer.Exit(1)
+
+
+refinamiento_app = typer.Typer(
+    help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
+)
+app.add_typer(refinamiento_app, name="refinamiento")
+
+
+@refinamiento_app.command("identificar")
+def refinamiento_identificar(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(
+            help="Carpeta de los servicios de la fase 3 que ya pasó el Gate 1 (con sistema.json "
+            "y gate1.json)."
+        ),
+    ],
+) -> None:
+    """Fase 5: junta los hallazgos del Gate 1 y lo pendiente de la lógica, y los prioriza."""
+    from orchestrator.refinement.entrada import (
+        ARCHIVO_REFINAMIENTO,
+        ErrorEntrada,
+        refinar_carpeta,
+    )
+
+    try:
+        resultado = refinar_carpeta(carpeta)
+    except ErrorEntrada as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    entrada = resultado.entrada
+    origenes = ", ".join(f"{origen}: {n}" for origen, n in entrada.por_origen.items())
+    typer.echo(f"{entrada.total} hallazgos en {len(entrada.servicios)} servicios ({origenes})")
+    for prioridad in resultado.priorizados:
+        h = prioridad.identificado.hallazgo
+        lugar = f"{h.archivo}:{h.linea_inicio}" if h.linea_inicio else (h.archivo or "-")
+        typer.echo(
+            f"  {prioridad.puesto}. [{h.severidad.value}] {h.herramienta} {h.regla_id} "
+            f"({', '.join(prioridad.identificado.cwe)}) {lugar}"
+        )
+    typer.echo(f"Guardado en {(carpeta / ARCHIVO_REFINAMIENTO).as_posix()}")
+
+
+respaldo_app = typer.Typer(
+    help="Respaldo del repositorio, de Neo4j y de los volúmenes de Docker.", no_args_is_help=True
+)
+app.add_typer(respaldo_app, name="respaldo")
+
+
+@respaldo_app.command("crear")
+def respaldo_crear(
+    destino: Annotated[
+        Path, typer.Option(help="Carpeta donde dejar el respaldo (está fuera de git).")
+    ] = Path("respaldo"),
+    con_imagenes: Annotated[
+        bool, typer.Option("--con-imagenes", help="Guardar también las imágenes (varios GB).")
+    ] = False,
+) -> None:
+    """Copia el repositorio, Neo4j y los volúmenes, y comprueba la copia.
+
+    Se ejecuta desde la raíz del proyecto. Apaga Neo4j unos segundos (Neo4j Community solo vuelca
+    con la base apagada) y lo vuelve a encender.
+    """
+    from orchestrator import respaldo
+
+    try:
+        resultado = respaldo.crear_respaldo(Path.cwd(), respaldo.Opciones(destino, con_imagenes))
+        problemas = respaldo.verificar_respaldo(resultado.carpeta)
+    except respaldo.ErrorRespaldo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"Respaldo en {resultado.carpeta}")
+    for archivo in resultado.archivos:
+        typer.echo(f"  {archivo}")
+    for problema in problemas:
+        typer.echo(f"Problema: {problema}", err=True)
+    if problemas:
+        raise typer.Exit(1)
+    typer.echo("Verificado: cada archivo coincide con su SHA-256.")
+
+
+@respaldo_app.command("verificar")
+def respaldo_verificar(
+    carpeta: Annotated[Path, typer.Argument(help="La carpeta de un respaldo.")],
+) -> None:
+    """Comprueba que los archivos de un respaldo siguen igual que al crearlo."""
+    from orchestrator import respaldo
+
+    try:
+        problemas = respaldo.verificar_respaldo(carpeta)
+    except respaldo.ErrorRespaldo as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for problema in problemas:
+        typer.echo(f"Problema: {problema}", err=True)
+    if problemas:
+        raise typer.Exit(1)
+    typer.echo("Verificado: cada archivo coincide con su SHA-256.")
 
 
 pruebas_app = typer.Typer(help="Fase 9: pruebas automatizadas del sistema.", no_args_is_help=True)

@@ -179,9 +179,12 @@ def _contenido(carpeta: Path, especificacion: dict[str, Any], problemas: list[st
     exigir("package.json", f'"name": "{servicio}"', "el paquete no lleva el nombre del servicio")
     exigir("Dockerfile", f"EXPOSE {puerto}", "la imagen no expone el puerto del servicio")
     exigir("Dockerfile", "USER 65532:65532", "la imagen no corre con el usuario sin privilegios")
+    # Un servicio que publica o escucha eventos exige además RABBITMQ_URL al arrancar.
+    eventos = especificacion.get("eventos") or {}
+    opciones = ", { rabbitmq: true }" if eventos.get("publica") or eventos.get("consume") else ""
     exigir(
         "src/main.ts",
-        f"leerEntorno(process.env, {puerto})",
+        f"leerEntorno(process.env, {puerto}{opciones})",
         "main.ts no usa el puerto del servicio",
     )
     exigir(".env.example", f"PORT={puerto}", "el puerto de ejemplo no es el del servicio")
@@ -202,7 +205,11 @@ def _contenido(carpeta: Path, especificacion: dict[str, Any], problemas: list[st
     declarados = sorted(
         c.strip() for c in (controladores.group(1) if controladores else "").split(",") if c.strip()
     )
-    esperados = sorted(f"{clase_de(e)}Controller" for e in entidades)
+    esperados = [f"{clase_de(e)}Controller" for e in entidades]
+    # Un servicio que escucha eventos registra además su consumidor (RabbitMQ, fase 7).
+    if (especificacion.get("eventos") or {}).get("consume"):
+        esperados.append("ConsumidorEventos")
+    esperados = sorted(esperados)
     if declarados != esperados:
         problemas.append(f"{modulo}: los controladores son {declarados}, no {esperados}")
 

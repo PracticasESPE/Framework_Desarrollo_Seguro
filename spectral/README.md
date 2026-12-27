@@ -1,9 +1,10 @@
-# Gate 2 (inicial): contrato OpenAPI con Spectral
+# Gate 2: contrato OpenAPI con Spectral
 
 El Security Gate 2 revisa el **contrato OpenAPI** del servicio, que se genera desde el código
 (`services/usuarios/src/openapi/`), con reglas alineadas con el OWASP API Security Top 10 (2023).
 Lo ejecuta `scripts/gate2.sh` en la fase 8 del workflow y publica `spectral.sarif` en la
-pestaña Security.
+pestaña Security. Hace lo mismo con el contrato de cada servicio del sistema generado
+(`bash scripts/gate2.sh <carpeta del sistema>`).
 
 | Archivo | Qué contiene |
 |---|---|
@@ -46,3 +47,25 @@ spectral\node_modules\.bin\spectral lint salida\openapi\usuarios.json --ruleset 
 ```
 
 O el Gate completo, en Git Bash o en Linux: `bash scripts/gate2.sh`.
+
+## Sobre el sistema generado
+
+Con la carpeta de un sistema (la que tiene `sistema.json` y el `docker-compose.yml` de la fase 7)
+como argumento, `gate2.sh` instala y compila cada servicio, genera su contrato y aplica las mismas
+reglas a todos a la vez, más Conftest sobre su Compose:
+
+```bash
+uv run framework integracion compose salida/sistema   # fase 7
+bash scripts/gate2.sh salida/sistema
+uv run framework gates decidir --gate 2 --sistema salida/sistema
+```
+
+| Evidencia | Archivo |
+|---|---|
+| SARIF de Spectral | `salida/security/sarif/sistema/spectral.sarif` |
+| Salida de Conftest | `salida/security/conftest-sistema.txt` y `salida/security/sarif/sistema/conftest.sarif` |
+| Contratos OpenAPI | `salida/openapi/sistema/<servicio>.json` |
+| Decisión de OPA | `salida/gates/sistema/gate2.json` |
+
+El contrato se exige por cada servicio completo de `sistema.json`: si uno no lo produce, el gate se
+rechaza aunque los demás pasen.

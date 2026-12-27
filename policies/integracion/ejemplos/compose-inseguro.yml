@@ -3,6 +3,8 @@
 services:
   api:
     image: node:latest
+    # Root a propósito; y sin «read_only», puede escribir en todo el contenedor.
+    user: root
     privileged: true
     ports:
       - '3000:3000'
@@ -11,6 +13,11 @@ services:
       JWT_SECRET: cambiame
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+
+  # Sin "networks": las dos bases y api comparten la red por defecto, así que api alcanza la base
+  # de pagos aunque no tenga su contraseña (Database per Service roto en la red).
+  api-db:
+    image: postgres:16-alpine
 
   pagos-db:
     image: postgres

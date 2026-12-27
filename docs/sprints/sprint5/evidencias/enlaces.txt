@@ -1,0 +1,2 @@
+	avisos.eventos	avisos.eventos
+eventos	avisos.eventos	pedidos.#

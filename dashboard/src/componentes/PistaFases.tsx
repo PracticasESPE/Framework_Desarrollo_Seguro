@@ -11,7 +11,7 @@ const NOMBRE_CORTO: Record<number, string> = {
   3: 'Microservicios',
   4: 'Gate 1',
   5: 'Priorizar',
-  6: 'Refinar',
+  6: 'Corregir',
   7: 'Integración',
   8: 'Gate 2',
   9: 'Pruebas',

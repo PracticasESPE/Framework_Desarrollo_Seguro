@@ -13,6 +13,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "test": "jest",
     "test:cov": "jest --coverage",
+    "test:integracion": "jest --testRegex=int-spec --runInBand",
     "openapi": "node dist/openapi/generar-openapi.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
@@ -23,10 +24,13 @@
   "dependencies": {
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
+    "@nestjs/microservices": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/swagger": "^11.4.7",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
+    "amqp-connection-manager": "^5.0.1",
+    "amqplib": "^2.4.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dotenv": "^18.0.6",
@@ -39,6 +43,8 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
     "@nestjs/testing": "^11.0.1",
+    "@testcontainers/postgresql": "^12.2.2",
+    "@testcontainers/rabbitmq": "^12.2.2",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
@@ -68,8 +74,10 @@
       "^(\\.{1,2}/.*)\\.js$": "$1"
     },
     "transform": {
+      "node_modules/promise-breaker/.+\\.js$": "<rootDir>/test/transformar-esm.js",
       "^.+\\.(t|j)s$": ["ts-jest", { "tsconfig": { "isolatedModules": false } }]
     },
+    "transformIgnorePatterns": ["/node_modules/(?!promise-breaker/)"],
     "collectCoverageFrom": [
       "src/**/*.ts",
       "!src/generated/**",

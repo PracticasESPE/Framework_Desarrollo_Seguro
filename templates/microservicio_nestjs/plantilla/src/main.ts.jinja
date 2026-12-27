@@ -1,8 +1,14 @@
 import 'dotenv/config';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+{%- if eventos.consume %}
+import { Transport, type MicroserviceOptions } from '@nestjs/microservices';
+{%- endif %}
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfiguracionInvalida, leerEntorno } from './configuracion/entorno';
+{%- if eventos.consume %}
+import { opcionesConsumidor } from './eventos/evento';
+{%- endif %}
 import { configurarSwagger } from './openapi/configuracion';
 import { configurarHttp } from './seguridad/http';
 import { {{ servicio_clase }}Module } from './{{ servicio_archivo }}.module';
@@ -10,7 +16,7 @@ import { {{ servicio_clase }}Module } from './{{ servicio_archivo }}.module';
 async function bootstrap(): Promise<void> {
   // Toda la configuración se valida antes de crear nada: si falta un valor o no es válido, el
   // servicio no arranca (falla cerrado). Sin NODE_ENV se asume producción.
-  const entorno = leerEntorno(process.env, {{ puerto }});
+  const entorno = leerEntorno(process.env, {{ puerto }}{{ ', { rabbitmq: true }' if eventos.publica or eventos.consume }});
 
   // Sin el lector por defecto: configurarHttp solo acepta JSON y con límite de tamaño.
   const app = await NestFactory.create<NestExpressApplication>({{ servicio_clase }}Module, {
@@ -33,6 +39,18 @@ async function bootstrap(): Promise<void> {
 
   // Cierra las conexiones con la base al recibir SIGTERM (docker stop).
   app.enableShutdownHooks();
+{%- if eventos.consume %}
+
+  // Escucha por RabbitMQ los eventos de: {{ eventos.consume | join(', ') }}. La cola es
+  // «{{ servicio }}.eventos», enlazada al exchange «eventos» (event bus del sistema).
+  if (entorno.rabbitmq) {
+    app.connectMicroservice<MicroserviceOptions>({
+      transport: Transport.RMQ,
+      options: opcionesConsumidor(entorno.rabbitmq, '{{ servicio }}.eventos'),
+    });
+    await app.startAllMicroservices();
+  }
+{%- endif %}
 
   await app.listen(entorno.puerto);
   new Logger('Arranque').log(

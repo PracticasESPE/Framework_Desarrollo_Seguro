@@ -6,11 +6,14 @@ import type {
   EventoEjecucion,
   Fase,
 } from '../api'
-import { faseHecha, tieneDetalle, type SituacionFase } from '../estadoDocumento'
+import { faseQueFalta, tieneDetalle, type SituacionFase } from '../estadoDocumento'
 import {
   arquitecturaDe,
   finDe,
   gate1De,
+  gate2De,
+  integracionDe,
+  priorizacionDe,
   resultadoDe,
   serviciosDe,
   type ConexionEventos,
@@ -19,9 +22,12 @@ import { enlace } from '../ruta'
 import { ArquitecturaPropuesta } from './ArquitecturaPropuesta'
 import { DetalleFase } from './DetalleFase'
 import { Gate1Servicios } from './Gate1Servicios'
+import { Gate2Sistema } from './Gate2Sistema'
+import { Priorizacion } from './Priorizacion'
 import { ProgresoEjecucion } from './ProgresoEjecucion'
 import { RequisitosIdentificados } from './RequisitosIdentificados'
 import { ServiciosGenerados } from './ServiciosGenerados'
+import { SistemaIntegrado } from './SistemaIntegrado'
 
 /** La ejecución de esta fase que sigue el dashboard. */
 export interface EjecucionDeLaFase {
@@ -44,6 +50,8 @@ interface Props {
   error: string | null
   /** Con `reanudar`, la fase 3 genera solo los servicios que faltan. */
   onLanzar: (reanudar: boolean) => void
+  /** Se decidió algo desde el resultado de la fase: hay que releer el estado del documento. */
+  onCambio: () => void
 }
 
 /** Todo lo de una fase del documento: qué hace, cómo lanzarla, su progreso y lo que dejó. */
@@ -77,6 +85,7 @@ export function PanelFase(props: Props) {
               {error}
             </p>
           )}
+          <Siguiente {...props} />
           {ejecucion && (
             <ProgresoEjecucion
               fase={fase.numero}
@@ -93,22 +102,45 @@ export function PanelFase(props: Props) {
   )
 }
 
+/** Desde aquí se puede seguir: la fase dejó su resultado. */
+const PERMITE_SEGUIR: SituacionFase['clave'][] = ['hecha', 'incompleta', 'con_hallazgos']
+/** Fases que se pueden dejar sin hacer: desde ellas se sigue aunque no tengan resultado. */
+const OPCIONALES = new Set([6])
+
+/** El enlace a la siguiente fase, si ya se puede lanzar. */
+function Siguiente({ documento, fase, estado, situacion }: Props) {
+  if (!estado) return null
+  const sinHacer = situacion.clave === 'pendiente' && OPCIONALES.has(fase.numero)
+  if (!sinHacer && !PERMITE_SEGUIR.includes(situacion.clave)) return null
+  const siguiente = estado.fases.find((f) => f.fase > fase.numero)
+  if (!siguiente || faseQueFalta(siguiente.fase, estado) !== null) return null
+  return (
+    <div className="siguiente">
+      <a className="boton" href={enlace({ pagina: 'documento', id: documento.id, fase: siguiente.fase })}>
+        Continuar a la fase {siguiente.fase}: {siguiente.nombre}
+      </a>
+    </div>
+  )
+}
+
 /** Lo que la persona puede lanzar en esta fase, con lo que cuesta, o qué le falta para poder. */
 function Acciones({ documento, fase, estado, ocupado, onLanzar }: Props) {
   if (!estado) return null
   const numero = fase.numero
   const deDisco = estado.fases.find((f) => f.fase === numero)
   if (!deDisco) return null
-  if (numero > 1 && !faseHecha(estado, numero - 1)) {
+  const falta = faseQueFalta(numero, estado)
+  if (falta !== null) {
     return (
       <p className="panel__bloqueo">
-        Primero termina la fase {numero - 1}.{' '}
-        <a href={enlace({ pagina: 'documento', id: documento.id, fase: numero - 1 })}>
-          Ir a la fase {numero - 1}
+        Primero termina la fase {falta}.{' '}
+        <a href={enlace({ pagina: 'documento', id: documento.id, fase: falta })}>
+          Ir a la fase {falta}
         </a>
       </p>
     )
   }
+  if (fase.disponible_aqui === false) return <SinHerramientas numero={numero} />
   const libre = !ocupado && deDisco.estado !== 'en_curso'
   const botones = botonesDe(numero, deDisco.estado, estado)
   if (botones.length === 0) return null
@@ -140,6 +172,23 @@ function Acciones({ documento, fase, estado, ocupado, onLanzar }: Props) {
         ))}
       </div>
     </div>
+  )
+}
+
+/** El motor de este equipo (o el del contenedor) no tiene lo que la fase necesita. */
+function SinHerramientas({ numero }: { numero: number }) {
+  return (
+    <p className="panel__bloqueo">
+      A este motor le faltan herramientas para esta fase. Con Docker Compose ya vienen en la imagen:
+      reconstrúyela con <code>docker compose up -d --build --wait api</code>. Con el motor local
+      hacen falta Docker{numero === 8 && ', Node, Spectral'} y los scripts del repositorio.
+      {numero === 8 && (
+        <>
+          {' '}
+          Spectral se instala con <code>npm ci --ignore-scripts --prefix spectral</code>.
+        </>
+      )}
+    </p>
   )
 }
 
@@ -186,6 +235,14 @@ function botonesDe(
       ]
     case 4:
       return [pendiente ? boton('Pasar el Gate 1') : boton('Volver a pasar el Gate 1', false)]
+    case 5:
+      return [pendiente ? boton('Priorizar los hallazgos') : boton('Volver a priorizar', false)]
+    case 6:
+      return [pendiente ? boton('Buscar correcciones') : boton('Volver a buscar correcciones', false)]
+    case 7:
+      return [pendiente ? boton('Integrar el sistema') : boton('Volver a integrar', false)]
+    case 8:
+      return [pendiente ? boton('Pasar el Gate 2') : boton('Volver a pasar el Gate 2', false)]
     default:
       return []
   }
@@ -199,7 +256,7 @@ function textoFaltan(estado: EstadoDocumento): string {
 }
 
 /** Lo que dejó la fase: lo que acaba de llegar en vivo o, si no, lo guardado en disco. */
-function Resultado({ documento, fase, estado, ejecucion }: Props) {
+function Resultado({ documento, fase, estado, ejecucion, onCambio }: Props) {
   const eventos = ejecucion?.eventos ?? []
   const enVivo = resultadoEnVivo(fase.numero, eventos)
   if (enVivo) return enVivo
@@ -212,6 +269,7 @@ function Resultado({ documento, fase, estado, ejecucion }: Props) {
       documento={documento}
       fase={fase.numero}
       estado={estado}
+      onCambio={onCambio}
     />
   )
 }
@@ -225,6 +283,12 @@ function resultadoEnVivo(numero: number, eventos: EventoEjecucion[]) {
   if (resumen3) return <ServiciosGenerados resumen={resumen3} incrustado />
   const resultado4 = numero === 4 ? gate1De(eventos) : null
   if (resultado4) return <Gate1Servicios resultado={resultado4} incrustado />
+  const resultado5 = numero === 5 ? priorizacionDe(eventos) : null
+  if (resultado5) return <Priorizacion resultado={resultado5} incrustado />
+  const resultado7 = numero === 7 ? integracionDe(eventos) : null
+  if (resultado7) return <SistemaIntegrado resultado={resultado7} incrustado />
+  const resultado8 = numero === 8 ? gate2De(eventos) : null
+  if (resultado8) return <Gate2Sistema resultado={resultado8} incrustado />
   return null
 }
 
@@ -259,6 +323,41 @@ const EXPLICACION = new Map<number, { intro: string; pasos: string[] }>([
     pasos: [
       'Analiza cada servicio con tsc, ESLint con reglas de seguridad, Semgrep, Gitleaks (secretos), Trivy (dependencias y Dockerfile) y Hadolint.',
       'No usa el LLM, así que no gasta cuota.',
+    ],
+  }],
+  [5, {
+    intro:
+      'Ordena lo que hay que corregir en los servicios: lo que encontró el Gate 1 y lo que la fase 3 dejó pendiente.',
+    pasos: [
+      'A cada hallazgo se le asigna su debilidad (CWE) y un puesto según la severidad.',
+      'No usa el LLM ni Docker: tarda segundos.',
+    ],
+  }],
+  [6, {
+    intro:
+      'La IA propone cómo corregir los hallazgos de la fase 5. Te enseña cada cambio y no cambia nada hasta que tú lo apliques.',
+    pasos: [
+      'Trabaja solo sobre las reglas de negocio de cada entidad, que es lo que escribió la IA en la fase 3. Lo demás queda para revisión manual.',
+      'Cada propuesta se prueba en una copia del servicio: solo se ofrece si compila, pasan sus pruebas y ESLint no encuentra errores nuevos.',
+      'Gasta llamadas al LLM y tarda alrededor de un minuto por archivo, hasta 10 archivos. Es opcional: puedes seguir a la fase 7 sin corregir nada.',
+    ],
+  }],
+  [7, {
+    intro:
+      'Prepara los servicios para que funcionen juntos. Solo escribe archivos junto a ellos: no levanta nada.',
+    pasos: [
+      'Docker Compose con un gateway Traefik, Keycloak y una base de datos por servicio; RabbitMQ si hay eventos.',
+      'Las contraseñas se generan en un .env que el panel no muestra. Si ya existe, se conserva.',
+      'No usa el LLM ni Docker: tarda segundos.',
+    ],
+  }],
+  [8, {
+    intro:
+      'Revisa con el Gate 2 los contratos de la API de cada servicio y el Docker Compose de la fase 7. OPA decide sobre el sistema completo.',
+    pasos: [
+      'Instala y compila cada servicio y lo ejecuta en este equipo para obtener su contrato OpenAPI, sin pasarle tus claves.',
+      'Spectral aplica las reglas OWASP API Top 10 a los contratos y Conftest las políticas al Compose.',
+      'No usa el LLM. Necesita Docker en marcha y tarda varios minutos.',
     ],
   }],
 ])
