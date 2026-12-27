@@ -2953,13 +2953,6 @@ def pruebas_sistema(
         raise typer.Exit(1)
 
 
-refinamiento_app = typer.Typer(
-    help="Fases 5 y 6: refinar el código generado y aplicar solo los parches validados.",
-    no_args_is_help=True,
-)
-app.add_typer(refinamiento_app, name="refinamiento")
-
-
 @refinamiento_app.command("iterar")
 def refinamiento_iterar(
     servicio: Annotated[
