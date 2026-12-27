@@ -1,31 +1,12 @@
 import type { HallazgoGate1, ResultadoGate1, ServicioRevisado } from '../api'
+import { formatearDuracion } from '../formato'
+import { claseSeveridad, NOMBRE_HERRAMIENTA } from '../hallazgos'
 import { TarjetaResultado } from './TarjetaResultado'
 
 /** Cuántos hallazgos de cada servicio se muestran; el resto queda en los SARIF del servicio. */
 const MAXIMO_HALLAZGOS = 10
 
-const NOMBRE_HERRAMIENTA = new Map([
-  ['eslint', 'ESLint'],
-  ['semgrep', 'Semgrep'],
-  ['gitleaks', 'Gitleaks'],
-  ['trivy-fs', 'Trivy (dependencias)'],
-  ['trivy-config', 'Trivy (Dockerfile)'],
-  ['hadolint', 'Hadolint'],
-])
-
 const ORDEN_SEVERIDAD = ['critica', 'alta', 'media', 'baja']
-
-/** Las críticas y altas bloquean; las medias avisan; las bajas no destacan. */
-function claseSeveridad(severidad: string): string {
-  if (severidad === 'critica' || severidad === 'alta') return 'estado--error'
-  if (severidad === 'media') return 'estado--aviso'
-  return ''
-}
-
-function duracion(segundos: number): string {
-  if (segundos < 90) return `${Math.round(segundos)} s`
-  return `${Math.round(segundos / 60)} min`
-}
 
 /**
  * Resultado de la fase 4: la decisión del Gate 1 de cada servicio generado, con lo que encontró
@@ -60,7 +41,7 @@ export function Gate1Servicios({
         De <strong>{resultado.documento}</strong>, sobre{' '}
         <code>salida/servicios/{resultado.carpeta}</code>. OPA decide cada servicio con la política
         del Gate 1.
-        {resultado.segundos > 0 && ` El análisis tardó ${duracion(resultado.segundos)}.`}
+        {resultado.segundos > 0 && ` El análisis tardó ${formatearDuracion(resultado.segundos)}.`}
       </p>
 
       <dl className="cifras">

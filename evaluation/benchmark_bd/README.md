@@ -72,8 +72,8 @@ son aproximados.
 2. Levanta PostgreSQL con pgvector y Neo4j:
 
 ```bash
-docker compose --env-file .env -f evaluation/benchmark_bd/docker-compose.yml up -d
-docker compose -f docker-compose.dev.yml up -d neo4j
+docker compose up -d benchmark-db
+docker compose up -d neo4j
 ```
 
 3. Ejecuta la prueba:
@@ -85,5 +85,5 @@ uv run python -m evaluation.benchmark_bd.benchmark --iteraciones 300
 PostgreSQL se usa solo en esta prueba: no forma parte del framework. Para apagarlo:
 
 ```bash
-docker compose -f evaluation/benchmark_bd/docker-compose.yml down
+docker compose rm -sf benchmark-db
 ```

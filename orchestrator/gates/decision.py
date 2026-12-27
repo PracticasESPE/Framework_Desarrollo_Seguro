@@ -117,11 +117,13 @@ def construir_entrada(
     carpeta_sarif: Path | None = None,
     compilacion_ok: bool = False,
     herramientas_extra: dict[str, str] | None = None,
+    contratos: list[Path] | None = None,
 ) -> EntradaGate:
     """Arma la entrada de la política del gate con los artefactos que dejaron sus herramientas.
 
     `salida` es la carpeta de resultados del pipeline (salida/). Lo que falta se envía como
-    ausente para que la política falle de forma segura.
+    ausente para que la política falle de forma segura. `contratos` son los contratos OpenAPI
+    que el Gate 2 exige; por defecto, el del servicio de referencia.
     """
     if gate not in HERRAMIENTAS:
         raise ValueError(f"No existe el gate {gate}; los gates son 1, 2 y 3")
@@ -134,8 +136,11 @@ def construir_entrada(
         datos["compilacion_ok"] = compilacion_ok
     elif gate == 2:
         datos["hallazgos"] = [h.model_dump(mode="json") for h in hallazgos]
-        contrato = salida / "openapi" / "usuarios.json"
-        datos["contrato_ok"] = contrato.is_file() and contrato.stat().st_size > 0
+        if contratos is None:
+            contratos = [salida / "openapi" / "usuarios.json"]
+        datos["contrato_ok"] = bool(contratos) and all(
+            c.is_file() and c.stat().st_size > 0 for c in contratos
+        )
     else:
         datos["dast"] = [h.model_dump(mode="json") for h in hallazgos if h.herramienta in _DAST]
         datos["imagen"] = [

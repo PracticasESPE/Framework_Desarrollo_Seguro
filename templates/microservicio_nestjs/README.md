@@ -89,6 +89,30 @@ entidades:
 Cada entidad lleva además `id` (UUID), `creadoEn` y `actualizadoEn`; esos tres nombres no se pueden
 usar como campos.
 
+### Eventos (RabbitMQ, fase 7)
+
+```yaml
+eventos:
+  publica: true                 # otro servicio escucha los eventos de este
+  consume: [pedidos, pagos]     # servicios cuyos eventos escucha este
+```
+
+Lo calcula el generador desde la arquitectura: si C depende de P de forma `asincrona`, C escucha a
+P y P publica. Sin `eventos` (o con los dos en falso y vacío), el servicio no se conecta a RabbitMQ.
+
+- **Publicar:** un interceptor publica en el exchange `eventos` (topic) después de crear,
+  actualizar o eliminar con éxito, con la clave `<servicio>.<entidad>.<accion>` y solo
+  `{ id, entidad, accion, ocurrido_en }`, nunca los datos del registro. No toca los servicios de
+  entidad. Si el broker no responde, la petición no falla (como mucho una vez; el outbox queda
+  pendiente).
+- **Escuchar:** `ConsumidorEventos` tiene un handler `@EventPattern('<productor>.#')` por servicio
+  de `consume` y su cola durable `<servicio>.eventos`. Valida cada mensaje con lista blanca y, si no
+  es un evento válido, lo descarta sin reencolar; si lo es, lo registra y lo confirma (`ack`
+  manual).
+- **Configuración:** el servicio exige `RABBITMQ_URL` (amqp o amqps) y en producción rechaza la
+  contraseña de ejemplo. El guard de Keycloak y el filtro de errores solo actúan en HTTP: un evento
+  lo autentica el broker.
+
 ### Tipos de campo
 
 | Tipo | Prisma | Validación del DTO | Opciones (valor por defecto) |
@@ -115,7 +139,7 @@ referenciada aparece, por ejemplo, `lineaPedidoPorPedido LineaPedido[]`.
 | `prisma/schema.prisma` | Un modelo por entidad, con `@map` a snake_case, enums, relaciones e índices |
 | `src/dto/crear-<entidad>.dto.ts` | class-validator y `@ApiProperty` con los mismos límites |
 | `src/dto/actualizar-<entidad>.dto.ts` | Los mismos campos y límites, todos opcionales; un obligatorio no admite `null` |
-| `src/dto/<entidad>-respuesta.dto.ts` | El contrato de salida, con límite en cada propiedad (Gate 2, OWASP API4) |
+| `src/dto/<entidad>-respuesta.dto.ts` | El contrato de salida, con límite en cada propiedad (Gate 2, OWASP API4). Un campo cuyo nombre lleva `password`, `passwd`, `contrasena`, `clave`, `hash`, `secret` o `token` se guarda pero no se devuelve (OWASP API3) |
 | `src/dto/<entidad>-pagina.dto.ts` | Una página del listado: `elementos` (máximo 100), `total`, `pagina` y `tamano` |
 | `src/<entidad>.controller.ts` | Las 5 rutas de la entidad con sus decoradores de Swagger |
 | `src/<entidad>.service.ts` | El CRUD con Prisma, la traducción de errores y el punto de extensión de la lógica de negocio |
@@ -229,6 +253,24 @@ En los DTO de entrada, un campo opcional es `tipo | null`: `@IsOptional` deja pa
 vacío) y el contrato lo declara `nullable`, así que el tipo dice lo que de verdad llega y las
 reglas y las pruebas del LLM lo tratan sin que tsc las rechace. Las pruebas sustituyen las reglas de negocio que escribe el LLM, para comprobar lo que
 genera la plantilla aunque cambien las reglas.
+
+**Pruebas de integración** (`npm run test:integracion`, #98). Necesitan Docker: Testcontainers
+levanta un PostgreSQL y, si el servicio tiene eventos, un RabbitMQ desechables, con las imágenes
+del Compose de integración. `test/<servicio>.int-spec.ts` usa el módulo real sin dobles:
+
+| Qué | Cuándo | Qué comprueba |
+|---|---|---|
+| PostgreSQL | Siempre | Las tablas del esquema Prisma y, por entidad, crear, leer, listar, actualizar, eliminar, 404 y 409 de un valor único repetido. Los registros referenciados se crean antes |
+| RabbitMQ, productor | `eventos.publica` | Crear, actualizar y eliminar dejan su evento en el exchange `eventos`, solo con identificadores |
+| RabbitMQ, consumidor | `eventos.consume` | Un evento válido se confirma y uno mal formado se descarta sin reencolar |
+
+Keycloak se simula y las reglas de negocio del LLM se sustituyen, como en las pruebas de la API.
+`npm test` no las ejecuta, así que las fases 3 y 4 no necesitan Docker. Una entidad cuyas
+referencias obligatorias forman un ciclo no se puede crear desde la API: sus pruebas se saltan.
+
+`test/transformar-esm.js` traduce a CommonJS `promise-breaker`, una dependencia del transporte de
+RabbitMQ publicada solo como módulo ES, que Jest no sabe cargar antes de Node 24.9. Solo afecta a
+las pruebas.
 
 **Imagen** (`Dockerfile`), con el mismo diseño que el servicio de referencia:
 

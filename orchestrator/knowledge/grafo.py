@@ -48,7 +48,7 @@ def conectar(configuracion: Configuracion | None = None) -> neo4j.Driver:
         driver.close()
         raise ErrorGrafo(
             f"No se pudo conectar con Neo4j en {config.neo4j_uri}. "
-            "¿Está levantado con 'docker compose -f docker-compose.dev.yml up -d neo4j'?"
+            "¿Está levantado con 'docker compose up -d neo4j'?"
         ) from error
     return driver
 

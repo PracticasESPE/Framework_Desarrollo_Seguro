@@ -1,0 +1,10 @@
+Gateway: https://127.0.0.1:8443/api/pedidos/pedido
+Ráfaga de 300 peticiones con 50 en paralelo...
+
+  HTTP 401: 21
+  HTTP 429: 279
+
+Esperando 2500 ms para que el límite se recupere...
+OK     lo que pasa el límite lo rechaza la autenticación 21 peticiones, HTTP 401
+OK     al superar la ráfaga llega el 429              279 respuestas 429
+OK     tras esperar, el gateway vuelve a atender (401) HTTP 401

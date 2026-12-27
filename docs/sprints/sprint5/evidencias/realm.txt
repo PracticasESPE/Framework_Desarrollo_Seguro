@@ -1,0 +1,12 @@
+Realm sistema-demo-sprint5 (emisor http://localhost:8180/realms/sistema-demo-sprint5)
+  OK    emisor del token de pedidos: http://localhost:8180/realms/sistema-demo-sprint5 (esperado http://localhost:8180/realms/sistema-demo-sprint5)
+  OK    audiencia del token de pedidos: true (esperado true)
+  OK    pedidos con su token: 200 (esperado 200)
+  OK    emisor del token de avisos: http://localhost:8180/realms/sistema-demo-sprint5 (esperado http://localhost:8180/realms/sistema-demo-sprint5)
+  OK    audiencia del token de avisos: true (esperado true)
+  OK    avisos con su token: 200 (esperado 200)
+  OK    pedidos sin token: 401 (esperado 401)
+  OK    avisos sin token: 401 (esperado 401)
+  OK    pedidos con el token de avisos: 401 (esperado 401)
+  OK    avisos con el token de pedidos: 401 (esperado 401)
+Todo correcto.

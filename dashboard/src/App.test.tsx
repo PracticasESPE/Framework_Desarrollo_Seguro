@@ -322,6 +322,10 @@ function estado(
     })),
     servicios: null,
     gate1: null,
+    priorizacion: null,
+    correcciones: null,
+    integracion: null,
+    gate2: null,
     ...extra,
   }
 }
@@ -342,7 +346,7 @@ interface Simulacion {
   /** Lo que devuelve GET /ejecuciones al cargar la página, de la más reciente a la más antigua. */
   ejecuciones?: Ejecucion[]
   /** Respuesta de POST /ejecuciones según la fase: [cuerpo, código]. */
-  alIniciar?: Partial<Record<1 | 2 | 3 | 4, [unknown, number]>>
+  alIniciar?: Partial<Record<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8, [unknown, number]>>
   alCancelar?: [unknown, number]
   /** Lo guardado en disco por las fases 1 y 2. */
   requisitos?: unknown
@@ -406,6 +410,25 @@ function simularApi({
   return vi.spyOn(globalThis, 'fetch').mockImplementation((entrada, init) => {
     const ruta = typeof entrada === 'string' ? entrada : ''
     const post = init?.method === 'POST'
+    if (ruta === '/acceso/sesion') {
+      return Promise.resolve(respuesta({
+        usuario: 'operadora',
+        roles: ['operador'],
+        menu: [{
+          codigo: 'framework', titulo: 'Framework', url: null,
+          hijos: [
+            { codigo: 'usar_framework', titulo: 'Usar el framework', url: '#/', hijos: [] },
+            {
+              codigo: 'gestion_documentos', titulo: 'Gestión de documentos', url: '#/documentos',
+              hijos: [{
+                codigo: 'archivos_generados', titulo: 'Repositorio de archivos',
+                url: '#/documentos/archivos', hijos: [],
+              }],
+            },
+          ],
+        }],
+      }))
+    }
     if (ruta === '/salud') return Promise.resolve(respuesta({ estado: 'ok', version: '0.1.0' }))
     if (ruta === '/fases') return Promise.resolve(respuesta(FASES))
     if (ruta === '/documentos') return Promise.resolve(respuesta(documentos))
@@ -487,6 +510,85 @@ afterEach(() => {
   window.location.hash = ''
 })
 
+it('abre el inventario desde el submenú y cambia de documento', async () => {
+  const api = simularApi({ documentos: [DOCUMENTO, OTRO] })
+  const atender = api.getMockImplementation()!
+  const ruta = `salida/requisitos/${DOCUMENTO.id}.modelo_requisitos.json`
+  const carpeta = `salida/arquitectura/${DOCUMENTO.id}.adr`
+  const subcarpeta = `${carpeta}/decisiones`
+  api.mockImplementation((entrada, init) => {
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos/vista?${new URLSearchParams({ ruta }).toString()}`) {
+      return Promise.resolve(respuesta({ tipo: 'texto', texto: '{"requisitos":[]}', entradas: [], truncado: false }))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos`) {
+      return Promise.resolve(respuesta([
+        { ruta, fase: 1, carpeta: false }, { ruta: carpeta, fase: 2, carpeta: true },
+      ]))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos?${new URLSearchParams({ carpeta }).toString()}`) {
+      return Promise.resolve(respuesta([{ ruta: subcarpeta, fase: 2, carpeta: true }]))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos?${new URLSearchParams({ carpeta: subcarpeta }).toString()}`) {
+      return Promise.resolve(respuesta([{ ruta: `${subcarpeta}/decision.md`, fase: 2, carpeta: false }]))
+    }
+    if (entrada === `/documentos/${DOCUMENTO.id}/archivos?${new URLSearchParams({ ruta }).toString()}` &&
+        init?.method === 'DELETE') return Promise.resolve(respuesta({ borradas: 1 }))
+    if (entrada === `/documentos/${OTRO.id}/archivos`) return Promise.resolve(respuesta([]))
+    return atender(entrada, init)
+  })
+  const { usuario } = abrir()
+  const desplegable = await screen.findByRole('button', { name: 'Submenú de Gestión de documentos' })
+  expect(desplegable).toHaveAttribute('aria-expanded', 'true')
+  await usuario.click(desplegable)
+  expect(screen.queryByRole('link', { name: 'Repositorio de archivos' })).not.toBeInTheDocument()
+  await usuario.click(desplegable)
+  await usuario.click(await screen.findByRole('link', { name: 'Repositorio de archivos' }))
+  expect(await screen.findByRole('heading', { name: 'Repositorio de archivos' })).toBeInTheDocument()
+  expect(await screen.findByText(ruta)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `Descargar ${ruta}` })).toBeInTheDocument()
+  await usuario.click(screen.getByRole('button', { name: `Visualizar ${ruta}` }))
+  expect(await screen.findByText(/"requisitos": \[\]/)).toBeInTheDocument()
+  await usuario.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await usuario.click(screen.getByRole('button', { name: `Eliminar ${ruta}` }))
+  await usuario.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Eliminar' }))
+  expect(await screen.findByText('Archivo eliminado.')).toBeInTheDocument()
+  await usuario.click(screen.getByRole('button', { name: `Abrir carpeta ${carpeta}` }))
+  await usuario.click(await screen.findByRole('button', { name: 'decisiones/' }))
+  expect(await screen.findByText('decision.md')).toBeInTheDocument()
+  await usuario.click(screen.getByRole('button', { name: 'Subir un nivel' }))
+  expect(await screen.findByRole('button', { name: 'decisiones/' })).toBeInTheDocument()
+  await usuario.selectOptions(screen.getByRole('combobox', { name: 'Documento' }), OTRO.id)
+  expect(await screen.findByText('Este documento todavía no tiene archivos generados.')).toBeInTheDocument()
+}, 20_000) // recorre el menú, la tabla y la vista previa: bajo carga supera los 5 s por defecto
+
+it('solicita acceso al abrir el panel y muestra solo las opciones de la sesión', async () => {
+  const api = simularApi()
+  const motor = api.getMockImplementation()!
+  api.mockImplementation((entrada, init) => {
+    if (entrada === '/acceso/sesion') return Promise.resolve(respuesta({}, 401))
+    if (entrada === '/acceso/login') {
+      return Promise.resolve(respuesta({
+        usuario: 'ana', roles: ['operador'],
+        menu: [{ codigo: 'usar_framework', titulo: 'Usar el framework', url: '#/', hijos: [] }],
+      }))
+    }
+    if (entrada === '/acceso/logout') return Promise.resolve(new Response(null, { status: 204 }))
+    return motor(entrada, init)
+  })
+  const { usuario } = abrir()
+  expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument()
+  expect(api).not.toHaveBeenCalledWith('/documentos')
+  await usuario.type(screen.getByLabelText('Usuario'), 'ana')
+  await usuario.type(screen.getByLabelText('Contraseña'), 'contraseña-de-prueba')
+  await usuario.click(screen.getByRole('button', { name: 'Ingresar' }))
+  const menu = await screen.findByRole('navigation', { name: 'Menú principal' })
+  expect(within(menu).getByRole('link', { name: 'Usar el framework' })).toBeInTheDocument()
+  expect(within(menu).queryByRole('link', { name: 'Gestión de documentos' })).toBeNull()
+  await usuario.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
+  expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument()
+})
+
 describe('Inicio', () => {
   it('muestra el estado del motor, la carga y solo los 3 documentos más recientes', async () => {
     const documentos = [OTRO, DOCUMENTO, ...['1', '2'].map((c, posicion) => ({
@@ -560,9 +662,18 @@ describe('Inicio', () => {
     simularApi({ documentos: [DOCUMENTO, OTRO], estadosFallidos: [OTRO.id] })
     abrir('#/documentos')
     const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
-    const fila = within(lista).getByRole('row', { name: /citas\.pdf/ })
+    const fila = await within(lista).findByRole('row', { name: /citas\.pdf/ })
     expect(await within(fila).findByText('No se pudo leer el estado')).toBeInTheDocument()
     expect(within(lista).getByRole('row', { name: /tienda\.docx/ })).toHaveTextContent('Sin procesar')
+  })
+
+  it('el nombre de cada documento es el encabezado de su fila, para lectores de pantalla', async () => {
+    simularApi({ documentos: [DOCUMENTO, OTRO] })
+    abrir('#/documentos')
+    const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
+    const nombre = await within(lista).findByRole('rowheader', { name: /citas\.pdf/ })
+    expect(nombre.closest('tr')).toHaveTextContent('citas.pdf')
+    expect(within(lista).getAllByRole('rowheader')).toHaveLength(2)
   })
 
   it('sin documentos invita a subir el primero', async () => {
@@ -604,8 +715,18 @@ describe('Inicio', () => {
     )
   })
 
-  it('avisa cuando la API del motor no está levantada', async () => {
+  it('avisa cuando la API no permite comprobar la sesión', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    abrir()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo comprobar la sesión')
+  })
+
+  it('avisa cuando el motor no responde aunque la sesión sea válida', async () => {
+    const api = simularApi()
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/documentos' ? Promise.reject(new TypeError('Failed to fetch')) : atender(entrada, init),
+    )
     abrir()
     expect(await screen.findByText('Motor sin conexión')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('uv run python -m orchestrator.cli api')
@@ -629,7 +750,7 @@ describe('Página del documento', () => {
     // Las fases que el dashboard no lanza todavía se distinguen de las pendientes.
     expect(pasoDe(5)).toHaveAccessibleName(/Aún no disponible$/)
 
-    await usuario.click(screen.getByRole('link', { name: 'Documentos', current: 'page' }))
+    await usuario.click(screen.getByRole('link', { name: 'Gestión de documentos', current: 'page' }))
     await usuario.click(await screen.findByRole('link', { name: 'citas.pdf' }))
     const otra = await screen.findByRole('navigation', { name: 'Fases de citas.pdf' })
     await waitFor(() =>
@@ -682,7 +803,11 @@ describe('Página del documento', () => {
   })
 
   it('sin conexión con el motor no dice que el documento no existe', async () => {
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    const api = simularApi()
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/acceso/sesion' ? atender(entrada, init) : Promise.reject(new TypeError('Failed to fetch')),
+    )
     abrir(PAGINA)
     expect(
       await screen.findByRole('heading', { name: 'No se pudo cargar el documento' }),
@@ -772,6 +897,25 @@ describe('Fase 1', () => {
     expect(screen.getByRole('button', { name: 'Procesar el documento' })).toBeEnabled()
   })
 
+  it('si el seguimiento se corta porque la sesión venció, vuelve al inicio de sesión', async () => {
+    const api = simularApi({ alIniciar: { 1: [EJECUCION, 201] } })
+    const atender = api.getMockImplementation()!
+    const { usuario } = abrir(PAGINA)
+    await usuario.click(await screen.findByRole('button', { name: 'Procesar el documento' }))
+    const eventos = await fuente()
+
+    // EventSource no expone el 401: solo se cierra. La sesión se comprueba aparte.
+    api.mockImplementation((entrada, init) =>
+      entrada === '/acceso/sesion'
+        ? Promise.resolve(new Response('{}', { status: 401 }))
+        : atender(entrada, init),
+    )
+    eventos.fallar(true)
+
+    expect(await screen.findByRole('heading', { name: 'Iniciar sesión' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Tu sesión terminó')
+  })
+
   it('retoma la ejecución en curso al recargar la página', async () => {
     simularApi({ ejecuciones: [EJECUCION] })
     abrir(PAGINA)
@@ -813,7 +957,7 @@ describe('Fase 1', () => {
     expect(
       await screen.findByRole('region', { name: 'Análisis y propuesta arquitectónica' }),
     ).toBeInTheDocument()
-    expect(pasoDe(1)).toHaveAccessibleName(/Hecha$/)
+    await waitFor(() => expect(pasoDe(1)).toHaveAccessibleName(/Hecha$/))
     expect(pasoDe(2)).toHaveAccessibleName(/Hecha$/)
   })
 
@@ -873,7 +1017,7 @@ describe('Fase 1', () => {
       'href',
       `#/documentos/${OTRO.id}/fase/1`,
     )
-    expect(screen.getByRole('button', { name: 'Procesar el documento' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Procesar el documento' })).toBeDisabled()
     // La ejecución del otro documento no aparece en la pista de este.
     expect(pasoDe(1)).toHaveAccessibleName(/Pendiente$/)
   })
@@ -1052,6 +1196,27 @@ describe('Fase 3', () => {
 })
 
 describe('Fase 4 (Gate 1)', () => {
+  it('explica cómo conseguir las herramientas que faltan y no ofrece lanzar el Gate 1', async () => {
+    const api = simularApi({ estados: { [DOCUMENTO.id]: CON_FASE3 } })
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/fases'
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify(FASES.map((f) => (f.numero === 4 ? { ...f, disponible_aqui: false } : f))),
+              { status: 200 },
+            ),
+          )
+        : atender(entrada, init),
+    )
+    abrir(`${PAGINA}/fase/4`)
+
+    const aviso = await screen.findByText(/le faltan herramientas para esta fase/)
+    expect(aviso).toHaveTextContent('docker compose up -d --build --wait api')
+    expect(aviso).not.toHaveTextContent('no corre dentro del contenedor')
+    expect(screen.queryByRole('button', { name: /Gate 1/ })).not.toBeInTheDocument()
+  })
+
   it('avisa de cuánto tarda, lo pasa y muestra la decisión de cada servicio', async () => {
     const fetchSimulado = simularApi({
       estados: { [DOCUMENTO.id]: CON_FASE3 },
@@ -1127,6 +1292,168 @@ describe('Fase 4 (Gate 1)', () => {
   })
 })
 
+describe('Fases 5 a 8', () => {
+  const nombres = ['Requisitos', 'Arquitectura', 'Microservicios', 'Gate 1', 'Priorizar', 'Corregir', 'Integración', 'Gate 2']
+  const numeros = [1, 2, 3, 4, 5, 6, 7, 8] as const
+  /** Estado con las primeras `hechas` fases terminadas. */
+  const conHechas = (hechas: number) =>
+    estado([], {
+      servicios: SERVICIOS,
+      fases: numeros.map((fase, posicion) => ({
+        fase,
+        nombre: nombres.at(posicion) ?? '',
+        estado: posicion < hechas ? 'completada' : 'pendiente',
+        detalle: null,
+      })),
+    })
+  const ONCE_FASES = [
+    ...FASES,
+    { numero: 6, nombre: 'Refinamiento iterativo: refinar', es_gate: false },
+    { numero: 7, nombre: 'Integración del sistema', es_gate: false },
+    { numero: 8, nombre: 'Security Gate 2: contratos e integración', es_gate: true },
+  ]
+
+  function simular(opciones: Parameters<typeof simularApi>[0], sinHerramientas = false) {
+    const api = simularApi(opciones)
+    const atender = api.getMockImplementation()!
+    api.mockImplementation((entrada, init) =>
+      entrada === '/fases'
+        ? Promise.resolve(
+            respuesta(
+              ONCE_FASES.map((f) =>
+                f.numero === 8 && sinHerramientas ? { ...f, disponible_aqui: false } : f,
+              ),
+            ),
+          )
+        : atender(entrada, init),
+    )
+    return api
+  }
+
+  it('integrar espera a la fase 3, no a la 6', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(2) } })
+    abrir(`${PAGINA}/fase/7`)
+
+    expect(await screen.findByText(/Primero termina la fase 3/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Integrar el sistema' })).toBeNull()
+  })
+
+  it('lanza la integración y muestra su progreso y su resultado', async () => {
+    const fetchSimulado = simular({
+      estados: { [DOCUMENTO.id]: conHechas(3) },
+      alIniciar: { 7: [{ ...EJECUCION, id: 'e'.repeat(32), fase_actual: 7 }, 201] },
+    })
+    const { usuario } = abrir(`${PAGINA}/fase/7`)
+
+    await usuario.click(await screen.findByRole('button', { name: 'Integrar el sistema' }))
+
+    expect(llamadasDeFase(fetchSimulado, 7)[0]?.[1]).toEqual(
+      expect.objectContaining({ body: JSON.stringify({ documento: DOCUMENTO.id, fase: 7 }) }),
+    )
+    const eventos = await fuente()
+    eventos.emitir(evento({ tipo: 'avance', fase: 7, progreso: 0.3, mensaje: 'Se escriben el Compose' }))
+    expect(
+      await screen.findByRole('region', { name: 'Progreso de la integración' }),
+    ).toHaveTextContent('Se escriben el Compose')
+    eventos.emitir(
+      evento({
+        tipo: 'resultado',
+        fase: 7,
+        progreso: 1,
+        integracion: {
+          documento: 'tienda.docx',
+          carpeta: 'abc',
+          rutas: [{ servicio: 'pedidos', prefijo: '/api/pedidos' }],
+          archivos: ['docker-compose.yml'],
+          realm: 'abc',
+          con_eventos: false,
+          env_creado: true,
+          omitidos: [],
+        },
+      }),
+    )
+    expect(screen.getByRole('region', { name: 'Sistema integrado' })).toHaveTextContent(
+      'https://localhost:8443/api/pedidos',
+    )
+  })
+
+  it('sin Node ni Spectral lo dice y no ofrece pasar el Gate 2', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(7) } }, true)
+    abrir(`${PAGINA}/fase/8`)
+
+    expect(await screen.findByText(/Node, Spectral/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Gate 2/ })).not.toBeInTheDocument()
+  })
+
+  it('corregir espera a la fase 5', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(4) } })
+    abrir(`${PAGINA}/fase/6`)
+
+    expect(await screen.findByText(/Primero termina la fase 5/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Buscar correcciones' })).toBeNull()
+  })
+
+  it('con la fase 5 hecha, la 6 explica qué hace y ofrece buscar correcciones', async () => {
+    const fetchSimulado = simular({
+      estados: { [DOCUMENTO.id]: conHechas(5) },
+      alIniciar: { 6: [{ ...EJECUCION, id: 'e'.repeat(32), fase_actual: 6 }, 201] },
+    })
+    const { usuario } = abrir(`${PAGINA}/fase/6`)
+
+    expect(await screen.findByText(/no cambia nada hasta que tú lo apliques/)).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'Buscar correcciones' }))
+
+    expect(llamadasDeFase(fetchSimulado, 6)[0]?.[1]).toEqual(
+      expect.objectContaining({ body: JSON.stringify({ documento: DOCUMENTO.id, fase: 6 }) }),
+    )
+  })
+
+  it('con la fase 3 hecha ofrece continuar a la 4', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(3) } })
+    abrir(`${PAGINA}/fase/3`)
+
+    expect(await screen.findByRole('link', { name: 'Continuar a la fase 4: Gate 1' })).toHaveAttribute(
+      'href',
+      `${PAGINA}/fase/4`,
+    )
+  })
+
+  it('con la fase 5 hecha ofrece continuar a la 6', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
+    abrir(`${PAGINA}/fase/5`)
+
+    expect(await screen.findByRole('link', { name: 'Continuar a la fase 6: Corregir' })).toHaveAttribute(
+      'href',
+      `${PAGINA}/fase/6`,
+    )
+  })
+
+  it('corregir es opcional: desde la 6 sin hacer se puede seguir a la 7', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(5) } })
+    abrir(`${PAGINA}/fase/6`)
+
+    expect(
+      await screen.findByRole('link', { name: 'Continuar a la fase 7: Integración' }),
+    ).toBeInTheDocument()
+  })
+
+  it('una fase pendiente no ofrece continuar', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(4) } })
+    abrir(`${PAGINA}/fase/5`)
+
+    await screen.findByRole('button', { name: 'Priorizar los hallazgos' })
+    expect(screen.queryByRole('link', { name: /Continuar a la fase/ })).not.toBeInTheDocument()
+  })
+
+  it('la última fase del dashboard no ofrece continuar', async () => {
+    simular({ estados: { [DOCUMENTO.id]: conHechas(8) } })
+    abrir(`${PAGINA}/fase/8`)
+
+    await screen.findByRole('button', { name: 'Volver a pasar el Gate 2' })
+    expect(screen.queryByRole('link', { name: /Continuar a la fase/ })).not.toBeInTheDocument()
+  })
+})
+
 describe('Gestionar el documento', () => {
   it('cambia el nombre desde su página y lo actualiza en todas partes', async () => {
     const fetchSimulado = simularApi({
@@ -1151,7 +1478,7 @@ describe('Gestionar el documento', () => {
     )
     expect(screen.getByRole('navigation', { name: 'Fases de tienda-v2.docx' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cambiar nombre' })).toHaveFocus()
-    await usuario.click(screen.getByRole('link', { name: 'Documentos', current: 'page' }))
+    await usuario.click(screen.getByRole('link', { name: 'Gestión de documentos', current: 'page' }))
     const lista = await screen.findByRole('region', { name: 'Documentos cargados' })
     expect(within(lista).getByRole('link', { name: 'tienda-v2.docx' })).toBeInTheDocument()
   })

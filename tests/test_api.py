@@ -1,7 +1,10 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from orchestrator import __version__
 from orchestrator.api import app
+
+pytestmark = pytest.mark.usefixtures("acceso_motor_simulado")
 
 cliente = TestClient(app)
 

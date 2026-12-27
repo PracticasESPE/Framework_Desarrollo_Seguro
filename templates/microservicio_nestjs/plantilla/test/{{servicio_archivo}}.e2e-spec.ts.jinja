@@ -202,7 +202,7 @@ describe('{{ e.clase }}: /api/{{ servicio_archivo }}/{{ e.archivo }}', () => {
   };
   const respuesta = {
     id: ID,
-{%- for c in e.campos %}
+{%- for c in e.campos if not c.sensible %}
     {{ c.propiedad }}: {{ respuesta(c) }},
 {%- endfor %}
     creadoEn: CREADO_EN,

@@ -100,6 +100,46 @@ RETURN p
 y hallazgos altos, el Gate 2 se aprueba con una advertencia y el Gate 3 se rechaza por una
 inyección SQL que encuentra ZAP.
 
+## Gate 2 sobre el sistema generado
+
+```bash
+bash scripts/gate2.sh salida/sistema                                # Spectral y Conftest
+uv run framework gates decidir --gate 2 --sistema salida/sistema    # una decisión para el sistema
+```
+
+La política es la misma (`gate2.rego`). `contrato_ok` exige el contrato OpenAPI de **cada** servicio
+completo de `sistema.json`, y la decisión queda en `salida/gates/sistema/gate2.json`, sin tocar la
+del servicio de referencia. El job «Pipeline de las fases 1–8» (`pipeline-sistema`) regenera en
+cada pull request los 6 servicios de citas médicas desde las especificaciones guardadas en
+`evaluation/` (sin llamar al LLM), pasa sobre ellos el Gate 1 y el Gate 2 y, solo si los dos
+aprueban, levanta el sistema y prueba la integración (ver «Levantar el sistema generado»). No sube
+la carpeta del sistema entera: su `.env` tiene las contraseñas generadas.
+
+- La carpeta del sistema tiene que estar dentro del repositorio (Docker solo monta esa carpeta).
+- Los resultados son los de la **última** ejecución: el script borra los anteriores al empezar, así
+  que `decidir --sistema` se ejecuta después de `gate2.sh` sobre ese mismo sistema.
+- Para generar los contratos se ejecuta el código generado. Solo recibe las variables de entorno
+  que Node necesita (la misma lista que en la fase 3) y una `DATABASE_URL` ficticia. Se ejecuta en
+  el equipo, sin contenedor: puede leer los archivos del disco.
+- Con Neo4j, la decisión del sistema va en una ejecución propia («Gate 2 del sistema generado») y no
+  reemplaza la del servicio de referencia.
+
+### Levantar el sistema generado
+
+Con los dos gates aprobados, y con Docker abierto:
+
+```bash
+cd salida/sistema && docker compose up -d --build --wait && cd ../..
+uv run framework integracion tablas salida/sistema          # tablas de cada base vacía
+node scripts/probar-realm.mjs salida/sistema                # un token de Keycloak por servicio
+node scripts/probar-aislamiento-bd.mjs salida/sistema       # cada base, solo su servicio
+GATEWAY_URL=https://127.0.0.1:8443/api/auth/cuenta node scripts/probar-rate-limit.mjs   # 429
+```
+
+`integracion tablas` hace falta porque la imagen de cada servicio no lleva el CLI de Prisma: genera
+el SQL desde el esquema, sin red, y lo aplica dentro del contenedor de su PostgreSQL. No cambia una
+base que ya tenga tablas; para eso están las migraciones.
+
 ## Gate 1 sobre los servicios generados
 
 El código que generan la plantilla y el LLM pasa por el mismo análisis estático que el servicio

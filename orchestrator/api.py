@@ -1,27 +1,57 @@
 """API del motor del framework. También sirve el dashboard compilado (dashboard/dist).
 
-La documentación interactiva está en `/docs` (Swagger UI) y `/redoc`. La API escucha solo en
-127.0.0.1 porque todavía no tiene autenticación.
+La documentación interactiva está en `/docs` (Swagger UI) y exige sesión. La API escucha solo en
+127.0.0.1 por defecto. Las operaciones del panel requieren una sesión de operador.
 """
 
 import asyncio
 import ipaddress
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import contextmanager
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, NoReturn
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi import Path as ParametroRuta
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from orchestrator import __version__
+from orchestrator.acceso import (
+    activar_registro_de_auditoria,
+    auditar,
+    exigir_operador,
+    inicializar_acceso,
+)
+from orchestrator.acceso import router as router_acceso
+
+# Las pruebas y quien sobrescribe dependencias importan desde aquí las que llevan «as».
+from orchestrator.api_comun import (
+    Carpeta,
+    CarpetaArquitectura,
+    CarpetaRequisitos,
+    CarpetaServicios,
+    IdDocumento,
+    Registro,
+    respuesta_de_error,
+)
+from orchestrator.api_comun import carpeta_arquitectura as carpeta_arquitectura
+from orchestrator.api_comun import carpeta_documentos as carpeta_documentos
+from orchestrator.api_comun import carpeta_requisitos as carpeta_requisitos
+from orchestrator.api_comun import carpeta_servicios as carpeta_servicios
+from orchestrator.api_comun import registro_ejecuciones as registro_ejecuciones
 from orchestrator.architecture import Arquitectura
+from orchestrator.archivos_generados import router as router_archivos
 from orchestrator.config import obtener_configuracion
+from orchestrator.documentacion import (
+    POLITICA_DE_DOCUMENTACION,
+    RUTA_DOCUMENTACION,
+)
+from orchestrator.documentacion import router as router_documentacion
 from orchestrator.documentos import (
     ID_DOCUMENTO,
     TAMANO_MAXIMO,
@@ -31,7 +61,6 @@ from orchestrator.documentos import (
     ErrorDocumento,
     FormatoNoPermitido,
     NombreNoValido,
-    candado_documentos,
     detectar_formato,
     guardar_documento,
     listar_documentos,
@@ -51,8 +80,8 @@ from orchestrator.ejecuciones import (
     Evento,
     RegistrarDecisiones,
     RegistrarEnNeo4j,
-    RegistroEjecuciones,
     ResumenFase2,
+    Trabajo,
     contexto_graphrag_en_neo4j,
     nombre_arquitectura,
     nombre_modelo_requisitos,
@@ -66,18 +95,29 @@ from orchestrator.ejecuciones import (
     ultima_fase3,
 )
 from orchestrator.fases import FASES, Fase
+from orchestrator.gates.ejecucion import gate1_disponible, gate2_disponible
 from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
 from orchestrator.ingest.requisito import ModeloRequisitos
-from orchestrator.limpieza import (
-    ArchivoEnUso,
-    Carpetas,
-    archivos_del_documento,
-    borrar,
-    espacio_del_documento,
-    generaciones_anteriores,
-)
 from orchestrator.llm import ProveedorLLM, crear_proveedor
+from orchestrator.refinement import correcciones as correcciones_fase6
+from orchestrator.resultados_fases import (
+    ResultadoCorrecciones,
+    ResultadoGate2,
+    ResultadoPriorizacion,
+    ResultadoSistemaIntegrado,
+)
+from orchestrator.trabajos_fase6 import correcciones_guardadas, detalle_de, trabajo_fase6, vista
+from orchestrator.trabajos_fases_5_8 import (
+    gate1_vigente,
+    gate2_guardado,
+    integracion_guardada,
+    priorizacion_guardada,
+    sin_servicios_completos,
+    trabajo_fase5,
+    trabajo_fase7,
+    trabajo_fase8,
+)
 
 DASHBOARD = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
 
@@ -92,8 +132,6 @@ CABECERAS_DE_SEGURIDAD = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
 }
-# La documentación interactiva de FastAPI carga Swagger UI y ReDoc desde una CDN.
-RUTAS_DE_DOCUMENTACION = {"/docs", "/docs/oauth2-redirect", "/redoc"}
 
 DESCRIPCION = """
 API del motor del framework de desarrollo seguro guiado por conocimiento.
@@ -112,7 +150,8 @@ Flujo de las fases 1 y 2 desde el dashboard o desde cualquier cliente:
    aprobada, y con `"fase": 4` pasa el Gate 1 (análisis estático, sin LLM, con Docker) sobre ellos.
 7. `GET /documentos/{id}/estado` dice qué fases tiene hechas el documento (se lee del disco).
 
-La API escucha solo en `127.0.0.1` porque todavía no tiene autenticación.
+Para utilizar el motor, inicia sesión con `POST /acceso/login` y conserva la cookie de sesión.
+El motor requiere el rol `operador`. La comprobación de salud es pública.
 """
 
 ETIQUETAS = [
@@ -129,22 +168,27 @@ ETIQUETAS = [
     },
 ]
 
+
+@asynccontextmanager
+async def iniciar_panel(_: FastAPI) -> AsyncIterator[None]:
+    activar_registro_de_auditoria()
+    inicializar_acceso()
+    yield
+
+
 app = FastAPI(
     title="Framework de desarrollo seguro",
     description=DESCRIPCION,
     version=__version__,
     openapi_tags=ETIQUETAS,
+    lifespan=iniciar_panel,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
-class Error(BaseModel):
-    """Cuerpo de las respuestas de error."""
-
-    detail: str
-
-
-def _error(descripcion: str) -> dict[str, object]:
-    return {"model": Error, "description": descripcion}
+motor = APIRouter(dependencies=[Depends(exigir_operador)])
 
 
 METODOS_QUE_CAMBIAN = {"POST", "PUT", "PATCH", "DELETE"}
@@ -158,7 +202,7 @@ async def solo_desde_un_origen_local(
     """Frena el DNS rebinding: una web ajena cuyo dominio pasa a resolver a 127.0.0.1 es, para
     el navegador, el mismo origen, pero su cabecera Origin la delata (CWE-350).
 
-    Sin Origin (la CLI, curl) se acepta; la API escucha solo en local y no tiene autenticación.
+    Sin Origin se permite la solicitud. Las rutas protegidas comprueban la sesión.
     """
     origen = request.headers.get("origin")
     if request.method in METODOS_QUE_CAMBIAN and origen and not _origen_local(origen, request):
@@ -188,8 +232,12 @@ async def cabeceras_de_seguridad(
     respuesta = await siguiente(request)
     for cabecera, valor in CABECERAS_DE_SEGURIDAD.items():
         respuesta.headers.setdefault(cabecera, valor)
-    if request.url.path not in RUTAS_DE_DOCUMENTACION:
-        respuesta.headers.setdefault("Content-Security-Policy", POLITICA_DE_CONTENIDO)
+    politica = POLITICA_DE_DOCUMENTACION if request.url.path == RUTA_DOCUMENTACION else None
+    respuesta.headers.setdefault("Content-Security-Policy", politica or POLITICA_DE_CONTENIDO)
+    recurso = request.url.path.removeprefix("/").partition("/")[0]
+    if recurso in {"acceso", "documentos", "ejecuciones", "configuracion", "fases"}:
+        cache = respuesta.headers.get("Cache-Control")
+        respuesta.headers["Cache-Control"] = f"{cache}, no-store" if cache else "no-store"
     return respuesta
 
 
@@ -201,12 +249,29 @@ def salud() -> dict[str, str]:
     return {"estado": "ok", "version": __version__}
 
 
-@app.get("/fases", tags=["motor"], summary="Las 11 fases del pipeline")
-def listar_fases() -> list[Fase]:
-    return list(FASES)
+def gate1_disponible_aqui() -> bool:
+    return gate1_disponible()
 
 
-@app.get("/configuracion", tags=["motor"], summary="Configuración activa, sin secretos")
+def gate2_disponible_aqui() -> bool:
+    return gate2_disponible()
+
+
+@motor.get("/fases", tags=["motor"], summary="Las 11 fases del pipeline")
+def listar_fases(
+    gate1: Annotated[bool, Depends(gate1_disponible_aqui)],
+    gate2: Annotated[bool, Depends(gate2_disponible_aqui)],
+) -> list[Fase]:
+    aqui = {4: gate1, 8: gate2}
+    return [
+        fase.model_copy(update={"disponible_aqui": aqui[fase.numero]})
+        if fase.numero in aqui
+        else fase
+        for fase in FASES
+    ]
+
+
+@motor.get("/configuracion", tags=["motor"], summary="Configuración activa, sin secretos")
 def ver_configuracion() -> dict[str, object]:
     return obtener_configuracion().resumen()
 
@@ -214,40 +279,15 @@ def ver_configuracion() -> dict[str, object]:
 # --- Documentos ------------------------------------------------------------------------------
 
 
-def carpeta_documentos() -> Path:
-    return obtener_configuracion().directorio_salida / "documentos"
-
-
-def carpeta_requisitos() -> Path:
-    return obtener_configuracion().directorio_salida / "requisitos"
-
-
-def carpeta_arquitectura() -> Path:
-    return obtener_configuracion().directorio_salida / "arquitectura"
-
-
-def carpeta_servicios() -> Path:
-    return obtener_configuracion().directorio_salida / "servicios"
-
-
-Carpeta = Annotated[Path, Depends(carpeta_documentos)]
-CarpetaRequisitos = Annotated[Path, Depends(carpeta_requisitos)]
-CarpetaArquitectura = Annotated[Path, Depends(carpeta_arquitectura)]
-CarpetaServicios = Annotated[Path, Depends(carpeta_servicios)]
-IdDocumento = Annotated[
-    str, ParametroRuta(pattern=ID_DOCUMENTO, description="Id que devolvió la carga")
-]
-
-
-@app.post(
+@motor.post(
     "/documentos",
     tags=["documentos"],
     status_code=201,
     summary="Cargar el documento de requisitos",
     responses={
-        400: _error("El contenido no corresponde al formato"),
-        413: _error("El documento supera el tamaño máximo"),
-        415: _error("Formato no permitido"),
+        400: respuesta_de_error("El contenido no corresponde al formato"),
+        413: respuesta_de_error("El documento supera el tamaño máximo"),
+        415: respuesta_de_error("Formato no permitido"),
     },
     openapi_extra={
         "requestBody": {
@@ -300,7 +340,7 @@ async def cargar_documento(
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@app.get(
+@motor.get(
     "/documentos",
     tags=["documentos"],
     summary="Documentos cargados, del más reciente al más antiguo",
@@ -309,11 +349,11 @@ def ver_documentos(carpeta: Carpeta) -> list[DocumentoCargado]:
     return listar_documentos(carpeta)
 
 
-@app.get(
+@motor.get(
     "/documentos/{id_documento}/requisitos",
     tags=["documentos"],
     summary="Modelo de requisitos generado por la fase 1",
-    responses={404: _error("El documento no existe o todavía no se ha procesado")},
+    responses={404: respuesta_de_error("El documento no existe o todavía no se ha procesado")},
 )
 def ver_requisitos(
     id_documento: IdDocumento, carpeta: Carpeta, destino: CarpetaRequisitos
@@ -340,11 +380,11 @@ def ver_requisitos(
         ) from error
 
 
-@app.get(
+@motor.get(
     "/documentos/{id_documento}/arquitectura",
     tags=["documentos"],
     summary="Arquitectura de la fase 2: intentos con OPA, servicios, decisiones, ADR y diagrama",
-    responses={404: _error("El documento no existe o la fase 2 todavía no se ejecutó")},
+    responses={404: respuesta_de_error("El documento no existe o la fase 2 todavía no se ejecutó")},
 )
 def ver_arquitectura(
     id_documento: IdDocumento, carpeta: Carpeta, destino: CarpetaArquitectura
@@ -366,13 +406,8 @@ def ver_arquitectura(
 
 # --- Ejecuciones -----------------------------------------------------------------------------
 
-REGISTRO = RegistroEjecuciones()
 # Cada cuánto se revisan los eventos nuevos de una ejecución mientras hay un navegador conectado.
 INTERVALO_EVENTOS_S = 0.25
-
-
-def registro_ejecuciones() -> RegistroEjecuciones:
-    return REGISTRO
 
 
 def fabrica_llm() -> Callable[[], ProveedorLLM]:
@@ -394,11 +429,12 @@ def fabrica_contexto() -> CrearContexto | None:
     return contexto_graphrag_en_neo4j
 
 
-Registro = Annotated[RegistroEjecuciones, Depends(registro_ejecuciones)]
+# Las fases que se lanzan desde la API.
+FaseEjecutable = Literal[1, 2, 3, 4, 5, 6, 7, 8]
 
 
 class FaseDelDocumento(BaseModel):
-    fase: Literal[1, 2, 3, 4]
+    fase: FaseEjecutable
     nombre: str
     estado: Literal["completada", "incompleta", "con_hallazgos", "en_curso", "pendiente"]
     detalle: str | None = Field(default=None, description="Qué dejó la fase, p. ej. «4 de 6»")
@@ -413,6 +449,10 @@ class EstadoDocumento(BaseModel):
     gate1: ResultadoGate1 | None = Field(
         default=None, description="Resultado del último Gate 1 sobre esos servicios, si se pasó"
     )
+    priorizacion: ResultadoPriorizacion | None = None
+    correcciones: ResultadoCorrecciones | None = None
+    integracion: ResultadoSistemaIntegrado | None = None
+    gate2: ResultadoGate2 | None = None
 
 
 class SolicitudRenombrar(BaseModel):
@@ -425,143 +465,34 @@ class SolicitudRenombrar(BaseModel):
     )
 
 
-@app.patch(
+@motor.patch(
     "/documentos/{id_documento}",
     tags=["documentos"],
     summary="Cambiar el nombre que se muestra del documento",
     responses={
-        404: _error("El documento no existe"),
-        422: _error("El nombre queda vacío o cambia la extensión"),
+        404: respuesta_de_error("El documento no existe"),
+        422: respuesta_de_error("El nombre queda vacío o cambia la extensión"),
     },
 )
 def cambiar_nombre_del_documento(
-    id_documento: IdDocumento, solicitud: SolicitudRenombrar, carpeta: Carpeta
+    id_documento: IdDocumento, solicitud: SolicitudRenombrar, carpeta: Carpeta, request: Request
 ) -> DocumentoCargado:
     """Solo cambia la ficha: los archivos en disco conservan el nombre que generó el servidor."""
     try:
-        return renombrar_documento(carpeta, id_documento, solicitud.nombre)
+        documento = renombrar_documento(carpeta, id_documento, solicitud.nombre)
+        auditar(request, "documento_renombrado", documento=id_documento)
+        return documento
     except DocumentoNoEncontrado as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except NombreNoValido as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-class EspacioDocumento(BaseModel):
-    bytes: int = Field(description="Todo lo del documento: original, fases y generaciones")
-    generaciones: int = Field(description="Veces que se generaron los microservicios")
-    generaciones_anteriores: int = Field(description="Las que ya no se usan: todas menos la última")
-    bytes_anteriores: int
-
-
-class Liberado(BaseModel):
-    bytes_liberados: int
-    borradas: int = Field(default=0, description="Generaciones anteriores borradas")
-
-
-def _carpetas(
-    carpeta: Carpeta,
-    destino: CarpetaRequisitos,
-    destino_arquitectura: CarpetaArquitectura,
-    destino_servicios: CarpetaServicios,
-) -> Carpetas:
-    return Carpetas(carpeta, destino, destino_arquitectura, destino_servicios)
-
-
-CarpetasSalida = Annotated[Carpetas, Depends(_carpetas)]
-
-
-def _exigir_documento(carpetas: Carpetas, id_documento: str) -> None:
-    try:
-        obtener_documento(carpetas.documentos, id_documento)
-    except DocumentoNoEncontrado as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-
-
-@app.get(
-    "/documentos/{id_documento}/espacio",
-    tags=["documentos"],
-    summary="Cuánto ocupa en disco lo que generó el documento",
-    responses={404: _error("El documento no existe")},
-)
-def ver_espacio_del_documento(
-    id_documento: IdDocumento, carpetas: CarpetasSalida
-) -> EspacioDocumento:
-    """No cuenta las dependencias compartidas de los servicios: son de todos los documentos."""
-    _exigir_documento(carpetas, id_documento)
-    espacio = espacio_del_documento(carpetas, id_documento)
-    return EspacioDocumento(**vars(espacio))
-
-
-@app.delete(
-    "/documentos/{id_documento}",
-    tags=["documentos"],
-    summary="Borrar el documento y todo lo que generó",
-    responses={
-        404: _error("El documento no existe"),
-        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
-    },
-)
-def borrar_documento(
-    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
-) -> Liberado:
-    """Borra el original, los requisitos, la arquitectura y todas las generaciones de la fase 3.
-
-    No toca la trazabilidad en Neo4j ni las dependencias compartidas de los servicios.
-    """
-    # Bajo el candado: un segundo DELETE simultáneo encuentra el documento ya borrado (404).
-    with candado_documentos, _sin_ejecutar(registro, id_documento) as olvidar:
-        _exigir_documento(carpetas, id_documento)
-        liberados = _borrar(archivos_del_documento(carpetas, id_documento), carpetas)
-        olvidar()
-    return Liberado(bytes_liberados=liberados)
-
-
-@app.delete(
-    "/documentos/{id_documento}/generaciones-anteriores",
-    tags=["documentos"],
-    summary="Borrar las generaciones de la fase 3 que ya no se usan",
-    responses={
-        404: _error("El documento no existe"),
-        409: _error("El motor lo está procesando o un archivo está abierto en otro programa"),
-    },
-)
-def borrar_generaciones_anteriores(
-    id_documento: IdDocumento, carpetas: CarpetasSalida, registro: Registro
-) -> Liberado:
-    """Deja solo la última: es la que usan el estado del documento, el Gate 1 y la reanudación."""
-    with candado_documentos, _sin_ejecutar(registro, id_documento):
-        _exigir_documento(carpetas, id_documento)
-        anteriores = generaciones_anteriores(carpetas.servicios, id_documento)
-        liberados = _borrar(anteriores, carpetas)
-    return Liberado(bytes_liberados=liberados, borradas=len(anteriores))
-
-
-@contextmanager
-def _sin_ejecutar(registro: RegistroEjecuciones, id_documento: str) -> Iterator[Callable[[], None]]:
-    try:
-        with registro.sin_ejecutar(id_documento) as olvidar:
-            yield olvidar
-    except EjecucionEnCurso as error:
-        raise HTTPException(
-            status_code=409,
-            detail="El motor está procesando este documento: espera a que termine o cancélalo",
-        ) from error
-    except DocumentoEnBorrado as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-
-def _borrar(rutas: list[Path], carpetas: Carpetas) -> int:
-    try:
-        return borrar(rutas, carpetas.papelera)
-    except ArchivoEnUso as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-
-
-@app.get(
+@motor.get(
     "/documentos/{id_documento}/estado",
     tags=["documentos"],
     summary="Qué fases se completaron con el documento y cuáles faltan",
-    responses={404: _error("El documento no existe")},
+    responses={404: respuesta_de_error("El documento no existe")},
 )
 def ver_estado_del_documento(
     id_documento: IdDocumento,
@@ -577,7 +508,7 @@ def ver_estado_del_documento(
     del LLM): se puede reanudar sin repetir los que ya están.
     """
     try:
-        obtener_documento(carpeta, id_documento)
+        documento, _ = obtener_documento(carpeta, id_documento)
     except DocumentoNoEncontrado as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -620,14 +551,88 @@ def ver_estado_del_documento(
                 con_hallazgos=gate1.aprobados < len(gate1.servicios),
             )
         )
-    return EstadoDocumento(documento=id_documento, fases=fases, servicios=servicios, gate1=gate1)
+    posteriores = _resultados_posteriores(destino_servicios, documento)
+    fases += _fases_posteriores(posteriores, en_curso)
+    return EstadoDocumento(
+        documento=id_documento,
+        fases=fases,
+        servicios=servicios,
+        gate1=gate1,
+        **posteriores,
+    )
 
 
-NOMBRES_FASES = {1: "Requisitos", 2: "Arquitectura", 3: "Microservicios", 4: "Gate 1"}
+NOMBRES_FASES = {
+    1: "Requisitos",
+    2: "Arquitectura",
+    3: "Microservicios",
+    4: "Gate 1",
+    5: "Priorizar",
+    6: "Corregir",
+    7: "Integración",
+    8: "Gate 2",
+}
+
+
+def _resultados_posteriores(carpeta: Path, documento: DocumentoCargado) -> dict[str, Any]:
+    """Lo que dejaron las fases 5 a 8 sobre la última generación, si sigue vigente."""
+    ultima = ultima_fase3(carpeta, documento.id)
+    if ultima is None:
+        return {"priorizacion": None, "correcciones": None, "integracion": None, "gate2": None}
+    return {
+        "priorizacion": priorizacion_guardada(ultima),
+        "correcciones": correcciones_guardadas(documento, ultima),
+        "integracion": integracion_guardada(ultima),
+        "gate2": gate2_guardado(ultima),
+    }
+
+
+def _fases_posteriores(
+    resultados: dict[str, Any], en_curso: set[int | None]
+) -> list[FaseDelDocumento]:
+    priorizacion = resultados["priorizacion"]
+    correcciones = resultados["correcciones"]
+    integracion = resultados["integracion"]
+    gate2 = resultados["gate2"]
+    decision = None if gate2 is None else ("Aprobado" if gate2.aprobado else "Rechazado")
+    return [
+        _fase_del_documento(
+            5,
+            NOMBRES_FASES[5],
+            en_curso,
+            None if priorizacion is None else f"{priorizacion.total} hallazgos",
+        ),
+        _fase_del_documento(
+            6,
+            NOMBRES_FASES[6],
+            en_curso,
+            None if correcciones is None else detalle_de(correcciones),
+        ),
+        _fase_del_documento(
+            7,
+            NOMBRES_FASES[7],
+            en_curso,
+            None if integracion is None else _detalle_integracion(integracion),
+        ),
+        _fase_del_documento(
+            8,
+            NOMBRES_FASES[8],
+            en_curso,
+            decision,
+            con_hallazgos=gate2 is not None and not gate2.aprobado,
+        ),
+    ]
+
+
+def _detalle_integracion(integracion: ResultadoSistemaIntegrado) -> str:
+    dentro = len(integracion.rutas)
+    if not integracion.omitidos:
+        return f"{dentro} servicios"
+    return f"{dentro} de {dentro + len(integracion.omitidos)} servicios"
 
 
 def _fase_del_documento(
-    fase: Literal[1, 2, 3, 4],
+    fase: FaseEjecutable,
     nombre: str,
     en_curso: set[int | None],
     detalle: str | None,
@@ -669,7 +674,7 @@ def _detalle_fase2(carpeta: Path, id_documento: str) -> str | None:
 def _gate1_guardado(carpeta: Path, id_documento: str) -> ResultadoGate1 | None:
     """El Gate 1 de la última generación: si se generó otra vez, el anterior ya no vale."""
     ultima = ultima_fase3(carpeta, id_documento)
-    if ultima is None:
+    if ultima is None or not gate1_vigente(ultima):
         return None
     try:
         return ResultadoGate1.model_validate_json((ultima / ARCHIVO_GATE1).read_bytes())
@@ -704,13 +709,17 @@ class SolicitudEjecucion(BaseModel):
     )
 
     documento: str = Field(pattern=ID_DOCUMENTO, description="Id de un documento cargado")
-    fase: Literal[1, 2, 3, 4] = Field(
+    fase: FaseEjecutable = Field(
         default=1,
         description="1: adquisición de requisitos. 2: propuesta arquitectónica, que parte del "
         "modelo de requisitos que dejó la fase 1 y gasta llamadas al LLM. 3: generación de los "
         "microservicios, que parte de la arquitectura aprobada en la fase 2 y gasta llamadas "
         "al LLM. 4: Security Gate 1 (análisis estático) sobre los servicios de la fase 3; no usa "
-        "el LLM pero necesita Docker y tarda unos 2 minutos por servicio",
+        "el LLM pero necesita Docker y tarda unos 2 minutos por servicio. 5: ordena los hallazgos "
+        "del Gate 1 y lo que la fase 3 dejó pendiente. 6: el LLM propone correcciones para esa "
+        "lista y las prueba en una copia; no cambia el código hasta que se aplican. 7: escribe "
+        "el Compose, las rutas y el realm del sistema generado. 8: Security Gate 2 sobre ese "
+        "sistema; necesita Docker, Node y Spectral. La 5, la 7 y la 8 van sin LLM",
     )
     reanudar: bool = Field(
         default=False,
@@ -719,16 +728,57 @@ class SolicitudEjecucion(BaseModel):
     )
 
 
-@app.post(
+def _trabajo_posterior(
+    fase: int, documento: DocumentoCargado, carpeta: Path, gate2: bool
+) -> Trabajo:
+    """El trabajo de la fase 5, 7 u 8, o 409 con lo que falta para lanzarla."""
+    if fase == 8 and not gate2:
+        _rechazar(
+            "A este motor le faltan herramientas del Gate 2. Con Docker Compose vienen en la "
+            "imagen (reconstrúyela con «docker compose up -d --build --wait api»). Con el motor "
+            "local hacen falta Docker, Node, Spectral («npm ci --ignore-scripts --prefix "
+            "spectral») y los scripts del repositorio"
+        )
+    ultima = ultima_fase3(carpeta, documento.id)
+    if ultima is None:
+        _rechazar("Falta la fase 3: genera los microservicios antes")
+    if fase == 5:
+        if not gate1_vigente(ultima):
+            _rechazar("Falta la fase 4: pasa el Gate 1 antes de priorizar sus hallazgos")
+        return trabajo_fase5(documento, carpeta)
+    if fase == 7:
+        if sin_servicios_completos(ultima):
+            _rechazar("Ningún servicio está completo: reanuda la fase 3 antes de integrar")
+        return trabajo_fase7(documento, carpeta)
+    if integracion_guardada(ultima) is None:
+        _rechazar("Falta la fase 7: integra el sistema antes de pasar el Gate 2")
+    return trabajo_fase8(documento, carpeta)
+
+
+def _trabajo_de_correcciones(
+    documento: DocumentoCargado, carpeta: Path, crear_llm: Callable[[], ProveedorLLM]
+) -> Trabajo:
+    ultima = ultima_fase3(carpeta, documento.id)
+    if ultima is None or priorizacion_guardada(ultima) is None:
+        _rechazar("Falta la fase 5: prioriza los hallazgos antes de buscar correcciones")
+    return trabajo_fase6(documento, carpeta, crear_llm)
+
+
+def _rechazar(motivo: str) -> NoReturn:
+    raise HTTPException(status_code=409, detail=motivo)
+
+
+@motor.post(
     "/ejecuciones",
     tags=["ejecuciones"],
     status_code=201,
-    summary="Lanzar la fase 1, la 2 o la 3 con un documento cargado",
+    summary="Lanzar una fase del pipeline con un documento cargado",
     responses={
-        404: _error("No existe el documento"),
-        409: _error(
-            "Ya hay una ejecución en curso (el motor procesa un documento a la vez) o falta la "
-            "fase anterior: la 2 parte de los requisitos de la 1 y la 3 de la arquitectura de la 2"
+        404: respuesta_de_error("No existe el documento"),
+        409: respuesta_de_error(
+            "Ya hay una ejecución en curso (el motor procesa un documento a la vez), falta la "
+            "fase de la que parte la pedida (2→1, 3→2, 4→3, 5→4, 6→5, 7→3, 8→7) o a este motor le "
+            "faltan sus herramientas (4 y 8)"
         ),
     },
 )
@@ -744,6 +794,8 @@ def iniciar_ejecucion(
     registrar: Annotated[RegistrarEnNeo4j | None, Depends(registrador_neo4j)],
     registrar_arquitectura: Annotated[RegistrarDecisiones | None, Depends(registrador_decisiones)],
     crear_contexto: Annotated[CrearContexto | None, Depends(fabrica_contexto)],
+    gate1: Annotated[bool, Depends(gate1_disponible_aqui)],
+    gate2: Annotated[bool, Depends(gate2_disponible_aqui)],
 ) -> EstadoEjecucion:
     """Lanza la ejecución en segundo plano y responde enseguida.
 
@@ -770,7 +822,18 @@ def iniciar_ejecucion(
         )
     if solicitud.reanudar and solicitud.fase != 3:
         raise HTTPException(status_code=422, detail="«reanudar» solo vale para la fase 3")
-    if solicitud.fase == 4:
+    if solicitud.fase in (5, 7, 8):
+        trabajo = _trabajo_posterior(solicitud.fase, documento, destino_servicios, gate2)
+    elif solicitud.fase == 6:
+        trabajo = _trabajo_de_correcciones(documento, destino_servicios, crear_llm)
+    elif solicitud.fase == 4:
+        if not gate1:
+            raise HTTPException(
+                status_code=409,
+                detail="A este motor le faltan herramientas del Gate 1. En el contenedor vienen "
+                "en la imagen (reconstrúyela con «docker compose up -d --build --wait api»). Con "
+                "el motor local hacen falta Docker y los scripts del repositorio",
+            )
         if ultima_fase3(destino_servicios, documento.id) is None:
             raise HTTPException(
                 status_code=409,
@@ -809,7 +872,65 @@ def iniciar_ejecucion(
     return al_crear
 
 
-@app.get(
+class DecisionSobrePropuesta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    accion: Literal["aplicar", "descartar"]
+
+
+@motor.post(
+    "/documentos/{id_documento}/correcciones/{numero}",
+    tags=["documentos"],
+    summary="Aplicar o descartar una corrección propuesta por la fase 6",
+    responses={
+        404: respuesta_de_error("El documento o la propuesta no existen"),
+        409: respuesta_de_error(
+            "La propuesta ya se decidió, el archivo cambió o el motor está procesando el documento"
+        ),
+    },
+)
+def decidir_correccion(
+    id_documento: IdDocumento,
+    numero: int,
+    decision: DecisionSobrePropuesta,
+    request: Request,
+    carpeta: Carpeta,
+    destino_servicios: CarpetaServicios,
+    registro: Registro,
+) -> ResultadoCorrecciones:
+    """Aplicar escribe el cambio en el servicio e invalida el Gate 1 y el Gate 2."""
+    try:
+        documento, _ = obtener_documento(carpeta, id_documento)
+    except DocumentoNoEncontrado as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    try:
+        with registro.sin_ejecutar(id_documento):
+            ultima, guardadas = _decidir(destino_servicios, id_documento, numero, decision)
+    except (EjecucionEnCurso, DocumentoEnBorrado) as error:
+        _rechazar(str(error))
+    auditar(request, f"correccion_{decision.accion}", documento=id_documento)
+    return vista(documento, ultima, guardadas)
+
+
+def _decidir(
+    carpeta: Path, id_documento: str, numero: int, decision: DecisionSobrePropuesta
+) -> tuple[Path, correcciones_fase6.Correcciones]:
+    ultima = ultima_fase3(carpeta, id_documento)
+    if ultima is None:
+        raise HTTPException(status_code=404, detail="El documento no tiene servicios generados")
+    accion = {
+        "aplicar": correcciones_fase6.aplicar,
+        "descartar": correcciones_fase6.descartar,
+    }[decision.accion]
+    try:
+        return ultima, accion(ultima, numero)
+    except correcciones_fase6.PropuestaNoExiste as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except correcciones_fase6.ErrorPropuesta as error:
+        _rechazar(str(error))
+
+
+@motor.get(
     "/ejecuciones",
     tags=["ejecuciones"],
     summary="Ejecuciones recientes, de la más reciente a la más antigua",
@@ -844,11 +965,11 @@ def ejecucion_existente(
 EjecucionExistente = Annotated[Ejecucion, Depends(ejecucion_existente)]
 
 
-@app.get(
+@motor.get(
     "/ejecuciones/{id_ejecucion}",
     tags=["ejecuciones"],
     summary="Estado de una ejecución y de cada fase",
-    responses={404: _error("No existe la ejecución")},
+    responses={404: respuesta_de_error("No existe la ejecución")},
 )
 def ver_ejecucion(ejecucion: EjecucionExistente) -> DetalleEjecucion:
     """Estado en este momento: el de la ejecución, el de cada una de las 11 fases y, cuando
@@ -857,14 +978,14 @@ def ver_ejecucion(ejecucion: EjecucionExistente) -> DetalleEjecucion:
     return ejecucion.detalle()
 
 
-@app.post(
+@motor.post(
     "/ejecuciones/{id_ejecucion}/cancelar",
     tags=["ejecuciones"],
     status_code=202,
     summary="Pedir que se cancele una ejecución",
     responses={
-        404: _error("No existe la ejecución"),
-        409: _error("La ejecución ya terminó"),
+        404: respuesta_de_error("No existe la ejecución"),
+        409: respuesta_de_error("La ejecución ya terminó"),
     },
 )
 def cancelar_ejecucion(ejecucion: EjecucionExistente) -> EstadoEjecucion:
@@ -878,12 +999,12 @@ def cancelar_ejecucion(ejecucion: EjecucionExistente) -> EstadoEjecucion:
     return ejecucion.resumen()
 
 
-@app.get(
+@motor.get(
     "/ejecuciones/{id_ejecucion}/eventos",
     tags=["ejecuciones"],
     response_class=EventSourceResponse,
     summary="Progreso de una ejecución en tiempo real (Server-Sent Events)",
-    responses={404: _error("No existe la ejecución")},
+    responses={404: respuesta_de_error("No existe la ejecución")},
 )
 async def eventos_de_ejecucion(
     ejecucion: EjecucionExistente,
@@ -916,10 +1037,28 @@ def _evento_sse(evento: Evento) -> ServerSentEvent:
 def montar_dashboard(aplicacion: FastAPI, carpeta: Path = DASHBOARD) -> bool:
     """Sirve el dashboard compilado en la raíz, si existe. Se monta después de las rutas de la API,
     que tienen prioridad."""
-    if not (carpeta / "index.html").is_file():
+    indice = carpeta / "index.html"
+    if not indice.is_file():
         return False
-    aplicacion.mount("/", StaticFiles(directory=carpeta, html=True), name="dashboard")
+
+    @aplicacion.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    @aplicacion.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+    def portada() -> HTMLResponse:
+        nonce = secrets.token_urlsafe(24)
+        politica = POLITICA_DE_CONTENIDO.replace(
+            "style-src 'self'", f"style-src 'self' 'nonce-{nonce}'"
+        )
+        return HTMLResponse(
+            indice.read_text(encoding="utf-8").replace("__NONCE_ESTILOS__", nonce),
+            headers={"Content-Security-Policy": politica, "Cache-Control": "no-store"},
+        )
+
+    aplicacion.mount("/", StaticFiles(directory=carpeta), name="dashboard")
     return True
 
 
+app.include_router(router_acceso)
+app.include_router(motor)
+app.include_router(router_archivos)
+app.include_router(router_documentacion)
 montar_dashboard(app)

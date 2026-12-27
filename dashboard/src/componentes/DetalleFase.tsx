@@ -6,18 +6,24 @@ import {
   type EstadoDocumento,
 } from '../api'
 import { ArquitecturaPropuesta } from './ArquitecturaPropuesta'
+import { Correcciones } from './Correcciones'
 import { Gate1Servicios } from './Gate1Servicios'
+import { Gate2Sistema } from './Gate2Sistema'
+import { Priorizacion } from './Priorizacion'
 import { RequisitosIdentificados } from './RequisitosIdentificados'
 import { ServiciosGenerados } from './ServiciosGenerados'
+import { SistemaIntegrado } from './SistemaIntegrado'
 
 interface Props {
   documento: DocumentoCargado
   fase: number
   estado: EstadoDocumento
+  /** Algo cambió desde el propio resultado: hay que releer el estado del documento. */
+  onCambio: () => void
 }
 
 /** Todo lo que dejó una fase del documento, sin ejecutarla otra vez: sale de lo guardado en disco. */
-export function DetalleFase({ documento, fase, estado }: Props) {
+export function DetalleFase({ documento, fase, estado, onCambio }: Props) {
   switch (fase) {
     case 1:
       return (
@@ -39,6 +45,20 @@ export function DetalleFase({ documento, fase, estado }: Props) {
       return estado.servicios ? <ServiciosGenerados resumen={estado.servicios} incrustado /> : null
     case 4:
       return estado.gate1 ? <Gate1Servicios resultado={estado.gate1} incrustado /> : null
+    case 5:
+      return estado.priorizacion ? (
+        <Priorizacion resultado={estado.priorizacion} incrustado />
+      ) : null
+    case 6:
+      return estado.correcciones ? (
+        <Correcciones documento={documento.id} resultado={estado.correcciones} onCambio={onCambio} />
+      ) : null
+    case 7:
+      return estado.integracion ? (
+        <SistemaIntegrado resultado={estado.integracion} incrustado />
+      ) : null
+    case 8:
+      return estado.gate2 ? <Gate2Sistema resultado={estado.gate2} incrustado /> : null
     default:
       return null
   }

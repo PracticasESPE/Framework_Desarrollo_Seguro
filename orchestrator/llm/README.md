@@ -117,6 +117,12 @@ uso: así `evaluation/fases_1_4.py` mide los tokens de cada fase (`uso_llm.jsonl
 | DeepSeek | De pago, sin cuota gratuita: **sin saldo la API responde 402** y la clave se aparta 15 minutos. Modelos `deepseek-flash` (rápido) y `deepseek-v4-pro` (razonamiento). Solo admite `json_object`, no esquema JSON: el esquema va en el prompt y la respuesta se valida igual | Crear una clave en platform.deepseek.com, recargar saldo y ponerla en `DEEPSEEK_API_KEY` (y una segunda en `DEEPSEEK_API_KEY_2`) |
 | Claude | De pago (por token), sin cuota diaria. Opus 5.5 para razonar y Haiku 5.5 para lo rápido | Crear una clave en la consola de Anthropic y ponerla en `ANTHROPIC_API_KEY` |
 | Ollama | Gratis, local, sin cuota; más lento | Instalar Ollama, descargar `ollama pull llama3.1` y dejar `OLLAMA_HOST` |
+| OpenCode | Modelos gratuitos del CLI, sujetos a disponibilidad y cuota | Instalar con `npm install -g opencode-ai@1.19.6` o usar `docker-compose.yml`. Usa `OPENCODE_MODELO` para elegir el modelo y `OPENCODE_BIN` si el ejecutable está fuera del PATH |
+
+Para usar OpenCode antes del respaldo local, pon `LLM_RESPALDO=gemini,openrouter,opencode,ollama`.
+El modelo predeterminado es `opencode/deepseek-v4.1-flash-free`. El CLI se ejecuta en un
+directorio temporal con los permisos de herramientas denegados. El motor valida su JSON
+con Pydantic y continúa al siguiente respaldo si el CLI falla o agota sus intentos.
 
 Por ejemplo: `LLM_RESPALDO=gemini,openrouter,claude`. Un respaldo sin su clave no entra en la
 cadena, así que esa línea sirve también en las máquinas sin `OPENROUTER_API_KEY` o

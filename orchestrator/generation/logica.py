@@ -24,7 +24,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -216,14 +216,44 @@ def insertar_logica(contenido: str, entidad: str, logica: LogicaEntidad) -> str:
 Compilador = Callable[[Path], list[str]]
 
 
+# El código que genera el LLM se compila y se prueba con npm, tsc y jest. Ese proceso no hereda el
+# entorno del motor (claves de API, contraseñas, tokens): solo lo que necesita para funcionar.
+VARIABLES_DE_COMPILACION = frozenset(
+    """
+    PATH PATHEXT SYSTEMROOT WINDIR COMSPEC OS NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE
+    PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 PROGRAMDATA COMMONPROGRAMFILES ALLUSERSPROFILE
+    TEMP TMP TMPDIR HOME USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA USER USERNAME
+    LANG LANGUAGE TERM CI TZ SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS
+    HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY
+    """.split()
+)
+PREFIJOS_DE_COMPILACION = ("LC_", "NPM_CONFIG_", "PRISMA_")
+# Aunque el prefijo valga, un nombre que parece un secreto (p. ej. el token de un registro
+# privado de npm) no pasa.
+PARECE_SECRETO = ("TOKEN", "SECRET", "PASSWORD", "AUTH", "_KEY", "CREDENTIAL")
+DATABASE_URL_DE_COMPILACION = "postgresql://compilar:compilar@localhost:5432/compilar"
+
+
+def entorno_de_compilacion(origen: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Variables de entorno con las que se ejecutan npm, tsc y jest sobre el código generado."""
+    origen = os.environ if origen is None else origen
+    entorno = {}
+    for nombre, valor in origen.items():
+        mayusculas = nombre.upper()
+        permitida = mayusculas in VARIABLES_DE_COMPILACION or mayusculas.startswith(
+            PREFIJOS_DE_COMPILACION
+        )
+        if permitida and not any(marca in mayusculas for marca in PARECE_SECRETO):
+            entorno[nombre] = valor
+    entorno["DATABASE_URL"] = DATABASE_URL_DE_COMPILACION
+    return entorno
+
+
 def _ejecutar(argumentos: list[str], carpeta: Path, tiempo_s: int) -> subprocess.CompletedProcess:
     ejecutable = shutil.which(argumentos[0])
     if ejecutable is None:
         raise ErrorLogica(f"No se encontró {argumentos[0]}: instala Node.js para compilar")
-    entorno = {
-        **os.environ,
-        "DATABASE_URL": "postgresql://compilar:compilar@localhost:5432/compilar",
-    }
+    entorno = entorno_de_compilacion()
     try:
         return subprocess.run(
             [ejecutable, *argumentos[1:]],

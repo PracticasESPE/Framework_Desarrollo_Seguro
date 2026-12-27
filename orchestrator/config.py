@@ -13,6 +13,7 @@ PROVEEDORES_LLM: tuple[str, ...] = (
     "claude",
     "openrouter",
     "deepseek",
+    "opencode",
     "ollama",
 )
 
@@ -42,7 +43,10 @@ class Configuracion(BaseSettings):
     # del adaptador (orchestrator/llm/openrouter.py). Se usan también cuando es de respaldo.
     openrouter_modelo_rapido: str | None = None
     openrouter_modelo_razonamiento: str | None = None
+    opencode_bin: str | None = None
+    opencode_modelo: str | None = None
     ollama_host: str = "http://localhost:11434"
+    ollama_modelo: str | None = None
     # Si no se definen, cada adaptador usa sus modelos por defecto.
     llm_modelo_rapido: str | None = None
     llm_modelo_razonamiento: str | None = None
@@ -74,6 +78,9 @@ class Configuracion(BaseSettings):
 
     max_iteraciones: int = Field(default=5, ge=1, le=20)
     directorio_salida: Path = Path("salida")
+    # Cuentas y sesiones del panel. Va fuera de directorio_salida: el código que genera el LLM
+    # en la fase 3 se ejecuta dentro de esa carpeta.
+    directorio_datos: Path = Path("datos")
 
     def resumen(self) -> dict[str, object]:
         """Valores visibles de la configuración; de los secretos solo indica si están definidos."""

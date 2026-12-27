@@ -1,0 +1,98 @@
+{
+  "servicios": [
+    {
+      "servicio": "usuarios",
+      "operaciones": 15,
+      "con_hallazgos": 12,
+      "errores500": 0,
+      "sin_probar": 0,
+      "hallazgos": {
+        "ST202": 9,
+        "ST108": 7,
+        "ST103": 5,
+        "ST204": 4
+      },
+      "aprobado": true
+    },
+    {
+      "servicio": "catalogo",
+      "operaciones": 20,
+      "con_hallazgos": 16,
+      "errores500": 0,
+      "sin_probar": 0,
+      "hallazgos": {
+        "ST202": 12,
+        "ST108": 10,
+        "ST204": 6,
+        "ST103": 4
+      },
+      "aprobado": true
+    },
+    {
+      "servicio": "pedidos",
+      "operaciones": 15,
+      "con_hallazgos": 12,
+      "errores500": 0,
+      "sin_probar": 0,
+      "hallazgos": {
+        "ST202": 9,
+        "ST108": 8,
+        "ST204": 5,
+        "ST103": 4
+      },
+      "aprobado": true
+    },
+    {
+      "servicio": "recetas",
+      "operaciones": 15,
+      "con_hallazgos": 14,
+      "errores500": 0,
+      "sin_probar": 0,
+      "hallazgos": {
+        "ST108": 10,
+        "ST202": 9,
+        "ST103": 4,
+        "ST204": 4
+      },
+      "aprobado": true
+    },
+    {
+      "servicio": "pagos",
+      "operaciones": 10,
+      "con_hallazgos": 10,
+      "errores500": 0,
+      "sin_probar": 0,
+      "hallazgos": {
+        "ST108": 7,
+        "ST202": 6,
+        "ST103": 3,
+        "ST204": 2
+      },
+      "aprobado": true
+    },
+    {
+      "servicio": "auditoria",
+      "operaciones": 5,
+      "con_hallazgos": 4,
+      "errores500": 0,
+      "sin_probar": 0,
+      "hallazgos": {
+        "ST202": 3,
+        "ST204": 2,
+        "ST108": 2,
+        "ST103": 2
+      },
+      "aprobado": true
+    }
+  ],
+  "operaciones": 80,
+  "errores500": 0,
+  "sin_probar": 0,
+  "hallazgos": {
+    "ST202": 48,
+    "ST108": 44,
+    "ST204": 23,
+    "ST103": 22
+  },
+  "aprobado": true
+}

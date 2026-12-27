@@ -106,71 +106,21 @@ main {
   min-width: 0;
 }
 
-/* Cabecera: la marca, las secciones y el estado del motor */
-.cabecera {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px 28px;
+.pantalla-acceso {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 20px;
 }
 
-.marca {
-  display: flex;
-  align-items: center;
+.acceso {
+  width: min(100%, 420px);
+}
+
+.acceso form {
+  display: grid;
   gap: 16px;
-  color: inherit;
-  text-decoration: none;
-}
-
-.marca__logo {
-  flex: none;
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 6px var(--superficie),
-    0 8px 22px rgb(47 111 235 / 25%);
-}
-
-.marca__nombre {
-  display: block;
-  font-family: var(--letra-titulo);
-  font-size: 1.3rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--texto-fuerte);
-}
-
-.marca__lema {
-  display: block;
-  color: var(--texto-suave);
-  font-size: 0.9rem;
-}
-
-.navegacion {
-  display: flex;
-  gap: 4px;
-  margin-left: auto;
-  padding: 5px;
-  border-radius: 999px;
-  background: var(--superficie);
-  box-shadow: var(--sombra);
-}
-
-.navegacion a {
-  padding: 7px 18px;
-  border-radius: 999px;
-  color: var(--texto-suave);
-  font-weight: 600;
-  font-size: 0.92rem;
-  text-decoration: none;
-}
-
-.navegacion a:hover {
-  color: var(--acento);
-}
-
-.navegacion a[aria-current='page'] {
-  background: var(--acento-suave);
-  color: var(--acento);
+  margin-top: 20px;
 }
 
 /* Insignias de estado */
@@ -272,9 +222,6 @@ main {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .navegacion {
-    margin-left: 0;
-  }
 }
 
 .tarjeta {
@@ -1011,12 +958,6 @@ progress::-moz-progress-bar {
   overflow-wrap: anywhere;
 }
 
-.pie {
-  color: var(--texto-suave);
-  font-size: 0.82rem;
-  text-align: center;
-}
-
 /* Un servicio generado: cabecera, comprobaciones y tabla de entidades, una debajo de otra. */
 .servicio {
   display: grid;
@@ -1088,6 +1029,54 @@ progress::-moz-progress-bar {
   font-size: 0.85rem;
 }
 
+/* Lista priorizada (fase 5): el puesto va en su columna, porque el orden es lo que se lee. */
+.hallazgo--ordenado {
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  column-gap: 10px;
+}
+
+.hallazgo--ordenado > * {
+  grid-column: 2;
+}
+
+.hallazgo--ordenado .hallazgo__puesto {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  color: var(--texto-fuerte);
+  font-family: var(--letra-titulo);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.hallazgo__cwe {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+/* Órdenes para copiar en una terminal (fase 7): se desplazan en vez de partirse. */
+.comandos {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.comandos__titulo {
+  margin: 0;
+  color: var(--texto-fuerte);
+  font-weight: 600;
+}
+
+.comandos pre {
+  margin: 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-radius: var(--radio-control);
+  background: var(--fondo-hundido);
+  font-size: 0.85rem;
+}
+
 
 /* Flecha para recoger o desplegar el registro de eventos de la ejecución. */
 .tarjeta__alternar {
@@ -1132,6 +1121,89 @@ progress::-moz-progress-bar {
 
 .tarjeta__accion {
   margin-left: auto;
+}
+
+/* El tema de PrimeReact va en una capa CSS: sin esto, el color global de los enlaces le gana. */
+a.p-button.tarjeta__accion {
+  color: var(--primary-color-text, #fff);
+}
+
+/* Por dónde sigue el documento cuando la fase ya terminó */
+.siguiente {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.propuestas {
+  display: grid;
+  gap: 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.propuesta {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--surface-border, #dfe7ef);
+  border-radius: 10px;
+}
+
+.propuesta--descartada {
+  opacity: 0.65;
+}
+
+.propuesta__cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.propuesta__cabecera code {
+  overflow-wrap: anywhere;
+}
+
+.propuesta__hallazgos {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.propuesta__texto {
+  margin: 0;
+  color: var(--texto-suave);
+}
+
+.diff {
+  margin: 0;
+  padding: 10px 0;
+  overflow-x: auto;
+  background: var(--surface-ground, #f8fafc);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.diff__linea {
+  display: block;
+  min-width: max-content;
+  min-height: 1.5em;
+  padding: 0 12px;
+}
+
+.diff__linea--mas {
+  background: rgb(34 197 94 / 14%);
+}
+
+.diff__linea--menos {
+  background: rgb(239 68 68 / 14%);
+}
+
+.diff__linea--bloque {
+  color: var(--texto-suave);
 }
 
 /* Formato del documento: el círculo de color que lo identifica en las listas */
@@ -1651,13 +1723,6 @@ progress::-moz-progress-bar {
   border-radius: 0;
 }
 
-/* Lista de todos los documentos */
-.tabla--documentos th[scope='row'] {
-  max-width: 340px;
-  color: inherit;
-  font-weight: 600;
-}
-
 /* La celda sigue siendo una celda: la fila flexible va dentro, o la tabla se descuadra. */
 .tabla__documento {
   display: flex;
@@ -1666,31 +1731,8 @@ progress::-moz-progress-bar {
   min-width: 0;
 }
 
-.tabla--documentos th[scope='row'] .formato {
-  width: 36px;
-  height: 36px;
-  font-size: 0.6rem;
-}
-
-.tabla--documentos th[scope='row'] a {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--texto-fuerte);
-  text-decoration: none;
-}
-
-.tabla--documentos th[scope='row'] a:hover {
-  color: var(--acento);
-  text-decoration: underline;
-}
-
 .tarjeta__mas {
   justify-self: center;
-}
-
-.tabla--documentos td:last-child {
-  white-space: normal;
-  min-width: 160px;
 }
 
 .mini-pista {
@@ -1723,37 +1765,7 @@ progress::-moz-progress-bar {
   );
 }
 
-/* En pantallas estrechas, cada documento pasa a ser un bloque: nada queda fuera de la vista. */
 @media (max-width: 640px) {
-  .tabla--documentos > thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .tabla--documentos,
-  .tabla--documentos > tbody,
-  .tabla--documentos > tbody > tr,
-  .tabla--documentos > tbody > tr > td {
-    display: block;
-    width: 100%;
-  }
-
-  .tabla--documentos > tbody > tr {
-    padding: 12px 0 8px;
-    border-bottom: 1px solid var(--borde);
-  }
-
-  .tabla--documentos > tbody > tr > th,
-  .tabla--documentos > tbody > tr > td {
-    padding: 3px 0;
-    border: 0;
-    white-space: normal;
-    max-width: none;
-  }
-
   .panel {
     padding: 20px;
   }

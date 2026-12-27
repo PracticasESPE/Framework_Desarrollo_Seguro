@@ -1,0 +1,259 @@
+auth
+  ✓ sin token responde 401
+  ✓ con un token mal formado responde 401
+  ✓ con el token de citas responde 401
+auth › cuenta
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir email responde 409
+  ✓ repetir cedula responde 409
+  ✓ repetir keycloakUserId responde 409
+auth › paciente
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+auth › personal
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir keycloakUserId responde 409
+auth › sesion
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+citas
+  ✓ sin token responde 401
+  ✓ con un token mal formado responde 401
+  ✓ con el token de auth responde 401
+citas › cita
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+citas › horario
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+citas › especialidad
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir nombre responde 409
+citas › medico
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir email responde 409
+citas › sede
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir nombre responde 409
+citas › hijo
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+citas › teleconsulta
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia
+  ✓ sin token responde 401
+  ✓ con un token mal formado responde 401
+  ✓ con el token de auth responde 401
+historia › historia_clinica
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › diagnostico
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › tratamiento
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › nota_consulta
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › acceso
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › aviso
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › pdf
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+historia › paciente
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir documentoIdentidad responde 409
+  ✓ repetir email responde 409
+laboratorio
+  ✓ sin token responde 401
+  ✓ con un token mal formado responde 401
+  ✓ con el token de auth responde 401
+laboratorio › resultado
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+pagos
+  ✓ sin token responde 401
+  ✓ con un token mal formado responde 401
+  ✓ con el token de auth responde 401
+pagos › pago
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir externalPaymentId responde 409
+pagos › cita
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+gestion
+  ✓ sin token responde 401
+  ✓ con un token mal formado responde 401
+  ✓ con el token de auth responde 401
+gestion › medico
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir email responde 409
+gestion › especialidad
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir nombre responde 409
+gestion › sede
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+  ✓ repetir nombre responde 409
+gestion › horario
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+gestion › reporte
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+gestion › notificacion
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+gestion › datos_personales
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+gestion › paciente
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ○ actualiza y guarda el cambio (200) — no verificada: no hay ningún campo que se pueda cambiar
+  ✓ borra (204) y después responde 404
+  ✓ repetir usuarioKeycloakId responde 409
+gestion › aviso
+  ✓ lista con su token (200)
+  ✓ un id inexistente responde 404
+  ✓ un campo desconocido responde 400
+  ✓ crea (201), lee el registro y lo lista (200)
+  ✓ actualiza y guarda el cambio (200)
+  ✓ borra (204) y después responde 404
+
+  ✓ se pudo crear al menos una entidad
+
+Tests: 218 passed, 0 failed, 1 no verificadas, 219 total   Errores 500: 0

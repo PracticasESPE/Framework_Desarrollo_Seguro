@@ -1,0 +1,110 @@
+{
+  "documento": "requisitos.docx",
+  "carpeta": "salida/demo-sprint5",
+  "compilado": false,
+  "servicios": [
+    {
+      "servicio": "pedidos",
+      "carpeta": "pedidos",
+      "puerto": 3001,
+      "base_datos": "pedidos_db",
+      "prefijo": "/api/pedidos",
+      "entidades": [
+        {
+          "nombre": "pedido",
+          "ruta": "/api/pedidos/pedido",
+          "logica": "omitida",
+          "requisitos": [],
+          "pendientes": [],
+          "intentos_logica": 0,
+          "pruebas_aceptadas": 0,
+          "pruebas_descartadas": 0,
+          "detalle": null
+        },
+        {
+          "nombre": "pedido_item",
+          "ruta": "/api/pedidos/pedido-item",
+          "logica": "omitida",
+          "requisitos": [],
+          "pendientes": [],
+          "intentos_logica": 0,
+          "pruebas_aceptadas": 0,
+          "pruebas_descartadas": 0,
+          "detalle": null
+        },
+        {
+          "nombre": "carrito",
+          "ruta": "/api/pedidos/carrito",
+          "logica": "omitida",
+          "requisitos": [],
+          "pendientes": [],
+          "intentos_logica": 0,
+          "pruebas_aceptadas": 0,
+          "pruebas_descartadas": 0,
+          "detalle": null
+        }
+      ],
+      "archivos": 58,
+      "estructura_valida": true,
+      "problemas_estructura": [],
+      "dependencias_permitidas": true,
+      "problemas_dependencias": [],
+      "dependencias_compartidas": false,
+      "compila": null,
+      "errores_tsc": [],
+      "error": null,
+      "eventos": {
+        "publica": true,
+        "consume": []
+      },
+      "completo": true
+    },
+    {
+      "servicio": "avisos",
+      "carpeta": "avisos",
+      "puerto": 3002,
+      "base_datos": "avisos_db",
+      "prefijo": "/api/avisos",
+      "entidades": [
+        {
+          "nombre": "aviso",
+          "ruta": "/api/avisos/aviso",
+          "logica": "omitida",
+          "requisitos": [],
+          "pendientes": [],
+          "intentos_logica": 0,
+          "pruebas_aceptadas": 0,
+          "pruebas_descartadas": 0,
+          "detalle": null
+        }
+      ],
+      "archivos": 44,
+      "estructura_valida": true,
+      "problemas_estructura": [],
+      "dependencias_permitidas": true,
+      "problemas_dependencias": [],
+      "dependencias_compartidas": false,
+      "compila": null,
+      "errores_tsc": [],
+      "error": null,
+      "eventos": {
+        "publica": false,
+        "consume": [
+          "pedidos"
+        ]
+      },
+      "completo": true
+    }
+  ],
+  "advertencias": [],
+  "nivel_pruebas": "razonamiento",
+  "uso_llm": {
+    "groq": {
+      "llamadas": 2,
+      "desde_cache": 0,
+      "tokens_entrada": 3240,
+      "tokens_salida": 3058
+    }
+  },
+  "completos": 2
+}

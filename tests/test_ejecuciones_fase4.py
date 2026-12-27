@@ -65,6 +65,8 @@ def _simular_gate1(entorno, monkeypatch, codigo: int = 1, lento: bool = False):
             (destino / "gate1.json").write_text(json.dumps({"decision": decision}), "utf-8")
         return []
 
+    # Estas pruebas simulan el script: no dependen de que esta máquina tenga Docker.
+    monkeypatch.setitem(api.app.dependency_overrides, api.gate1_disponible_aqui, lambda: True)
     monkeypatch.setattr(
         api,
         "trabajo_fase4",
@@ -196,8 +198,8 @@ def test_cancelar_detiene_el_gate_1(entorno, monkeypatch):
     assert not any(e["tipo"] == "resultado" for e in lista)
 
 
-@pytest.mark.parametrize("fase", [0, 5])
-def test_solo_hay_fases_1_a_4(entorno, fase):
+@pytest.mark.parametrize("fase", [0, 9, 10])
+def test_el_motor_no_lanza_fases_que_no_tiene(entorno, fase):
     respuesta = entorno["cliente"].post(
         "/ejecuciones", json={"documento": entorno["documento"].id, "fase": fase}
     )

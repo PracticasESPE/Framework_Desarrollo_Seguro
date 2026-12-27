@@ -243,7 +243,8 @@ def test_el_script_analiza_el_codigo_generado_aunque_no_este_en_git():
     assert '"$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro"' in script
     # Cada contenedor monta solo lo que analiza, nunca el repositorio entero.
     assert '"$RAIZ:/' not in script and "'$RAIZ:/" not in script
-    assert '-v "$RAIZ/$dir:/servicio:ro"' in script
+    # La carpeta del servicio puede ser absoluta o relativa: se monta con ruta_host.
+    assert '-v "$(ruta_host "$dir"):/servicio:ro"' in script
     assert "--config '$RAIZ_NODE/eslint/eslint.config.mjs'" in script
 
 
@@ -390,6 +391,11 @@ def test_jest_comprueba_los_tipos(tmp_path: Path):
         leer_especificacion(RUTA_PLANTILLA / "ejemplos" / "pedidos.yml"), tmp_path
     )
     paquete = json.loads((carpeta / "package.json").read_text(encoding="utf-8"))
-    assert paquete["jest"]["transform"] == {
-        r"^.+\.(t|j)s$": ["ts-jest", {"tsconfig": {"isolatedModules": False}}]
-    }
+    transformaciones = dict(paquete["jest"]["transform"])
+    assert transformaciones.pop(r"^.+\.(t|j)s$") == [
+        "ts-jest",
+        {"tsconfig": {"isolatedModules": False}},
+    ]
+    # Ninguna otra transformación puede quitarle a ts-jest el código del servicio.
+    codigo = "src/pedidos/pedidos.service.ts"
+    assert not [patron for patron in transformaciones if re.search(patron, codigo)]

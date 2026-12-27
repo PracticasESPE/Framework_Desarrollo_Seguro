@@ -81,6 +81,7 @@ def test_genera_el_esqueleto_del_ejemplo(tmp_path: Path, ejemplo: dict):
         "src/comun/error-respuesta.dto.ts",
         "src/comun/errores-prisma.ts",
         "src/comun/paginacion.dto.ts",
+        "src/comun/validacion.spec.ts",
         "src/comun/validacion.ts",
         "src/configuracion/entorno.spec.ts",
         "src/configuracion/entorno.ts",
@@ -92,6 +93,10 @@ def test_genera_el_esqueleto_del_ejemplo(tmp_path: Path, ejemplo: dict):
         "src/dto/linea-pedido-respuesta.dto.ts",
         "src/dto/pedido-pagina.dto.ts",
         "src/dto/pedido-respuesta.dto.ts",
+        "src/eventos/consumidor.controller.ts",
+        "src/eventos/evento.ts",
+        "src/eventos/publicador.ts",
+        "src/eventos/publicar-eventos.interceptor.ts",
         "src/linea-pedido.controller.ts",
         "src/linea-pedido.service.spec.ts",
         "src/linea-pedido.service.ts",
@@ -108,6 +113,8 @@ def test_genera_el_esqueleto_del_ejemplo(tmp_path: Path, ejemplo: dict):
         "src/seguridad/jwt-auth.guard.ts",
         "src/seguridad/validacion-global.ts",
         "test/pedidos.e2e-spec.ts",
+        "test/pedidos.int-spec.ts",
+        "test/transformar-esm.js",
         "tsconfig.build.json",
         "tsconfig.json",
     }
@@ -161,8 +168,8 @@ def test_el_dto_de_entrada_valida_cada_tipo(tmp_path: Path, ejemplo: dict):
         "  estado!: 'pendiente' | 'pagado' | 'enviado' | 'entregado' | 'cancelado';" in crear
     )
     assert (
-        "@IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })\n"
-        "  @Min(0)\n  @Max(99999999.99)\n  total!: number;" in crear
+        "@IsNumber({ allowNaN: false, allowInfinity: false })\n"
+        "  @MaximoDecimales(2)\n  @Min(0)\n  @Max(99999999.99)\n  total!: number;" in crear
     )
     assert (
         "@Transform(limpiarTexto)\n  @IsString()\n  @MinLength(10)\n  @MaxLength(300)\n"
@@ -177,6 +184,28 @@ def test_el_dto_de_entrada_valida_cada_tipo(tmp_path: Path, ejemplo: dict):
     assert "fechaEntrega?: string | null;" in crear  # opcional: null lo deja vacío
     assert "@IsInt()\n  @Min(1)\n  @Max(100)\n  cantidad!: number;" in linea
     assert "@IsOptional()\n  @IsBoolean()\n  regalo?: boolean | null;" in linea
+
+
+def test_los_decimales_no_usan_maxdecimalplaces_de_class_validator(tmp_path: Path, ejemplo: dict):
+    """Con un valor como 1e-10 (notación exponencial) lanza un TypeError: el servicio daba 500."""
+    carpeta = _generar(tmp_path, ejemplo)
+
+    for archivo in (carpeta / "src" / "dto").glob("*.dto.ts"):
+        assert "maxDecimalPlaces" not in archivo.read_text(encoding="utf-8"), archivo.name
+    crear = _leer(carpeta, "src/dto/crear-pedido.dto.ts")
+    assert "import { MaximoDecimales" in crear or "MaximoDecimales," in crear
+    assert "MaximoDecimales" in _importados(crear)
+
+
+def test_el_servicio_trae_la_prueba_de_los_decimales_en_notacion_exponencial(
+    tmp_path: Path, ejemplo: dict
+):
+    carpeta = _generar(tmp_path, ejemplo)
+
+    prueba = _leer(carpeta, "src/comun/validacion.spec.ts")
+
+    for caso in ("1e-10", "5e-324", "-1e-323"):
+        assert caso in prueba
 
 
 def _importados(texto: str) -> list[str]:
@@ -222,7 +251,10 @@ def test_cada_archivo_importa_solo_lo_que_usa(tmp_path: Path, ejemplo: dict, arc
 def test_sin_textos_no_importa_sus_utilidades(tmp_path: Path, ejemplo: dict):
     linea = _leer(_generar(tmp_path, ejemplo), "src/dto/crear-linea-pedido.dto.ts")
     assert "class-transformer" not in linea  # sin textos ni correos
-    assert "../comun/validacion" not in linea
+    # Sí importa de ../comun/validacion el decimal que usa, pero nada de las utilidades de texto.
+    for utilidad in ("limpiarTexto", "SIN_CONTROL", "MENSAJE_SIN_CONTROL", "normalizarCorreo"):
+        assert utilidad not in linea
+    assert "MaximoDecimales" in _importados(linea)
 
 
 def test_actualizar_no_admite_null_en_un_campo_obligatorio(tmp_path: Path, ejemplo: dict):
@@ -257,6 +289,81 @@ def test_cada_texto_de_la_respuesta_tiene_limite(tmp_path: Path, ejemplo: dict):
                 assert "minimum" in opciones and "maximum" in opciones, f"{dto}.{nombre}"
             elif "|" in tipo:
                 assert "enum:" in opciones, f"{dto}.{nombre} sin enum"
+
+
+SENSIBLES = ("contrasena", "token_id", "firma_hash", "clave_acceso", "client_secret")
+
+
+def _con_campos_sensibles(ejemplo: dict) -> dict:
+    datos = copy.deepcopy(ejemplo)
+    datos["entidades"][0]["campos"] += [
+        {"nombre": nombre, "tipo": "texto", "requerido": True} for nombre in SENSIBLES
+    ]
+    return datos
+
+
+def test_los_campos_sensibles_se_guardan_pero_no_se_devuelven(tmp_path: Path, ejemplo: dict):
+    """Gate 2 (fw-respuesta-sin-campos-sensibles, OWASP API3): son solo de escritura."""
+    carpeta = _generar(tmp_path, _con_campos_sensibles(ejemplo))
+    entidad = ejemplo["entidades"][0]["nombre"].replace("_", "-")
+
+    respuesta = _leer(carpeta, f"src/dto/{entidad}-respuesta.dto.ts")
+    entrada = _leer(carpeta, f"src/dto/crear-{entidad}.dto.ts")
+    servicio = _leer(carpeta, f"src/{entidad}.service.ts")
+    prueba = _leer(carpeta, f"src/{entidad}.service.spec.ts")
+    esquema = _leer(carpeta, "prisma/schema.prisma")
+
+    api = _leer(carpeta, f"test/{ejemplo['servicio']}.e2e-spec.ts")
+
+    a_respuesta = servicio.split("function aRespuesta")[1].split("\n}\n")[0]
+    # Lo que esperan la prueba del servicio y las de la API (una por entidad).
+    esperada = "".join(
+        bloque.split("};")[0]
+        for t in (prueba, api)
+        for bloque in t.split("const respuesta = {")[1:]
+    )
+    for propiedad in ("contrasena", "tokenId", "firmaHash", "claveAcceso", "clientSecret"):
+        assert propiedad not in respuesta + a_respuesta + esperada
+        assert f"{propiedad}!: string" in entrada
+        assert f"{propiedad}: datos.{propiedad}" in servicio
+        assert propiedad in esquema
+        assert f"`{propiedad}` (texto, solo escritura)" in _leer(carpeta, "README.md")
+
+
+def test_una_respuesta_sin_textos_visibles_no_importa_de_mas(tmp_path: Path):
+    """Un import sin usar rompe el ESLint del Gate 1."""
+    datos = {
+        "servicio": "sesiones",
+        "puerto": 3001,
+        "base_datos": "sesiones_db",
+        "entidades": [
+            {
+                "nombre": "sesion",
+                "campos": [
+                    {"nombre": "intentos", "tipo": "entero"},
+                    {"nombre": "token_hash", "tipo": "texto", "requerido": False},
+                ],
+            }
+        ],
+    }
+
+    respuesta = _leer(_generar(tmp_path, datos), "src/dto/sesion-respuesta.dto.ts")
+
+    assert "PATRON_SIN_CONTROL" not in respuesta
+    assert "ApiPropertyOptional" not in respuesta
+
+
+def test_la_plantilla_y_el_gate_2_consideran_sensible_lo_mismo():
+    reglas = yaml.safe_load(
+        (RUTA_PLANTILLA.parents[1] / "spectral" / "reglas-propias.yaml").read_text(encoding="utf-8")
+    )
+    patron = reglas["rules"]["fw-respuesta-sin-campos-sensibles"]["then"]["functionOptions"]
+    cuestionario = (RUTA_PLANTILLA / "copier.yml").read_text(encoding="utf-8")
+    marcas = re.search(r"set marcas_sensibles = \[(.*?)\]", cuestionario, re.DOTALL).group(1)
+
+    assert sorted(re.findall(r"'(\w+)'", marcas)) == sorted(
+        re.search(r"\((.*)\)", patron["notMatch"]).group(1).split("|")
+    )
 
 
 def test_modulo_main_y_paquete_llevan_el_nombre_del_servicio(tmp_path: Path, ejemplo: dict):
@@ -567,6 +674,26 @@ CASOS_INVALIDOS = {
         _cambiar(lambda d: _campo(d, 0, 0).update(descripcion="a\n@IsOptional()")),
         "salto de línea",
     ),
+    "eventos: escucharse a sí mismo": (
+        _cambiar(lambda d: d.update(eventos={"publica": False, "consume": ["pedidos"]})),
+        "distinto de este",
+    ),
+    "eventos: un servicio con código en el nombre": (
+        _cambiar(lambda d: d.update(eventos={"publica": False, "consume": ["pagos'); x('"]})),
+        "nombre de servicio válido",
+    ),
+    "eventos: un servicio repetido": (
+        _cambiar(lambda d: d.update(eventos={"publica": False, "consume": ["pagos", "pagos"]})),
+        "repite un servicio",
+    ),
+    "eventos: una clave de más": (
+        _cambiar(lambda d: d.update(eventos={"publica": True, "consume": [], "exchange": "x"})),
+        "solo admite",
+    ),
+    "eventos: publica no es booleano": (
+        _cambiar(lambda d: d.update(eventos={"publica": "si", "consume": []})),
+        "eventos debe tener",
+    ),
 }
 
 
@@ -623,7 +750,7 @@ def test_cli_genera_el_servicio(tmp_path: Path):
     assert "Servicio pedidos generado" in resultado.output
     # El árbol de archivos y el resultado de la validación de la estructura.
     assert "|   |-- dto/\n|   |   |-- actualizar-linea-pedido.dto.ts" in resultado.output
-    assert "8 carpetas, 47 archivos" in resultado.output
+    assert "9 carpetas, 54 archivos" in resultado.output
     assert "Estructura validada; rutas: /api/pedidos/pedido, /api/pedidos/linea-pedido" in (
         resultado.output
     )
@@ -919,3 +1046,166 @@ def test_sin_campos_obligatorios_no_genera_la_prueba_del_cuerpo_vacio(tmp_path: 
     e2e = _leer(_generar(tmp_path, datos), "test/notas.e2e-spec.ts")
     assert "sin los campos obligatorios" not in e2e
     assert "decimal" not in e2e  # sin decimales no declara su ayuda
+
+
+# --- Event bus (fase 7, #84) --------------------------------------------------------------------
+
+
+def test_sin_eventos_el_servicio_no_se_conecta_a_rabbitmq(tmp_path: Path, ejemplo: dict):
+    carpeta = _generar(tmp_path, ejemplo)
+
+    modulo = _leer(carpeta, "src/pedidos.module.ts")
+    assert "ConsumidorEventos" not in modulo and "APP_INTERCEPTOR" not in modulo
+    assert "PublicadorEventos" not in modulo
+    main = _leer(carpeta, "src/main.ts")
+    assert "leerEntorno(process.env, 3002);" in main
+    assert "connectMicroservice" not in main
+    assert "RABBITMQ_URL" not in _leer(carpeta, ".env.example")
+
+
+def test_un_productor_publica_despues_de_cambiar_datos(tmp_path: Path, ejemplo: dict):
+    carpeta = _generar(tmp_path, {**ejemplo, "eventos": {"publica": True, "consume": []}})
+
+    modulo = _leer(carpeta, "src/pedidos.module.ts")
+    assert "import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE }" in modulo
+    assert "{ provide: APP_INTERCEPTOR, useClass: PublicarEventosInterceptor }" in modulo
+    assert "ConsumidorEventos" not in modulo
+    assert "leerEntorno(process.env, 3002, { rabbitmq: true })" in _leer(carpeta, "src/main.ts")
+    interceptor = _leer(carpeta, "src/eventos/publicar-eventos.interceptor.ts")
+    # Cada controlador sabe de qué entidad es, sin acceso por clave dinámica.
+    assert "case 'PedidoController':\n      return 'pedido';" in interceptor
+    assert "case 'LineaPedidoController':\n      return 'linea_pedido';" in interceptor
+    publicador = _leer(carpeta, "src/eventos/publicador.ts")
+    assert 'const SERVICIO = "pedidos";' in publicador
+    evento = _leer(carpeta, "src/eventos/evento.ts")
+    # Solo identificadores en el evento, nunca los datos del registro.
+    assert "export class EventoDominio" in evento and "forbidNonWhitelisted: true" in evento
+    assert "RABBITMQ_URL=amqp://eventos:CAMBIAR@localhost:5672" in _leer(carpeta, ".env.example")
+
+
+def test_un_consumidor_escucha_a_cada_productor_de_la_arquitectura(tmp_path: Path, ejemplo: dict):
+    eventos = {"publica": False, "consume": ["inventario", "pagos_web"]}
+    carpeta = _generar(tmp_path, {**ejemplo, "eventos": eventos})
+
+    consumidor = _leer(carpeta, "src/eventos/consumidor.controller.ts")
+    assert "@EventPattern('inventario.#')" in consumidor
+    assert "@EventPattern('pagos_web.#')" in consumidor
+    assert "recibirDePagosWeb(" in consumidor
+    # Un mensaje que no es un evento válido se descarta sin reencolar.
+    assert "canal.nack(mensaje, false, false);" in consumidor
+    modulo = _leer(carpeta, "src/pedidos.module.ts")
+    assert "controllers: [PedidoController, LineaPedidoController, ConsumidorEventos]" in modulo
+    main = _leer(carpeta, "src/main.ts")
+    assert "opcionesConsumidor(entorno.rabbitmq, 'pedidos.eventos')" in main
+    assert "await app.startAllMicroservices();" in main
+
+
+def test_el_guard_y_el_filtro_solo_actuan_en_http(tmp_path: Path, ejemplo: dict):
+    carpeta = _generar(tmp_path, ejemplo)
+
+    guard = _leer(carpeta, "src/seguridad/jwt-auth.guard.ts")
+    assert "if (contexto.getType() !== 'http') return true;" in guard
+    filtro = _leer(carpeta, "src/seguridad/filtro-errores.ts")
+    assert "if (host.getType() !== 'http') {" in filtro
+
+
+# --- Pruebas de integración con Testcontainers (#98) --------------------------------------------
+
+
+def _con_eventos(datos: dict, publica: bool, consume: list[str]) -> dict:
+    return {**copy.deepcopy(datos), "eventos": {"publica": publica, "consume": consume}}
+
+
+def test_las_pruebas_de_integracion_tienen_su_propio_comando(tmp_path: Path, ejemplo: dict):
+    """Necesitan Docker: npm test (fases 3 y 4) no las ejecuta."""
+    paquete = json.loads(_leer(_generar(tmp_path, ejemplo), "package.json"))
+
+    assert paquete["scripts"]["test:integracion"] == "jest --testRegex=int-spec --runInBand"
+    assert not re.search(paquete["jest"]["testRegex"], "test/pedidos.int-spec.ts")
+    for dependencia in ("@testcontainers/postgresql", "@testcontainers/rabbitmq"):
+        assert dependencia in paquete["devDependencies"]
+
+
+def test_jest_traduce_el_paquete_de_rabbitmq_que_solo_viene_como_modulo_es(
+    tmp_path: Path, ejemplo: dict
+):
+    carpeta = _generar(tmp_path, ejemplo)
+    jest = json.loads(_leer(carpeta, "package.json"))["jest"]
+
+    # Antes que ts-jest: Jest usa el primer patrón que casa.
+    patron, transformador = next(iter(jest["transform"].items()))
+    assert re.search(patron, "/srv/node_modules/promise-breaker/dist/index.js")
+    assert transformador == "<rootDir>/test/transformar-esm.js"
+    ignorar = jest["transformIgnorePatterns"][0]
+    assert not re.search(ignorar, "/srv/node_modules/promise-breaker/dist/index.js")
+    assert re.search(ignorar, "/srv/node_modules/jose/dist/index.js")
+
+
+def test_la_integracion_usa_un_postgresql_real(tmp_path: Path, ejemplo: dict):
+    suite = _leer(_generar(tmp_path, ejemplo), "test/pedidos.int-spec.ts")
+
+    assert "const IMAGEN_POSTGRES = 'postgres:16-alpine';" in suite
+    assert "new PostgreSqlContainer(IMAGEN_POSTGRES)" in suite
+    assert "overrideProvider(PrismaService)" not in suite
+    # Sin eventos, ni se importa RabbitMQ ni se levanta su contenedor.
+    assert "rabbitmq" not in suite.lower()
+
+
+@pytest.mark.parametrize(
+    ("publica", "consume", "presentes", "ausentes"),
+    [
+        (True, [], ["deja su evento"], ["descarta sin reencolar"]),
+        (False, ["catalogo"], ["descarta sin reencolar", "catalogo."], ["deja su evento"]),
+    ],
+)
+def test_la_integracion_usa_un_rabbitmq_real_si_hay_eventos(
+    tmp_path: Path,
+    ejemplo: dict,
+    publica: bool,
+    consume: list[str],
+    presentes: list[str],
+    ausentes: list[str],
+):
+    carpeta = _generar(tmp_path, _con_eventos(ejemplo, publica, consume))
+
+    suite = _leer(carpeta, "test/pedidos.int-spec.ts")
+
+    assert "const IMAGEN_RABBITMQ = 'rabbitmq:4.3.8-management-alpine';" in suite
+    assert "new RabbitMQContainer(IMAGEN_RABBITMQ)" in suite
+    for texto in presentes:
+        assert texto in suite
+    for texto in ausentes:
+        assert texto not in suite
+
+
+def test_las_imagenes_de_la_integracion_son_las_del_compose(tmp_path: Path, ejemplo: dict):
+    from orchestrator.integration.compose import IMAGEN_POSTGRES, IMAGEN_RABBITMQ
+
+    carpeta = _generar(tmp_path, _con_eventos(ejemplo, True, []))
+    suite = _leer(carpeta, "test/pedidos.int-spec.ts")
+
+    assert f"'{IMAGEN_POSTGRES}'" in suite and f"'{IMAGEN_RABBITMQ}'" in suite
+
+
+@pytest.mark.parametrize(
+    ("campo", "esperado"),
+    [
+        # Una referencia opcional no se envía: repetir el cuerpo guarda NULL y no choca.
+        (
+            {"nombre": "pago_id", "tipo": "referencia", "entidad": "pedido", "requerido": False},
+            "false",
+        ),
+        ({"nombre": "pago_id", "tipo": "referencia", "entidad": "pedido"}, "true"),
+        ({"nombre": "codigo", "tipo": "texto", "requerido": False}, "true"),
+    ],
+)
+def test_la_integracion_solo_espera_409_si_envia_el_valor_unico(
+    tmp_path: Path, ejemplo: dict, campo: dict, esperado: str
+):
+    datos = copy.deepcopy(ejemplo)
+    datos["entidades"].append({"nombre": "recibo", "campos": [{**campo, "unico": True}]})
+
+    suite = _leer(_generar(tmp_path, datos), "test/pedidos.int-spec.ts")
+
+    bloque = re.search(r"nombre: 'recibo',.*?tieneUnicos: (\w+)", suite, flags=re.S)
+    assert bloque and bloque.group(1) == esperado
