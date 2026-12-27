@@ -24,6 +24,9 @@ RAIZ=$PWD
 # Node necesita la ruta nativa: en Git Bash de Windows, /d/... sería D:\d\... (en Linux, igual).
 RAIZ_NODE=$RAIZ
 if command -v cygpath >/dev/null 2>&1; then RAIZ_NODE=$(cygpath -m "$RAIZ"); fi
+# La carpeta de servicios puede venir relativa a la raíz (../x) o absoluta (C:/... o /d/...). Una
+# absoluta no se pega a la raíz: si no, Docker recibe una ruta como /d/.../D:/... y falla (código 125).
+ruta_host() { case "$1" in /*|[A-Za-z]:*) printf "%s" "$1" ;; *) printf "%s" "$RAIZ/$1" ;; esac; }
 
 SERVICIOS=${1:-salida/servicios}
 SARIF_RAIZ=salida/security/sarif/servicios
@@ -112,7 +115,7 @@ trivy_servicio() {
   local orden=$1
   shift
   docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
-    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/$out:/salida" \
+    -v "$(ruta_host "$dir"):/servicio:ro" -v "$RAIZ/$out:/salida" \
     -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" "$orden" --timeout "$TIEMPO_TRIVY" "$@"
 }
 
@@ -207,7 +210,7 @@ for dir in "$SERVICIOS"/*/; do
   # --no-git-ignore: el código generado no está en Git; sin la opción, Semgrep no lo vería.
   # Las reglas propias se montan en semgrep_rules/, como en gate1.sh: mismos ids de regla.
   ejecutar "$svc" "Semgrep" 1 docker run --rm -w /src \
-    -v "$RAIZ/$dir/src:/src/src:ro" -v "$RAIZ/semgrep_rules:/src/semgrep_rules:ro" \
+    -v "$(ruta_host "$dir")/src:/src/src:ro" -v "$RAIZ/semgrep_rules:/src/semgrep_rules:ro" \
     -v "$RAIZ/$out:/salida" "$SEMGREP" \
     semgrep scan --config p/typescript --config p/nodejs --config semgrep_rules/ \
     --metrics=off --error --severity ERROR --severity WARNING --no-git-ignore \
@@ -216,7 +219,7 @@ for dir in "$SERVICIOS"/*/; do
 
   echo "=== $svc 4/7 Gitleaks (secretos en el servicio) ==="
   ejecutar "$svc" "Gitleaks" "$HALLAZGO" docker run --rm \
-    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro" \
+    -v "$(ruta_host "$dir"):/servicio:ro" -v "$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro" \
     -v "$RAIZ/$out:/salida" "$GITLEAKS" \
     dir --no-banner --redact --verbose --exit-code "$HALLAZGO" --config /gitleaks.toml \
     --report-format sarif --report-path /salida/gitleaks.sarif /servicio
@@ -236,9 +239,9 @@ for dir in "$SERVICIOS"/*/; do
     || echo "::warning::$svc: no se pudo generar trivy-config.sarif"
 
   echo "=== $svc 7/7 Hadolint (Dockerfile) ==="
-  ejecutar "$svc" "Hadolint" 1 docker run --rm -v "$RAIZ/$dir:/servicio:ro" -w /servicio \
+  ejecutar "$svc" "Hadolint" 1 docker run --rm -v "$(ruta_host "$dir"):/servicio:ro" -w /servicio \
     "$HADOLINT" hadolint --failure-threshold warning Dockerfile
-  reintentar bash -c "docker run --rm -v '$RAIZ/$dir:/servicio:ro' -w /servicio $HADOLINT hadolint --no-fail --format sarif Dockerfile > '$out/hadolint.sarif'" \
+  reintentar bash -c "docker run --rm -v '$(ruta_host "$dir"):/servicio:ro' -w /servicio $HADOLINT hadolint --no-fail --format sarif Dockerfile > '$out/hadolint.sarif'" \
     || echo "::warning::$svc: no se pudo generar hadolint.sarif"
 
   # Los contenedores escriben como root; GitHub rechaza los SARIF vacíos (y el motor trata un

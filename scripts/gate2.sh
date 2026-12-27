@@ -7,6 +7,9 @@
 # Requiere el servicio compilado (fase 3), Spectral instalado (npm ci --prefix spectral) y Docker.
 set +e
 cd "$(git rev-parse --show-toplevel)" || exit 2
+# Node necesita la ruta nativa: en Git Bash, $OLDPWD sería /d/... y Node lo tomaría como D:\d\...
+RAIZ_NODE=$PWD
+if command -v cygpath >/dev/null 2>&1; then RAIZ_NODE=$(cygpath -m "$PWD"); fi
 
 SVC=services/usuarios
 SPEC=${SPEC:-salida/openapi/usuarios.json}
@@ -53,7 +56,7 @@ reglas_propias() {
 conftest() { docker run --rm -v "$PWD:/project" -w /project "$CONFTEST_IMG" "$@"; }
 
 echo "=== 1/4 Generar el contrato OpenAPI del servicio ==="
-( cd "$SVC" && node dist/openapi/generar-openapi.js "$OLDPWD/$SPEC" )
+( cd "$SVC" && node dist/openapi/generar-openapi.js "$RAIZ_NODE/$SPEC" )
 registrar "Generar el contrato OpenAPI" $? 99
 
 echo "=== 2/4 Autoprueba de las reglas propias (spectral/pruebas) ==="

@@ -83,7 +83,9 @@ def enviar_telegram(texto: str, configuracion: Configuracion | None = None) -> i
     if config.telegram_bot_token is None or not config.telegram_chat_id:
         raise RuntimeError("Telegram no está configurado (TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID)")
     url = f"https://api.telegram.org/bot{config.telegram_bot_token.get_secret_value()}/sendMessage"
-    respuesta = httpx.post(url, json={"chat_id": config.telegram_chat_id, "text": texto}, timeout=15)
+    respuesta = httpx.post(
+        url, json={"chat_id": config.telegram_chat_id, "text": texto}, timeout=15
+    )
     cuerpo = respuesta.json()
     if not cuerpo.get("ok"):
         raise RuntimeError(f"Telegram respondió HTTP {respuesta.status_code}")
@@ -116,6 +118,18 @@ def correr_iteracion(
     """Corre una pasada del refinamiento y la registra. `abrir_sesion` devuelve una sesión de
     Neo4j (o None para no registrar); `avisar` recibe el texto del aviso (por defecto, Telegram)."""
     maquina = MaquinaRefinamiento()
+    correr_pasos(maquina, hallazgos, base, proveedor)
+    return cerrar_iteracion(maquina, ejecucion_id, numero, abrir_sesion, avisar)
+
+
+def correr_pasos(
+    maquina: MaquinaRefinamiento,
+    hallazgos: list[Hallazgo],
+    base: BaseConocimiento,
+    proveedor: ProveedorLLM,
+) -> None:
+    """Identificar, priorizar, seleccionar control y refinar. Si algo falla, la máquina queda en
+    FALLIDO con el motivo; no lanza excepciones."""
     try:
         maquina.identificar(hallazgos)
         maquina.priorizar()
@@ -125,6 +139,15 @@ def correr_iteracion(
         if maquina.estado is not EstadoRefinamiento.FALLIDO:
             maquina.fallar(str(error))
 
+
+def cerrar_iteracion(
+    maquina: MaquinaRefinamiento,
+    ejecucion_id: str,
+    numero: int,
+    abrir_sesion: Callable[[], Any] | None,
+    avisar: Callable[[str], Any] | None = None,
+) -> ResultadoIteracion:
+    """Registra la iteración en Neo4j (si hay sesión) y envía el aviso."""
     registrada, error_grafo = False, None
     if abrir_sesion is not None:
         try:

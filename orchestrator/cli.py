@@ -2561,5 +2561,127 @@ def integracion_compose(
     typer.echo(f"Dashboard de Traefik: {DASHBOARD_TRAEFIK}")
 
 
+pruebas_app = typer.Typer(help="Fase 9: pruebas automatizadas del sistema.", no_args_is_help=True)
+app.add_typer(pruebas_app, name="pruebas")
+
+
+@pruebas_app.command("sistema")
+def pruebas_sistema(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta de los servicios de la fase 3 (la que tiene sistema.json)."),
+    ],
+    cobertura: Annotated[
+        bool, typer.Option("--cobertura/--sin-cobertura", help="Ejecutar Jest con cobertura.")
+    ] = False,
+) -> None:
+    """Ejecuta las pruebas Jest de cada servicio completo y muestra el resultado por servicio."""
+    from orchestrator.generation.logica import ErrorLogica, _ejecutar
+    from orchestrator.integration.compose import ErrorIntegracion, leer_servicios
+
+    try:
+        servicios = leer_servicios(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    comando = ["npx", "jest", "--ci"]
+    if cobertura:
+        comando.append("--coverage")
+
+    fallidos: list[str] = []
+    for servicio in servicios:
+        ruta = carpeta / servicio.carpeta
+        typer.echo(f"{servicio.servicio}: {' '.join(comando)} en {ruta.as_posix()}")
+        try:
+            proceso = _ejecutar(comando, ruta, 900)
+        except ErrorLogica as error:
+            typer.echo(f"  Error: {error}", err=True)
+            fallidos.append(servicio.servicio)
+            continue
+        salida = (proceso.stdout + proceso.stderr).strip().splitlines()
+        for linea in salida[-12:]:
+            typer.echo(f"  {linea}")
+        if proceso.returncode != 0:
+            fallidos.append(servicio.servicio)
+            typer.echo(f"  {servicio.servicio}: FALLO (código {proceso.returncode})")
+        else:
+            typer.echo(f"  {servicio.servicio}: PASS")
+
+    pasan = len(servicios) - len(fallidos)
+    typer.echo(f"Pruebas del sistema: {pasan}/{len(servicios)} servicios pasan")
+    if fallidos:
+        typer.echo(f"Servicios con fallos: {', '.join(fallidos)}", err=True)
+        raise typer.Exit(1)
+
+
+refinamiento_app = typer.Typer(
+    help="Fases 5 y 6: refinar el código generado y aplicar solo los parches validados.",
+    no_args_is_help=True,
+)
+app.add_typer(refinamiento_app, name="refinamiento")
+
+
+@refinamiento_app.command("iterar")
+def refinamiento_iterar(
+    servicio: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del servicio generado (la que tiene package.json)."),
+    ],
+    ejecucion: Annotated[
+        str, typer.Option("--ejecucion", help="Identificador de la ejecución en Neo4j.")
+    ],
+    maximo: Annotated[
+        int | None,
+        typer.Option("--max", help="Máximo de iteraciones (por defecto, la configuración)."),
+    ] = None,
+) -> None:
+    """Refina el servicio con los hallazgos de su Gate 1; cada parche se aplica solo si pasa
+    las salvaguardas (tsc, Jest, regresiones y endpoints)."""
+    from orchestrator.gates.sarif import leer_carpeta_sarif
+    from orchestrator.knowledge.base_conocimiento import cargar_base_conocimiento
+    from orchestrator.knowledge.grafo import conectar
+    from orchestrator.llm.fabrica import crear_proveedor
+    from orchestrator.refinement.aplicar import (
+        SARIF_SERVICIOS,
+        RegistroAplicacion,
+        refinar_servicio,
+    )
+
+    nombre = servicio.resolve().name
+    carpeta_sarif = SARIF_SERVICIOS / nombre
+    if not carpeta_sarif.is_dir():
+        typer.echo(
+            f"Error: no hay hallazgos del Gate 1 para {nombre}. Corre antes la fase 4 "
+            "(scripts/gate1-servicios.sh).",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+    hallazgos = leer_carpeta_sarif(carpeta_sarif)
+    registro = RegistroAplicacion()
+    typer.echo(f"{nombre}: {len(hallazgos)} hallazgo(s) del Gate 1 al empezar")
+    resultado = refinar_servicio(
+        carpeta=servicio.resolve(),
+        nombre=nombre,
+        ejecucion_id=ejecucion,
+        hallazgos=hallazgos,
+        base=cargar_base_conocimiento(),
+        proveedor=crear_proveedor(),
+        abrir_sesion=lambda: conectar().session(),
+        max_iteraciones=maximo,
+        estado=registro,
+    )
+
+    for aplicacion in registro.aplicaciones:
+        estado = "APLICADO" if aplicacion.veredicto.aceptado else "RECHAZADO"
+        typer.echo(
+            f"  iteración {aplicacion.numero} · {aplicacion.parche.archivo}: {estado}"
+            f" ({aplicacion.veredicto.motivo})"
+        )
+    typer.echo(f"Resultado: {'aprobado' if resultado.aprobado else 'no aprobado'}")
+    typer.echo(f"Motivo: {resultado.motivo}")
+
+
 if __name__ == "__main__":
     app()
