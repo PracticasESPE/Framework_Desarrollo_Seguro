@@ -91,8 +91,11 @@ con Trivy 0.71.1 y Syft v1.54.1 reales, en Windows con Docker Desktop:
   23/12. Con el archivo, queda suprimido y el SARIF sale vacío. Las demás excepciones
   (`libssl3t64`) caducaron el 06/12 y Trivy ya no ve esos hallazgos.
 - **Duración:** 29 min 30 s en el equipo de desarrollo, con la suite de pruebas corriendo a la vez.
-  Casi todo es Trivy sobre una caché montada desde Windows (unos 4 min por imagen). No se ha medido
-  en Linux: la duración en GitHub Actions sale de la ejecución del pipeline.
+  Casi todo es Trivy sobre una caché montada desde Windows (unos 4 min por imagen).
+- **En GitHub Actions (Linux):** el paso «Fase 10» tardó **38 s** (ejecución 51855588934, el merge
+  del PR #284 en `dev`). Los 6 SARIF se publicaron en Code scanning sin errores y las imágenes
+  pesan 278 MB, no 408 MB como en Windows (no se investigó la diferencia). Resultado idéntico:
+  0 críticas, 0 altas y 1623 componentes por servicio.
 
 ### Dos problemas que salieron en la primera ejecución real
 
