@@ -667,8 +667,9 @@ jobs:
     name: Pipeline de las fases 1–9
     if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
-    # Última ejecución verde, medida: 19 min. Las pruebas de contrato añaden unos 10 min.
-    timeout-minutes: 50
+    # Última ejecución verde, medida: 16 min con la fase 10. El DAST (ZAP hasta 4 min más Nuclei,
+    # tres servicios a la vez) añade tiempo: el límite deja margen sin dejar colgado un job roto.
+    timeout-minutes: 60
     permissions:
       contents: read
       security-events: write
@@ -839,6 +840,15 @@ jobs:
           set -o pipefail
           uv run framework integracion imagenes salida/sistema | tee salida/integracion/imagenes.txt
 
+      # Fase 11: ZAP (autenticado, sobre el contrato de cada servicio) y Nuclei atacan cada
+      # servicio directamente, con un token de su cliente en Keycloak. Antes de escanear se
+      # comprueba que el servicio acepta el token: sin eso el reporte saldría limpio sin haber
+      # probado nada. Las alertas las decide el Gate 3; aquí solo falla un error de la herramienta.
+      - name: "Fase 11: DAST autenticado, ZAP y Nuclei"
+        run: |
+          set -o pipefail
+          uv run framework integracion dast salida/sistema --paralelo 3 | tee salida/integracion/dast.txt
+
       - name: Resumen de la integración
         if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
         run: |
@@ -858,6 +868,10 @@ jobs:
       - name: Informe de las imágenes finales
         if: ${{ !cancelled() && hashFiles('salida/imagenes/informe.md') != '' }}
         run: cat salida/imagenes/informe.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Informe del DAST
+        if: ${{ !cancelled() && hashFiles('salida/dast/informe.md') != '' }}
+        run: cat salida/dast/informe.md >> "$GITHUB_STEP_SUMMARY"
 
       # La API entrega los pasos con su hora de inicio y fin: no hace falta cronometrar los
       # comandos. El job se busca por su ejecutor, para que renombrarlo no deje la tabla vacía.
@@ -902,6 +916,13 @@ jobs:
         with:
           sarif_file: salida/security/sarif/sistema/imagenes
 
+      # Dos SARIF por servicio (ZAP y Nuclei), cada uno con su categoría fase11/<servicio>/<herramienta>/.
+      - name: "Publicar SARIF: DAST de los servicios generados"
+        if: ${{ !cancelled() && hashFiles('salida/security/sarif/sistema/dast/*.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: salida/security/sarif/sistema/dast
+
       # Sin la carpeta del sistema entera: su .env lleva las contraseñas generadas. Los SARIF del
       # Gate 1 (6 servicios × 6 herramientas) van solo aquí: GitHub no admite tantos en un envío.
       - name: Guardar las evidencias como artefacto
@@ -919,6 +940,7 @@ jobs:
             salida/gates/
             salida/integracion/
             salida/imagenes/
+            salida/dast/
             salida/sbom/sistema/
             salida/sistema/docker-compose.yml
             salida/sistema/gate1.json

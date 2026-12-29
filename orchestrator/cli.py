@@ -2800,6 +2800,69 @@ def integracion_imagenes(
         raise typer.Exit(1)
 
 
+@integracion_app.command("dast")
+def integracion_dast(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del sistema levantado (la que tiene sistema.json)."),
+    ],
+    contratos: Annotated[
+        Path, typer.Option(help="Carpeta con los contratos OpenAPI que deja el Gate 2.")
+    ] = Path("salida/openapi/sistema"),
+    salida: Annotated[
+        Path | None, typer.Option(help="Dónde dejar los reportes de cada servicio.")
+    ] = None,
+    sarif: Annotated[
+        Path | None, typer.Option(help="Dónde dejar el SARIF de ZAP y de Nuclei de cada servicio.")
+    ] = None,
+    plantillas: Annotated[
+        Path | None, typer.Option(help="Carpeta de las plantillas de Nuclei (se clonan si faltan).")
+    ] = None,
+    paralelo: Annotated[int, typer.Option(min=1, help="Servicios que se atacan a la vez.")] = 1,
+    servicio: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Ataca solo este servicio (repetible); su resumen reemplaza al anterior."
+        ),
+    ] = None,
+) -> None:
+    """Fase 11: DAST autenticado con OWASP ZAP y Nuclei sobre cada servicio del sistema.
+
+    Necesita el sistema levantado y sus contratos (Gate 2). Cada servicio se ataca con un token de
+    su cliente de pruebas en Keycloak, y antes se comprueba que lo acepta. Las alertas no hacen
+    fallar el comando: las decide el Gate 3. Sale con código 1 si un servicio rechaza el token, si
+    una herramienta no deja su reporte o si Nuclei abandona el objetivo.
+    """
+    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA
+    from orchestrator.integration import dast
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    base = obtener_configuracion().directorio_salida
+    opciones = dast.Opciones(
+        contratos=contratos,
+        salida=salida or base / "dast",
+        sarif=sarif or base / SARIF_DEL_SISTEMA / "dast",
+        plantillas=plantillas or dast.PLANTILLAS_POR_DEFECTO,
+        paralelo=paralelo,
+        servicios=tuple(servicio or ()),
+    )
+    try:
+        resumen = dast.probar_dast(carpeta, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    for s in resumen.servicios:
+        nuclei = "/".join(str(s.nuclei.get(v, 0)) for v in dast.SEVERIDADES_DE_NUCLEI)
+        typer.echo(
+            f"  {s.servicio}: ZAP {s.zap_altas} altas, {s.zap_medias} medias, {s.zap_bajas} bajas; "
+            f"Nuclei (crítica/alta/media/baja) {nuclei}"
+        )
+    typer.echo(
+        "Las alertas las decide el Gate 3. "
+        f"Reportes en {opciones.salida.as_posix()} y SARIF en {opciones.sarif.as_posix()}"
+    )
+
+
 refinamiento_app = typer.Typer(
     help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
 )

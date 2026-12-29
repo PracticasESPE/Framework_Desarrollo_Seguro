@@ -15,12 +15,10 @@ comandos ni en un archivo.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,12 +28,18 @@ from pydantic import BaseModel, computed_field
 from orchestrator.generation.sistema import ServicioGenerado
 from orchestrator.integration.compose import (
     PUERTO_KEYCLOAK,
-    RED_GATEWAY,
     SERVICIO_KEYCLOAK,
     ErrorIntegracion,
     leer_servicios,
 )
-from orchestrator.integration.realm import USUARIO_PRUEBA, VARIABLE_CLAVE_PRUEBA, cliente_de
+from orchestrator.integration.entorno import (
+    Ejecutar,
+    clave_de_pruebas,
+    contrato_de,
+    realm_de,
+    red_del_sistema,
+)
+from orchestrator.integration.realm import USUARIO_PRUEBA, cliente_de
 
 # El digest fija el contenido de la imagen: la etiqueta, sola, se puede mover.
 IMAGEN_SCHEMATHESIS = (
@@ -64,8 +68,6 @@ LEYENDA = {
     "ST204": "Respuesta incorrecta a un método que el contrato no declara",
     "ST401": "Se aceptó una petición sin autenticación o con una inválida",
 }
-
-Ejecutar = Callable[[list[str], Path, dict[str, str]], subprocess.CompletedProcess]
 
 
 @dataclass(frozen=True)
@@ -149,54 +151,6 @@ def _ejecutar(orden: list[str], carpeta: Path, entorno: dict[str, str]):
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ErrorIntegracion(f"no se pudo ejecutar Docker: {error}") from error
-
-
-# --- Lo que hay que saber del sistema ------------------------------------------------------------
-
-
-def _variables(carpeta: Path) -> dict[str, str]:
-    archivo = carpeta / ".env"
-    if not archivo.is_file():
-        raise ErrorIntegracion(f"Falta {archivo}: levanta antes el sistema (fase 7).")
-    lineas = archivo.read_text(encoding="utf-8").splitlines()
-    pares = (linea.split("=", 1) for linea in lineas if "=" in linea)
-    return {clave.strip(): valor.strip() for clave, valor in pares if not clave.startswith("#")}
-
-
-def _clave_de_pruebas(carpeta: Path) -> str:
-    clave = _variables(carpeta).get(VARIABLE_CLAVE_PRUEBA, "")
-    if not clave:
-        raise ErrorIntegracion(f"Falta {VARIABLE_CLAVE_PRUEBA} en el .env del sistema.")
-    return clave
-
-
-def _realm(carpeta: Path) -> str:
-    archivo = carpeta / "keycloak" / "realm.json"
-    try:
-        return json.loads(archivo.read_text(encoding="utf-8"))["realm"]
-    except (OSError, ValueError, KeyError) as error:
-        raise ErrorIntegracion(f"No se pudo leer el realm de {archivo}: {error}") from error
-
-
-def _contrato_de(servicio: ServicioGenerado, contratos: Path) -> Path:
-    archivo = contratos / f"{servicio.servicio}.json"
-    if not archivo.is_file():
-        raise ErrorIntegracion(f"Falta el contrato {archivo.name} en {contratos}: pasa el Gate 2.")
-    return archivo
-
-
-def _red_del_sistema(carpeta: Path, ejecutar: Ejecutar) -> str:
-    """La red del gateway del sistema levantado: el nombre lleva el del proyecto de Compose."""
-    ps = ejecutar(["docker", "compose", "ps", "-q", SERVICIO_KEYCLOAK], carpeta, {})
-    contenedor = ps.stdout.strip()
-    if ps.returncode != 0 or not contenedor:
-        raise ErrorIntegracion("El sistema no está levantado: levanta antes el Docker Compose.")
-    plantilla = "{{range $nombre, $_ := .NetworkSettings.Networks}}{{$nombre}}\n{{end}}"
-    redes = ejecutar(["docker", "inspect", "-f", plantilla, contenedor], carpeta, {}).stdout
-    for nombre in redes.split():
-        if nombre.endswith(f"_{RED_GATEWAY}"):
-            return nombre
-    raise ErrorIntegracion(f"El Keycloak del sistema no está en una red {RED_GATEWAY}.")
 
 
 # --- Qué se le pide a Schemathesis ---------------------------------------------------------------
@@ -340,11 +294,11 @@ def probar_contratos(
     """Pasa Schemathesis por cada servicio del sistema levantado y escribe el resumen."""
     servicios = leer_servicios(carpeta)
     for servicio in servicios:  # antes de gastar minutos: que no falte ningún contrato
-        _contrato_de(servicio, opciones.contratos)
+        contrato_de(servicio, opciones.contratos)
     contexto = Contexto(
-        red=_red_del_sistema(carpeta, ejecutar),
-        realm=_realm(carpeta),
-        clave=_clave_de_pruebas(carpeta),
+        red=red_del_sistema(carpeta, ejecutar),
+        realm=realm_de(carpeta),
+        clave=clave_de_pruebas(carpeta),
         opciones=opciones,
         ejecutar=ejecutar,
     )

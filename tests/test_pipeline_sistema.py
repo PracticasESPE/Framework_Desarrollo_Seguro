@@ -39,8 +39,8 @@ def test_el_job_recorre_las_fases_en_orden():
     nombres = [paso.get("name", "") for paso in _job()["steps"]]
     fases = [n.split(":")[0] for n in nombres if n.startswith("Fase")]
 
-    # La fase 9 tiene dos pasos (las pruebas e2e y las de contrato) y la 10 va después de ellas.
-    esperadas = ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9", "9", "10")
+    # La fase 9 tiene dos pasos (las pruebas e2e y las de contrato); la 10 y la 11 van después.
+    esperadas = ("1", "2", "3", "4", "5", "6", "7", "8", "7", "9", "9", "10", "11")
     assert fases == [f"Fase {n}" for n in esperadas]
 
 
@@ -296,4 +296,32 @@ def test_los_sarif_de_las_imagenes_se_publican_con_una_categoria_cada_uno():
     assert publicar["uses"].startswith("github/codeql-action/upload-sarif")
     assert publicar["with"]["sarif_file"] == "salida/security/sarif/sistema/imagenes"
     # Sin «category»: cada SARIF trae la suya en runAutomationDetails.id (fase10/<servicio>/...).
+    assert "category" not in publicar["with"]
+
+
+def test_la_fase_11_ataca_los_servicios_con_las_imagenes_ya_analizadas():
+    posicion = _posicion("framework integracion dast salida/sistema")
+    paso = _job()["steps"][posicion]
+
+    assert _posicion("framework integracion imagenes") < posicion
+    assert paso["name"].startswith("Fase 11")
+    assert "set -o pipefail" in paso["run"]
+    assert "continue-on-error" not in paso
+
+
+def test_las_evidencias_de_la_fase_11_van_al_artefacto_y_al_resumen():
+    pasos = _job()["steps"]
+    subida = next(p for p in pasos if p.get("uses", "").startswith("actions/upload-artifact"))
+
+    assert "salida/dast/" in subida["with"]["path"].split()
+    assert any("salida/dast/informe.md" in p.get("run", "") for p in pasos)
+
+
+def test_los_sarif_del_dast_se_publican_con_la_categoria_que_trae_cada_uno():
+    publicar = next(
+        p for p in _job()["steps"] if p.get("with", {}).get("sarif_file", "").endswith("/dast")
+    )
+
+    assert publicar["uses"].startswith("github/codeql-action/upload-sarif")
+    assert publicar["with"]["sarif_file"] == "salida/security/sarif/sistema/dast"
     assert "category" not in publicar["with"]

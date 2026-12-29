@@ -3,6 +3,10 @@
 El DAST ataca el servicio **en marcha**, a diferencia de los Gates 1 y 2, que revisan archivos. Lo
 ejecuta `scripts/gate3.sh` en la fase 11 del workflow.
 
+Este documento describe el DAST del servicio de referencia. El del **sistema generado** (ZAP y
+Nuclei sobre cada servicio, con renovación del token) está en
+[`docs/sprints/sprint7/dast-sistema-generado.md`](../docs/sprints/sprint7/dast-sistema-generado.md).
+
 ## Cómo funciona
 
 1. `docker-compose.yml` levanta un entorno desechable: el servicio, su PostgreSQL y Keycloak.
