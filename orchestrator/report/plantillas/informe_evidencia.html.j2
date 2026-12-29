@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Informe de evidencia: {{ informe.documento }}</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; color: #1d1d1f; }
+  h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.15rem; margin-top: 2rem; border-bottom: 1px solid #ddd; padding-bottom: .25rem; }
+  table { border-collapse: collapse; width: 100%; margin-top: .5rem; }
+  th, td { border: 1px solid #ddd; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f4f4f6; }
+  .muted { color: #6e6e73; }
+  .ok { color: #137333; font-weight: 600; }
+  .alerta { color: #b3261e; font-weight: 600; }
+  code { background: #f4f4f6; padding: 0 .2rem; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>Informe de evidencia</h1>
+<p class="muted">Documento de requisitos: <code>{{ informe.documento }}</code> · Generado el {{ fecha }}</p>
+
+<h2>Resumen</h2>
+<table>
+  <tr><th>Servicios</th><td>{{ informe.servicios | length }}</td></tr>
+  <tr><th>Entidades con lógica</th><td>{{ informe.entidades_con_logica }} de {{ informe.total_entidades }}</td></tr>
+  <tr><th>Hallazgos de los gates</th><td>{{ informe.total_hallazgos }}</td></tr>
+  <tr><th>Compilado con tsc</th><td>{% if informe.compilado %}<span class="ok">sí</span>{% else %}<span class="alerta">no</span>{% endif %}</td></tr>
+</table>
+
+<h2>Servicios</h2>
+<table>
+  <tr>
+    <th>Servicio</th><th>Puerto</th><th>Entidades con lógica</th>
+    <th>Hallazgos por severidad</th><th>Gates</th>
+  </tr>
+  {% for s in informe.servicios %}
+  <tr>
+    <td><code>{{ s.nombre }}</code></td>
+    <td>{{ s.puerto if s.puerto is not none else "—" }}</td>
+    <td>{{ s.entidades | selectattr("tiene_logica") | list | length }} de {{ s.entidades | length }}</td>
+    <td>
+      {% if not s.sarif_disponible %}
+        <span class="alerta">sin datos (no hay SARIF)</span>
+      {% elif s.total_hallazgos == 0 %}
+        <span class="ok">sin hallazgos</span>
+      {% else %}
+        {% for severidad, n in s.hallazgos_por_severidad.items() if n %}{{ severidad }}: {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}
+      {% endif %}
+    </td>
+    <td>
+      {% if s.sarif_disponible %}
+        {% for herramienta, n in s.hallazgos_por_herramienta.items() %}{{ herramienta }}: {{ n }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="ok">ninguna herramienta con hallazgos</span>{% endfor %}
+      {% else %}
+        <span class="muted">—</span>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+
+{% set pendientes = informe.servicios | selectattr("entidades_sin_logica") | list %}
+<h2>Entidades sin lógica</h2>
+{% if pendientes %}
+<table>
+  <tr><th>Servicio</th><th>Entidades</th></tr>
+  {% for s in pendientes %}
+  <tr><td><code>{{ s.nombre }}</code></td><td>{{ s.entidades_sin_logica | join(", ") }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="ok">Todas las entidades tienen lógica de negocio.</p>
+{% endif %}
+</body>
+</html>
