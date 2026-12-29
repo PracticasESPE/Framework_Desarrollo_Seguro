@@ -1,0 +1,50 @@
+# Excepciones con caducidad para las alertas del DAST del sistema generado (Security Gate 3).
+#
+# Cada una es un falso positivo reproducido a mano. Mientras vale, el Gate 3 no la cuenta como
+# bloqueante y la deja como advertencia con este motivo; al caducar vuelve a bloquear. La caducidad
+# puede ser de 90 días como máximo (orchestrator/gates/excepciones.py). Para renovarla hay que
+# volver a comprobar que sigue siendo un falso positivo.
+#
+# La huella sale del SARIF (`partialFingerprints.zapHallazgo/v1`, con el prefijo `zap:`). Vale para
+# un servicio y una alerta concretos: ZAP no encuentra siempre las mismas en sus 4 minutos de
+# escaneo activo, así que se listan todas las que ya aparecieron.
+#
+# Aprobadas por el responsable del proyecto el 29/12/2026 (issue #113).
+#
+# Comprobación (29/12/2026, sistema de citas médicas): POST /api/citas/especialidad y /sede con
+# nombre = "1' OR '1'='1" responde 201 y se guarda como texto literal (consulta parametrizada);
+# con los textos que ZAP ya había creado responde 409 por la clave única de «nombre». ZAP toma la
+# diferencia entre el 201 de la primera petición y el 409 de las siguientes como señal de inyección.
+excepciones:
+  - huella: "zap:zapHallazgo/v1:6378765f3cba7beb8e87a8f8ab24800c"
+    servicio: citas
+    regla: ZAP-40018
+    ubicacion: api/citas/especialidad
+    motivo: >-
+      Falso positivo de SQL Injection: el payload se guarda como texto literal (201) y las
+      repeticiones dan 409 por la clave única de «nombre».
+    caduca: 2027-01-28
+  - huella: "zap:zapHallazgo/v1:e2768e504536eaa292e5e4538e8e207f"
+    servicio: citas
+    regla: ZAP-40018
+    ubicacion: api/citas/sede
+    motivo: >-
+      Falso positivo de SQL Injection: el payload se guarda como texto literal (201) y las
+      repeticiones dan 409 por la clave única de «nombre».
+    caduca: 2027-01-28
+  - huella: "zap:zapHallazgo/v1:cf20234d1d560ce800b550ac760cacee"
+    servicio: citas
+    regla: ZAP-6-5
+    ubicacion: api/citas/especialidad
+    motivo: >-
+      Falso positivo de Path Traversal: el valor «/especialidad» no accede a ningún archivo; la
+      diferencia de respuesta es el 409 de la clave única de «nombre».
+    caduca: 2027-01-28
+  - huella: "zap:zapHallazgo/v1:71e35ed66e0a637f188ef9ad109a43f5"
+    servicio: citas
+    regla: ZAP-6-5
+    ubicacion: api/citas/sede
+    motivo: >-
+      Falso positivo de Path Traversal: el valor «/sede» no accede a ningún archivo; la diferencia
+      de respuesta es el 409 de la clave única de «nombre».
+    caduca: 2027-01-28
