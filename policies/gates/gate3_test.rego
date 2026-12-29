@@ -120,3 +120,25 @@ test_el_rechazo_nombra_los_criterios_incumplidos if {
 	d := gate3.decision with input as entrada
 	d.justificacion == "Gate 3 rechazado: incumple 2 de 5 criterios (gate3.dast, gate3.sbom)"
 }
+
+test_una_alerta_exceptuada_no_bloquea_pero_queda_como_advertencia_con_su_motivo if {
+	exceptuada := object.union(hallazgo("zap (citas)", "alta", "api/citas/sede"), {
+		"motivo": "Falso positivo comprobado",
+		"caduca": "2027-01-28",
+	})
+	d := gate3.decision with input as object.union(limpio, {"exceptuados": [exceptuada]})
+	d.aprobado
+	count(d.bloqueantes) == 0
+	some a in d.advertencias
+	a.regla == "gate3.excepcion"
+	contains(a.motivo, "2027-01-28")
+	contains(a.motivo, "Falso positivo comprobado")
+	contains(a.motivo, "zap (citas)")
+}
+
+test_el_rechazo_por_imagen_nombra_la_imagen if {
+	entrada := object.union(limpio, {"imagen": [hallazgo("trivy image (auth)", "critica", "libc6")]})
+	d := gate3.decision with input as entrada
+	some b in d.bloqueantes
+	contains(b.motivo, "trivy image (auth)")
+}

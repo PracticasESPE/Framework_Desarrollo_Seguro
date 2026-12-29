@@ -585,17 +585,28 @@ def _guardar_ejecucion_del_pipeline(salida: Path, ejecucion_id: str) -> None:
     archivo.write_text(json.dumps({"ejecucion_id": ejecucion_id}), encoding="utf-8")
 
 
-def _contratos_para_el_gate(gate: int, sistema: Path, salida: Path) -> list[Path]:
-    from orchestrator.gates.integracion import contratos_del_sistema
+def _entrada_del_sistema(
+    gate: int, sistema: Path, salida: Path, sarif: Path | None, excepciones: Path | None
+):
+    """La entrada del Gate 2 o del Gate 3 con los resultados de todo el sistema generado."""
+    from orchestrator.gates.decision import construir_entrada
+    from orchestrator.gates.excepciones import EXCEPCIONES_POR_DEFECTO, cargar_excepciones
+    from orchestrator.gates.gate3_sistema import entrada_del_sistema
+    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA, contratos_del_sistema
     from orchestrator.integration.compose import ErrorIntegracion
 
-    if gate != 2:
-        raise typer.BadParameter("solo el Gate 2 revisa un sistema", param_hint="--sistema")
+    if gate not in (2, 3):
+        raise typer.BadParameter("solo los Gates 2 y 3 revisan un sistema", param_hint="--sistema")
+    carpeta_sarif = sarif or salida / SARIF_DEL_SISTEMA
     try:
-        return contratos_del_sistema(sistema, salida)
+        if gate == 3:
+            vigentes = cargar_excepciones(excepciones or EXCEPCIONES_POR_DEFECTO)
+            return entrada_del_sistema(sistema, salida, carpeta_sarif, vigentes)
+        contratos = contratos_del_sistema(sistema, salida)
     except ErrorIntegracion as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
+    return construir_entrada(gate, salida, carpeta_sarif, contratos=contratos)
 
 
 @gates_app.command("decidir")
@@ -637,8 +648,16 @@ def gates_decidir(
         Path | None,
         typer.Option(
             "--sistema",
-            help="Gate 2: carpeta del sistema generado (la de sistema.json), en lugar del "
+            help="Gates 2 y 3: carpeta del sistema generado (la de sistema.json), en lugar del "
             "servicio de referencia.",
+        ),
+    ] = None,
+    excepciones: Annotated[
+        Path | None,
+        typer.Option(
+            "--excepciones",
+            help="Gate 3 del sistema: excepciones con caducidad del DAST (por defecto "
+            "dast/excepciones.yaml).",
         ),
     ] = None,
 ) -> None:
@@ -653,16 +672,15 @@ def gates_decidir(
         resumen_markdown,
     )
     from orchestrator.gates.fase4 import publicar_resumen_en_actions
-    from orchestrator.gates.integracion import SARIF_DEL_SISTEMA
 
     config = obtener_configuracion()
     salida = carpeta_salida or config.directorio_salida
-    contratos, subcarpeta = None, Path("gates")
-    if sistema is not None:
-        contratos = _contratos_para_el_gate(gate, sistema, salida)
-        sarif = sarif or salida / SARIF_DEL_SISTEMA
+    subcarpeta = Path("gates")
+    if sistema is None:
+        entrada = construir_entrada(gate, salida, sarif, compilacion_ok)
+    else:
         subcarpeta = subcarpeta / "sistema"
-    entrada = construir_entrada(gate, salida, sarif, compilacion_ok, contratos=contratos)
+        entrada = _entrada_del_sistema(gate, sistema, salida, sarif, excepciones)
     try:
         decision = evaluar(entrada)
     except ErrorDecision as error:
@@ -2878,8 +2896,15 @@ def refinamiento_identificar(
             "y gate1.json)."
         ),
     ],
+    gate3: Annotated[
+        Path | None,
+        typer.Option(
+            help="gate3.json del sistema (salida/gates/sistema/gate3.json): suma las alertas "
+            "del DAST que bloquearon el Gate 3."
+        ),
+    ] = None,
 ) -> None:
-    """Fase 5: junta los hallazgos del Gate 1 y lo pendiente de la lógica, y los prioriza."""
+    """Fase 5: junta los hallazgos del Gate 1, lo pendiente y, si se da, el DAST; los prioriza."""
     from orchestrator.refinement.entrada import (
         ARCHIVO_REFINAMIENTO,
         ErrorEntrada,
@@ -2887,7 +2912,7 @@ def refinamiento_identificar(
     )
 
     try:
-        resultado = refinar_carpeta(carpeta)
+        resultado = refinar_carpeta(carpeta, gate3)
     except ErrorEntrada as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error

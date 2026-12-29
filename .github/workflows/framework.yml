@@ -849,6 +849,14 @@ jobs:
           set -o pipefail
           uv run framework integracion dast salida/sistema --paralelo 3 | tee salida/integracion/dast.txt
 
+      # Security Gate 3 sobre el sistema entero: las imágenes (Trivy), el DAST (ZAP y Nuclei), los
+      # SBOM y las pruebas de la fase 9, de los seis servicios. Rechaza si hay altas o críticas, si
+      # a un servicio le falta el reporte de una herramienta o si fallan las pruebas. Corre aunque
+      # la fase 11 haya fallado: un reporte que falta es un motivo de rechazo, no un hueco.
+      - name: "Decisión OPA: Gate 3 del sistema"
+        if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
+        run: uv run framework gates decidir --gate 3 --sistema salida/sistema --sin-grafo
+
       - name: Resumen de la integración
         if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
         run: |

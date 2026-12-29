@@ -46,7 +46,7 @@ bloqueantes contains b if {
 	h.severidad in comun.severidades_bloqueantes
 	b := {
 		"regla": "gate3.imagen",
-		"motivo": sprintf("La imagen de contenedor tiene %s de severidad %s (%s)", [h.regla_id, h.severidad, comun.ubicacion(h)]),
+		"motivo": sprintf("La imagen de contenedor (%s) tiene %s de severidad %s (%s)", [h.herramienta, h.regla_id, h.severidad, comun.ubicacion(h)]),
 		"huella": h.huella,
 	}
 }
@@ -77,6 +77,17 @@ advertencias contains a if {
 		"regla": "gate3.aviso",
 		"motivo": sprintf("Hallazgo %s de %s: %s en %s", [h.severidad, h.herramienta, h.regla_id, comun.ubicacion(h)]),
 		"huella": h.huella,
+	}
+}
+
+# Una alerta con excepción vigente (dast/excepciones.yaml) no bloquea, pero no desaparece: queda
+# a la vista con su motivo y su fecha de caducidad.
+advertencias contains a if {
+	some e in object.get(input, "exceptuados", [])
+	a := {
+		"regla": "gate3.excepcion",
+		"motivo": sprintf("Exceptuado hasta %s (%s): %s en %s. %s", [e.caduca, e.herramienta, e.regla_id, comun.ubicacion(e), e.motivo]),
+		"huella": e.huella,
 	}
 }
 
