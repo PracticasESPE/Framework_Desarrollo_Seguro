@@ -243,7 +243,8 @@ def test_el_script_analiza_el_codigo_generado_aunque_no_este_en_git():
     assert '"$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro"' in script
     # Cada contenedor monta solo lo que analiza, nunca el repositorio entero.
     assert '"$RAIZ:/' not in script and "'$RAIZ:/" not in script
-    assert '-v "$RAIZ/$dir:/servicio:ro"' in script
+    # La carpeta del servicio puede ser absoluta o relativa: se monta con ruta_host.
+    assert '-v "$(ruta_host "$dir"):/servicio:ro"' in script
     assert "--config '$RAIZ_NODE/eslint/eslint.config.mjs'" in script
 
 

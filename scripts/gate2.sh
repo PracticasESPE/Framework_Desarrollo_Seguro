@@ -169,7 +169,7 @@ servicios_completos() {
 echo "=== 1/4 Generar los contratos OpenAPI ==="
 ESPECIFICACIONES=()
 if [ -z "$SISTEMA" ]; then
-  ( cd "$SVC" && node dist/openapi/generar-openapi.js "$OLDPWD/$SPEC" )
+  ( cd "$SVC" && node dist/openapi/generar-openapi.js "$RAIZ/$SPEC" )
   registrar "Generar el contrato OpenAPI" $? 99
   if [ -s "$SPEC" ]; then ESPECIFICACIONES=("$SPEC"); fi
 else
