@@ -64,6 +64,16 @@ PLANTILLAS_POR_DEFECTO = RAIZ / ".nuclei-templates"
 # Acota el escaneo activo de ZAP: el DAST de seis servicios tiene que caber en el job de CI. El
 # token de Keycloak dura 5 minutos y el escaneo más: lo renueva dast/zap-hook.py.
 LIMITE_ZAP_MIN = 4
+# Qué partes de cada petición inyecta el escaneo activo de ZAP (`scanner.injectable`,
+# una suma de bits). El valor por defecto de ZAP 2.17 es 35 (consulta, cuerpo y el vector 32) y NO
+# incluye la ruta de la URL (16): `GET /users/v1/{username}` nunca se probaba. La calibración con
+# VAmPI lo mostró: su inyección SQL está en ese parámetro y con 35 ZAP no la encontró (#115).
+# Ojo con el nombre: la opción de arranque es `scanner.injectable`. `scanner.targetParamsInjectable`
+# es el nombre de su API y, como `-config`, ZAP lo ignora sin avisar (se comprobó leyendo el valor
+# por la API).
+VECTORES_POR_DEFECTO_DE_ZAP = 35
+VECTOR_RUTA_DE_LA_URL = 16
+VECTORES_INYECTABLES = VECTORES_POR_DEFECTO_DE_ZAP + VECTOR_RUTA_DE_LA_URL
 ESPERA_S = 30 * 60
 KEYCLOAK_EN_LA_RED = "http://keycloak:8080"  # desde dentro de la red de Docker, no desde el host
 AVISO_DEL_HOOK = "token-sin-renovar"
@@ -147,9 +157,8 @@ def _cola(proceso: subprocess.CompletedProcess) -> str:
 # --- Plantillas de Nuclei ----------------------------------------------------------------------
 
 
-def _preparar_plantillas(carpeta: Path, opciones: Opciones, ejecutar: Ejecutar) -> None:
+def preparar_plantillas(carpeta: Path, destino: Path, ejecutar: Ejecutar) -> None:
     """Clona la versión fijada; si la carpeta ya la tiene (la caché local), no la baja otra vez."""
-    destino = opciones.plantillas
     actual = ejecutar(
         ["git", "-C", str(destino), "describe", "--tags", "--exact-match"], carpeta, {}
     )
@@ -222,7 +231,7 @@ def _entorno_de_zap(servicio: ServicioGenerado, sesion: dict[str, str], contexto
     }
 
 
-def _orden_zap(servicio: ServicioGenerado, carpeta: Path, red: str) -> list[str]:
+def orden_zap(carpeta: Path, red: str, vectores: int = VECTORES_INYECTABLES) -> list[str]:
     orden = [
         "docker",
         "run",
@@ -238,7 +247,8 @@ def _orden_zap(servicio: ServicioGenerado, carpeta: Path, red: str) -> list[str]
     orden += ["-c", "zap-reglas.conf", "-J", "zap.json", "-r", "zap.html", "-I", "-T", "3"]
     orden += ["--hook=/zap/wrk/zap-hook.py"]
     limites = f"-silent -config scanner.maxScanDurationInMins={LIMITE_ZAP_MIN} "
-    limites += "-config scanner.maxRuleDurationInMins=1"
+    limites += "-config scanner.maxRuleDurationInMins=1 "
+    limites += f"-config scanner.injectable={vectores}"
     return [*orden, "-z", limites]
 
 
@@ -265,7 +275,7 @@ def _escanear_con_zap(
     servicio: ServicioGenerado, sesion: dict[str, str], contexto: Contexto
 ) -> Counter[int]:
     carpeta = _preparar_zap(servicio, contexto)
-    orden = _orden_zap(servicio, carpeta, contexto.red)
+    orden = orden_zap(carpeta, contexto.red)
     entorno = _entorno_de_zap(servicio, sesion, contexto)
     proceso = contexto.ejecutar(orden, contexto.carpeta, entorno)
     if _no_arranco(proceso):
@@ -300,14 +310,14 @@ def _escanear_con_zap(
 # --- Nuclei ------------------------------------------------------------------------------------
 
 
-def _orden_nuclei(servicio: ServicioGenerado, salida: Path, cabecera: Path, contexto: Contexto):
-    plantillas = contexto.opciones.plantillas.resolve().as_posix()
-    orden = ["docker", "run", "--rm", "--network", contexto.red]
+def orden_nuclei(url: str, red: str, plantillas: Path, salida: Path, cabecera: Path) -> list[str]:
+    plantillas_ruta = plantillas.resolve().as_posix()
+    orden = ["docker", "run", "--rm", "--network", red]
     orden += ["-v", f"{salida.resolve().as_posix()}:/out"]
-    orden += ["-v", f"{plantillas}:/root/nuclei-templates:ro"]
-    orden += ["-v", f"{plantillas}/.nuclei-ignore:/root/.config/nuclei/.nuclei-ignore:ro"]
+    orden += ["-v", f"{plantillas_ruta}:/root/nuclei-templates:ro"]
+    orden += ["-v", f"{plantillas_ruta}/.nuclei-ignore:/root/.config/nuclei/.nuclei-ignore:ro"]
     orden += ["-v", f"{cabecera.resolve().as_posix()}:/cabecera.txt:ro"]
-    orden += [IMAGEN_NUCLEI, "-duc", "-u", f"http://{servicio.servicio}:{servicio.puerto}"]
+    orden += [IMAGEN_NUCLEI, "-duc", "-u", url]
     orden += ["-H", "/cabecera.txt", "-tags", "cve,misconfig,exposure,panel"]
     orden += ["-severity", ",".join(reversed(SEVERIDADES_DE_NUCLEI)), "-ni", "-nmhe"]
     orden += ["-rl", "100", "-timeout", "10", "-retries", "1", "-stats", "-si", "30"]
@@ -341,7 +351,9 @@ def _escanear_con_nuclei(servicio: ServicioGenerado, token: str, contexto: Conte
     with tempfile.TemporaryDirectory(prefix="fw-dast-") as temporal:
         cabecera = Path(temporal) / "cabecera.txt"
         cabecera.write_text(f"Authorization: Bearer {token}\n", encoding="utf-8")
-        orden = _orden_nuclei(servicio, carpeta, cabecera, contexto)
+        url = f"http://{servicio.servicio}:{servicio.puerto}"
+        plantillas = contexto.opciones.plantillas
+        orden = orden_nuclei(url, contexto.red, plantillas, carpeta, cabecera)
         proceso = contexto.ejecutar(orden, contexto.carpeta, {})
     consola = f"{proceso.stdout}\n{proceso.stderr}"
     (carpeta / "nuclei.log").write_text(consola, encoding="utf-8")
@@ -455,7 +467,7 @@ def probar_dast(carpeta: Path, opciones: Opciones, ejecutar: Ejecutar | None = N
     )
     for destino in (opciones.salida, opciones.sarif):
         destino.mkdir(parents=True, exist_ok=True)
-    _preparar_plantillas(carpeta, opciones, ejecutar)
+    preparar_plantillas(carpeta, opciones.plantillas, ejecutar)
     resumen = ResumenDast(servicios=_atacar_todos(servicios, contexto))
     _escribir(resumen, opciones.salida)
     return resumen

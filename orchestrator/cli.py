@@ -2881,6 +2881,66 @@ def integracion_dast(
     )
 
 
+@integracion_app.command("calibrar")
+def integracion_calibrar(
+    objetivo: Annotated[
+        str, typer.Argument(help="Objetivo vulnerable a propósito: vampi o crapi.")
+    ],
+    salida: Annotated[
+        Path | None, typer.Option(help="Dónde dejar los reportes y la tabla de detección.")
+    ] = None,
+    plantillas: Annotated[
+        Path | None, typer.Option(help="Carpeta de las plantillas de Nuclei (se clonan si faltan).")
+    ] = None,
+    vectores: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="scanner.injectable de ZAP (por defecto el de la fase 11; 35 es el "
+            "de ZAP, que no prueba los parámetros de la ruta).",
+        ),
+    ] = None,
+    solo_evaluar: Annotated[
+        bool,
+        typer.Option(
+            "--solo-evaluar",
+            help="No levanta ni ataca nada: vuelve a evaluar los reportes que ya hay en --salida.",
+        ),
+    ] = False,
+) -> None:
+    """Calibra el DAST: ZAP y Nuclei contra VAmPI o crAPI y la tasa de detección de lo documentado.
+
+    Levanta el objetivo en Docker (solo en 127.0.0.1), lo ataca con las mismas imágenes y la misma
+    configuración de la fase 11, compara las alertas con las vulnerabilidades que el proyecto
+    documenta (`dast/calibracion/<objetivo>.yaml`) y lo baja. No es una puerta de calidad: mide
+    cuánto se puede confiar en un «0 alertas». Tarda unos 20 minutos por modo.
+    """
+    from orchestrator.integration import calibracion_objetivos, calibrar
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    base = salida or obtener_configuracion().directorio_salida / "calibracion"
+    opciones = calibrar.Opciones(
+        salida=base,
+        plantillas=plantillas or calibrar.PLANTILLAS_POR_DEFECTO,
+        vectores=vectores or calibrar.VECTORES_INYECTABLES,
+    )
+    try:
+        destino = calibracion_objetivos.objetivo_llamado(
+            objetivo, base / objetivo, calibrar._ejecutar
+        )
+        if solo_evaluar:
+            resultado = calibrar.reevaluar(destino.nombre, destino.modos, opciones)
+        else:
+            resultado = calibrar.calibrar(destino, opciones)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    typer.echo(resultado.tabla)
+    for modo, veces in resultado.reinicios.items():
+        typer.echo(f"Reinicios del objetivo en modo {modo}: {veces}")
+    typer.echo(f"Tabla en {(base / objetivo / calibrar.ARCHIVO_DE_LA_TABLA).as_posix()}")
+
+
 refinamiento_app = typer.Typer(
     help="Fases 5 y 6: refinamiento a partir de los hallazgos.", no_args_is_help=True
 )

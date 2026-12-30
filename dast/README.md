@@ -7,6 +7,10 @@ Este documento describe el DAST del servicio de referencia. El del **sistema gen
 Nuclei sobre cada servicio, con renovación del token) está en
 [`docs/sprints/sprint7/dast-sistema-generado.md`](../docs/sprints/sprint7/dast-sistema-generado.md).
 
+Cuánto se puede confiar en un «0 alertas» de este DAST se mide con la calibración contra VAmPI y
+crAPI (`framework integracion calibrar`), en
+[`docs/sprints/sprint7/calibracion-dast.md`](../docs/sprints/sprint7/calibracion-dast.md).
+
 ## Cómo funciona
 
 1. `docker-compose.yml` levanta un entorno desechable: el servicio, su PostgreSQL y Keycloak.

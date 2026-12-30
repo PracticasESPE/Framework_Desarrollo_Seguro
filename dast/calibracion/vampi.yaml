@@ -1,0 +1,63 @@
+# Verdad de la calibración del DAST con VAmPI (https://github.com/erev0s/VAmPI).
+#
+# Las nueve vulnerabilidades son las que el README del proyecto lista en «List of Vulnerabilities».
+# La operación de cada una sale del código de la imagen (api_views/ y models/): ahí se ve dónde está
+# el defecto y qué lo corrige en el modo seguro (`vulnerable=0`). Tres de ellas siguen presentes en
+# ese modo —el propio README avisa de que «some functionalities will still be vulnerable»—: el
+# endpoint de depuración, el límite de peticiones y la clave del JWT.
+#
+# Los CWE son los de la clase de debilidad (CWE-89 para inyección SQL, etc.), elegidos antes de
+# mirar el reporte de ninguna herramienta, y no se ajustan después. Una alerta cuenta solo si cae
+# sobre la operación y tiene uno de estos CWE.
+objetivo: vampi
+version: "erev0s/vampi@sha256:d3d562f8fc1660767228018cc9f48a26782321a3f142f319b13592061284bd71"
+fuente: https://github.com/erev0s/VAmPI
+vulnerabilidades:
+  - id: inyeccion-sql
+    nombre: Inyección SQL
+    categoria: API8:2023
+    operaciones: ["GET /users/v1/{username}"]
+    cwe: [89]
+  - id: cambio-de-clave-ajena
+    nombre: Cambio de contraseña de otro usuario
+    categoria: API1:2023
+    operaciones: ["PUT /users/v1/{username}/password"]
+    cwe: [284, 285, 639, 862, 863]
+  - id: bola-libros
+    nombre: Acceso al secreto de un libro ajeno (BOLA)
+    categoria: API1:2023
+    operaciones: ["GET /books/v1/{book_title}"]
+    cwe: [284, 285, 639, 862, 863]
+  - id: asignacion-masiva
+    nombre: Asignación masiva (admin en el registro)
+    categoria: API3:2023
+    operaciones: ["POST /users/v1/register"]
+    cwe: [915]
+  - id: exposicion-excesiva
+    nombre: Exposición excesiva de datos en el endpoint de depuración
+    categoria: API3:2023
+    operaciones: ["GET /users/v1/_debug"]
+    cwe: [200, 213, 359, 497, 532]
+    persiste_en_modo_seguro: true
+  - id: enumeracion
+    nombre: Enumeración de usuarios y contraseñas
+    categoria: API2:2023
+    operaciones: ["POST /users/v1/login"]
+    cwe: [200, 203, 204]
+  - id: regexdos
+    nombre: Denegación de servicio por expresión regular (ReDoS)
+    categoria: API4:2023
+    operaciones: ["PUT /users/v1/{username}/email"]
+    cwe: [185, 400, 730, 1333]
+  - id: sin-limite-de-peticiones
+    nombre: Sin límite de peticiones
+    categoria: API4:2023
+    operaciones: ["POST /users/v1/login"]
+    cwe: [307, 400, 770, 799]
+    persiste_en_modo_seguro: true
+  - id: jwt-clave-debil
+    nombre: JWT firmado con una clave débil
+    categoria: API2:2023
+    operaciones: ["POST /users/v1/login"]
+    cwe: [321, 326, 347, 798]
+    persiste_en_modo_seguro: true

@@ -87,6 +87,9 @@ con aprobación explícita, porque es relajar un control.
   hacer. Las pruebas de autorización por rol quedan fuera de esta fase.
 - El escaneo activo de ZAP está acotado a 4 minutos por servicio (`scanner.maxScanDurationInMins`)
   para que las seis cosas quepan en el job de CI. Un escaneo sin límite puede encontrar más.
+- ZAP inyecta también en los parámetros de la ruta (`/{id}`), con `scanner.injectable=51`. Con su
+  valor por defecto (35) no lo hacía, y así no habría visto la inyección SQL de VAmPI: lo mostró la
+  [calibración](calibracion-dast.md) (#115).
 - Los tiempos son de un portátil con Windows; en CI serán otros. Con 3 ZAP a la vez este equipo se
   quedó sin memoria (cada ZAP reserva el 25 % de la memoria visible), por eso el uso local es
   `--paralelo 2`. El workflow usa `--paralelo 3`: el runner de un repositorio público tiene 16 GB.

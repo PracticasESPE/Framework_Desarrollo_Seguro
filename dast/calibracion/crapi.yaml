@@ -1,0 +1,95 @@
+# Verdad de la calibración del DAST con crAPI (https://github.com/OWASP/crAPI, versión v1.1.6).
+#
+# Son los retos 1 a 15 de docs/challenges.md. Las operaciones salen de docs/challengeSolutions.md
+# y del contrato openapi-spec/crapi-openapi-spec.json (el reto 14 es la única operación del
+# contrato sin seguridad entre las que piden autenticación). Los retos 3, 5, 6, 7, 10, 11, 12 y 13
+# no traen solución detallada en el documento: su operación es la que el contrato y los nombres de
+# los retos dejan más clara, y se anota donde es una deducción.
+#
+# Quedan fuera los retos 16 a 18 (el chatbot necesita una clave de un LLM, que la calibración no
+# usa) y los dos retos secretos, que el proyecto no documenta.
+#
+# Los CWE son los de la clase de debilidad, elegidos antes de mirar el reporte de ninguna
+# herramienta, y no se ajustan después. crAPI no tiene modo seguro: no se miden falsos positivos.
+objetivo: crapi
+version: "OWASP/crAPI v1.1.6"
+fuente: https://github.com/OWASP/crAPI/blob/v1.1.6/docs/challenges.md
+vulnerabilidades:
+  - id: reto-01-bola-vehiculo
+    nombre: "Reto 1: ubicación del vehículo de otro usuario (BOLA)"
+    categoria: API1:2023
+    operaciones: ["GET /identity/api/v2/vehicle/{vehicleId}/location"]
+    cwe: [284, 285, 639, 862, 863]
+  - id: reto-02-bola-informe
+    nombre: "Reto 2: informe del mecánico de otro usuario (BOLA)"
+    categoria: API1:2023
+    operaciones: ["GET /workshop/api/mechanic/mechanic_report"]
+    cwe: [284, 285, 639, 862, 863]
+  - id: reto-03-otp-sin-limite
+    nombre: "Reto 3: restablecer la contraseña de otro usuario (OTP sin límite)"
+    categoria: API2:2023
+    # Deducción: el reto manda a buscar «endpoints REST parecidos»; la v2 limita los intentos y la
+    # v3 no.
+    operaciones: ["POST /identity/api/auth/v3/check-otp"]
+    cwe: [287, 307, 640, 770, 799]
+  - id: reto-04-exposicion-foro
+    nombre: "Reto 4: datos sensibles de otros usuarios en el foro"
+    categoria: API3:2023
+    operaciones: ["GET /community/api/v2/community/posts/recent"]
+    cwe: [200, 201, 213, 359]
+  - id: reto-05-exposicion-video
+    nombre: "Reto 5: propiedad interna del vídeo expuesta"
+    categoria: API3:2023
+    # Deducción: el único endpoint que devuelve el vídeo.
+    operaciones: ["GET /identity/api/v2/user/videos/{video_id}"]
+    cwe: [200, 201, 213, 359]
+  - id: reto-06-dos-capa-7
+    nombre: "Reto 6: denegación de servicio con «contactar al mecánico»"
+    categoria: API4:2023
+    operaciones: ["POST /workshop/api/merchant/contact_mechanic"]
+    cwe: [400, 770, 799]
+  - id: reto-07-bfla-video
+    nombre: "Reto 7: borrar el vídeo de otro usuario (BFLA)"
+    categoria: API5:2023
+    operaciones: ["DELETE /identity/api/v2/admin/videos/{video_id}"]
+    cwe: [269, 285, 862, 863]
+  - id: reto-08-pedido-gratis
+    nombre: "Reto 8: pedido gratis con una cantidad negativa"
+    categoria: API3:2023
+    operaciones: ["POST /workshop/api/shop/orders"]
+    cwe: [20, 915, 1284]
+  - id: reto-09-saldo
+    nombre: "Reto 9: aumentar el saldo en 1000 o más"
+    categoria: API3:2023
+    operaciones: ["POST /workshop/api/shop/orders"]
+    cwe: [20, 915, 1284]
+  - id: reto-10-video-interno
+    nombre: "Reto 10: modificar propiedades internas del vídeo"
+    categoria: API3:2023
+    operaciones: ["PUT /identity/api/v2/user/videos/{video_id}"]
+    cwe: [915]
+  - id: reto-11-ssrf
+    nombre: "Reto 11: SSRF desde «contactar al mecánico»"
+    categoria: API7:2023
+    operaciones: ["POST /workshop/api/merchant/contact_mechanic"]
+    cwe: [918]
+  - id: reto-12-nosql
+    nombre: "Reto 12: inyección NoSQL en los cupones"
+    categoria: API8:2023
+    operaciones: ["POST /community/api/v2/coupon/validate-coupon"]
+    cwe: [74, 943]
+  - id: reto-13-sql
+    nombre: "Reto 13: inyección SQL al canjear un cupón"
+    categoria: API8:2023
+    operaciones: ["POST /workshop/api/shop/apply_coupon"]
+    cwe: [89]
+  - id: reto-14-sin-autenticar
+    nombre: "Reto 14: endpoint sin autenticación"
+    categoria: API2:2023
+    operaciones: ["GET /workshop/api/shop/return_qr_code"]
+    cwe: [287, 306, 862]
+  - id: reto-15-jwt
+    nombre: "Reto 15: falsificar un JWT válido"
+    categoria: API2:2023
+    operaciones: ["GET /identity/api/v2/user/dashboard"]
+    cwe: [287, 321, 347, 345]

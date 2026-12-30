@@ -25,6 +25,9 @@ from orchestrator.integration.dast import (
     IMAGEN_NUCLEI,
     IMAGEN_ZAP,
     PLANTILLAS_NUCLEI,
+    VECTOR_RUTA_DE_LA_URL,
+    VECTORES_INYECTABLES,
+    VECTORES_POR_DEFECTO_DE_ZAP,
     Opciones,
     probar_dast,
 )
@@ -311,6 +314,18 @@ def test_zap_usa_la_politica_completa_y_acota_el_escaneo_activo(sistema):
     # veces no llega a abrir su API) y deja de ser el mismo ZAP que fijó el digest.
     assert "-silent" in orden[orden.index("-z") + 1].split()
     assert (opciones.salida / "citas" / "zap-reglas.conf").is_file()
+
+
+def test_zap_prueba_tambien_los_parametros_de_la_ruta(sistema):
+    """Con los vectores por defecto (35) ZAP no inyecta en `/{id}`: la calibración con VAmPI no
+    encontró su inyección SQL, que está en un parámetro de la ruta, hasta sumar el 16."""
+    docker = Simulado()
+
+    probar_dast(sistema, _opciones(sistema), docker)
+
+    orden = docker.corridas(IMAGEN_ZAP)[0]
+    assert "scanner.injectable=51" in orden[orden.index("-z") + 1]
+    assert VECTORES_INYECTABLES == VECTORES_POR_DEFECTO_DE_ZAP + VECTOR_RUTA_DE_LA_URL
 
 
 def test_zap_renueva_el_token_con_un_hook_porque_el_escaneo_dura_mas_que_el_token(sistema):

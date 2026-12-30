@@ -446,18 +446,19 @@ def test_un_archivo_que_no_es_yaml_o_sin_la_clave_se_rechaza(tmp_path):
             cargar_excepciones(archivo, HOY)
 
 
-def test_el_archivo_del_proyecto_es_valido_y_cubre_las_alertas_de_citas():
+def test_el_archivo_del_proyecto_es_valido_y_cubre_las_alertas_de_citas_y_gestion():
     excepciones = cargar_excepciones(RAIZ / "dast" / "excepciones.yaml", HOY)
 
-    huellas = {e.huella.split(":")[-1] for e in excepciones.entradas}
+    por_servicio = {(e.servicio, e.huella.split(":")[-1]) for e in excepciones.entradas}
 
-    assert huellas == {
-        "cf20234d1d560ce800b550ac760cacee",
-        "71e35ed66e0a637f188ef9ad109a43f5",
-        "6378765f3cba7beb8e87a8f8ab24800c",
-        "e2768e504536eaa292e5e4538e8e207f",
+    assert por_servicio == {
+        ("citas", "cf20234d1d560ce800b550ac760cacee"),
+        ("citas", "71e35ed66e0a637f188ef9ad109a43f5"),
+        ("citas", "6378765f3cba7beb8e87a8f8ab24800c"),
+        ("citas", "e2768e504536eaa292e5e4538e8e207f"),
+        # Con el vector de la ruta de la URL (#115) ZAP también lo da en gestion.
+        ("gestion", "3e1c3c2eb3e54ed433e4471a6dee3f77"),
     }
-    assert {e.servicio for e in excepciones.entradas} == {"citas"}
 
 
 # --- El comando -------------------------------------------------------------------------------
