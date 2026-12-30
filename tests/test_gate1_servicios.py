@@ -26,6 +26,7 @@ from orchestrator.gates.servicios import (
     decidir_servicios,
     resumen_markdown,
 )
+from orchestrator.integration.imagenes import BASE_DE_TRIVY
 
 RAIZ = Path(__file__).resolve().parents[1]
 runner = CliRunner()
@@ -256,7 +257,9 @@ def test_la_base_de_trivy_se_baja_antes_de_analizar_y_la_descarga_se_avisa():
     assert script.index("--download-db-only") < script.index('echo "=== $svc 1/7')
     assert '"$orden" --timeout "$TIEMPO_TRIVY"' in script
     # El origen rápido de la base, el mismo en la descarga previa y en los análisis.
-    assert "DB_TRIVY=${DB_TRIVY:-public.ecr.aws/" in script
+    # Con más de un origen, el límite de descargas de uno no tumba el gate.
+    assert BASE_DE_TRIVY.startswith("public.ecr.aws/") and BASE_DE_TRIVY.count(",") == 2
+    assert f"DB_TRIVY=${{DB_TRIVY:-{BASE_DE_TRIVY}}}" in script
     assert script.count('TRIVY_DB_REPOSITORY="$DB_TRIVY"') == 2
     # La descarga de la primera vez se ve en el log del dashboard.
     for aviso in ("Descargando $img", "Descargando la base de datos", "Instalando el ESLint"):

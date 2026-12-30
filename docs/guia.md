@@ -215,7 +215,7 @@ npm ci --ignore-scripts --no-audit --no-fund --prefix spectral
 
 - Las cuatro imágenes suman unos **1,9 GB** (Semgrep es la mayor, 1,5 GB). Se descargan una sola vez.
 - Los dos últimos comandos bajan la **base de vulnerabilidades de Trivy** (140 MB; ocupa unos 1,8 GB descomprimida) a `.trivy-cache`, y el **ESLint del framework** a `eslint\node_modules`.
-- La base de Trivy se baja de `public.ecr.aws` y no del origen por defecto (`mirror.gcr.io`): en la misma red, el primero bajó más de 160 MB en un minuto y el segundo unos 5 MB. La base caduca a las 24 horas: el Gate 1 la vuelve a bajar solo, del mismo origen. Si tu red bloquea `public.ecr.aws`, define la variable de entorno `DB_TRIVY` (por ejemplo `mirror.gcr.io/aquasec/trivy-db:2`) antes de levantar la API.
+- La base de Trivy se baja de `public.ecr.aws` y no del origen por defecto (`mirror.gcr.io`): en la misma red, el primero bajó más de 160 MB en un minuto y el segundo unos 5 MB. La base caduca a las 24 horas: el Gate 1 la vuelve a bajar solo, del mismo origen. Si `public.ecr.aws` rechaza la descarga por exceso de peticiones, Trivy sigue solo con `ghcr.io` y `mirror.gcr.io`. Si tu red lo bloquea, define la variable de entorno `DB_TRIVY` (por ejemplo `mirror.gcr.io/aquasec/trivy-db:2`) antes de levantar la API.
 - El último comando instala **Spectral**, que usa la fase 8. Sin él, la fase 8 no ofrece su botón y dice que faltan herramientas.
 - Si te saltas este paso, el Gate 1 hace lo mismo por su cuenta y lo dice en el registro («Descargando… primera vez en esta máquina»), pero tarda lo que tarde tu conexión.
 

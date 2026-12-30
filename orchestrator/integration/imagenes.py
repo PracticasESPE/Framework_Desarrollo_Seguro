@@ -43,8 +43,15 @@ IMAGEN_SYFT = (
 RAIZ = Path(__file__).resolve().parents[2]
 EXCEPCIONES_POR_DEFECTO = RAIZ / ".trivyignore.yaml"
 # De dónde baja Trivy su base de datos: public.ecr.aws fue unas 30 veces más rápido que el origen
-# por defecto (medido en scripts/gate1-servicios.sh). Se cambia con la variable DB_TRIVY.
-BASE_DE_TRIVY = "public.ecr.aws/aquasecurity/trivy-db:2"
+# por defecto (medido en scripts/gate1-servicios.sh), pero limita las descargas: si responde
+# TOOMANYREQUESTS, Trivy pasa al siguiente de la lista. Se cambia con la variable DB_TRIVY.
+BASE_DE_TRIVY = ",".join(
+    (
+        "public.ecr.aws/aquasecurity/trivy-db:2",
+        "ghcr.io/aquasecurity/trivy-db:2",
+        "mirror.gcr.io/aquasec/trivy-db:2",
+    )
+)
 ESPERA_S = 30 * 60
 # Como en scripts/gate1-servicios.sh: bajar la base (unos 2 GB descomprimida) cuenta dentro del
 # límite de Trivy y con los 10 minutos por defecto la primera ejecución se cortaba.

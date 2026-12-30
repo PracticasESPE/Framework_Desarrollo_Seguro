@@ -120,9 +120,11 @@ ejecutar() {
 # después sarif_servicio.py.
 TIEMPO_TRIVY=30m  # incluye bajar la base de datos de vulnerabilidades (140 MB), no solo analizar
 # De dónde baja Trivy su base de datos. El origen por defecto (mirror.gcr.io) llegó a ir a unos
-# 40 KB/s; public.ecr.aws, medido en la misma red, fue unas 30 veces más rápido. Se puede cambiar
-# con la variable de entorno DB_TRIVY (p. ej. mirror.gcr.io/aquasec/trivy-db:2).
-DB_TRIVY=${DB_TRIVY:-public.ecr.aws/aquasecurity/trivy-db:2}
+# 40 KB/s; public.ecr.aws, medido en la misma red, fue unas 30 veces más rápido, pero limita las
+# descargas (TOOMANYREQUESTS) y tumbaba el CI. Con la lista, Trivy pasa solo al siguiente origen.
+# Se puede cambiar con la variable de entorno DB_TRIVY: un origen o varios separados por comas.
+# Misma lista que BASE_DE_TRIVY en orchestrator/integration/imagenes.py.
+DB_TRIVY=${DB_TRIVY:-public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2}
 trivy_servicio() {
   local orden=$1
   shift
