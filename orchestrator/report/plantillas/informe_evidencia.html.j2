@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+{% macro dato(valor, sufijo="") %}{% if valor is none %}<span class="muted">sin datos</span>{% else %}{{ valor }}{{ sufijo }}{% endif %}{% endmacro %}
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Informe de evidencia: {{ informe.documento }}</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; color: #1d1d1f; }
+  h1 { font-size: 1.5rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.15rem; margin-top: 2rem; border-bottom: 1px solid #ddd; padding-bottom: .25rem; }
+  table { border-collapse: collapse; width: 100%; margin-top: .5rem; }
+  th, td { border: 1px solid #ddd; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f4f4f6; }
+  .muted { color: #6e6e73; }
+  .ok { color: #137333; font-weight: 600; }
+  .alerta { color: #b3261e; font-weight: 600; }
+  code { background: #f4f4f6; padding: 0 .2rem; border-radius: 3px; }
+  .aviso { border-left: 4px solid #b06000; background: #fef7e0; padding: .5rem .75rem; }
+  .matriz { font-size: .8rem; }
+  .matriz code { font-size: .75rem; overflow-wrap: anywhere; }
+  .parcial { color: #8a4b00; font-weight: 600; }
+  tr { break-inside: avoid; }
+  tr:first-child { break-after: avoid; }
+  thead { display: table-header-group; }
+  @page { size: A4 landscape; margin: 14mm;
+          @bottom-right { content: counter(page) " de " counter(pages); font-size: 8pt; } }
+  @media print { body { margin: 0; font-size: 9pt; } h2 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<h1>Informe de evidencia</h1>
+<p class="muted">Documento de requisitos: <code>{{ informe.documento }}</code> · Generado el {{ fecha }}</p>
+
+{% for aviso in informe.avisos %}
+<p class="aviso">{{ aviso }}</p>
+{% endfor %}
+
+<h2>Resumen</h2>
+<table>
+  <tr><th>Servicios</th><td>{{ informe.servicios | length }}</td></tr>
+  <tr><th>Entidades con lógica</th><td>{{ informe.entidades_con_logica }} de {{ informe.total_entidades }}</td></tr>
+  <tr><th>Hallazgos del Gate 1</th><td>{{ informe.total_hallazgos }}</td></tr>
+  <tr><th>Compilado con tsc</th><td>{% if informe.compilado %}<span class="ok">sí</span>{% else %}<span class="alerta">no</span>{% endif %}</td></tr>
+</table>
+
+<h2>Servicios</h2>
+<table>
+  <tr>
+    <th>Servicio</th><th>Puerto</th><th>Entidades con lógica</th>
+    <th>Hallazgos del Gate 1</th><th>Por herramienta</th>
+  </tr>
+  {% for s in informe.servicios %}
+  <tr>
+    <td><code>{{ s.nombre }}</code></td>
+    <td>{{ s.puerto if s.puerto is not none else "—" }}</td>
+    <td>{{ s.entidades | selectattr("tiene_logica") | list | length }} de {{ s.entidades | length }}</td>
+    <td>
+      {% if not s.sarif_disponible %}
+        <span class="alerta">sin datos (no hay SARIF)</span>
+      {% elif s.total_hallazgos == 0 %}
+        <span class="ok">sin hallazgos</span>
+      {% else %}
+        {% for severidad, n in s.hallazgos_por_severidad.items() if n %}{{ severidad }}: {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}
+      {% endif %}
+    </td>
+    <td>
+      {% if s.sarif_disponible %}
+        {% for herramienta, n in s.hallazgos_por_herramienta.items() %}{{ herramienta }}: {{ n }}{% if not loop.last %}<br>{% endif %}{% else %}<span class="ok">ninguna herramienta con hallazgos</span>{% endfor %}
+      {% else %}
+        <span class="muted">—</span>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+
+{% set pendientes = informe.servicios | selectattr("entidades_sin_logica") | list %}
+<h2>Entidades sin lógica</h2>
+{% if pendientes %}
+<table>
+  <tr><th>Servicio</th><th>Entidades</th></tr>
+  {% for s in pendientes %}
+  <tr><td><code>{{ s.nombre }}</code></td><td>{{ s.entidades_sin_logica | join(", ") }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="ok">Todas las entidades tienen lógica de negocio.</p>
+{% endif %}
+{% if informe.metricas %}
+{% set m = informe.metricas %}
+<h2>Veredicto de los Security Gates</h2>
+{% if m.seguridad.gates %}
+<table>
+  <thead><tr><th>Gate</th><th>Veredicto</th><th>Hallazgos por severidad</th><th>Exceptuados</th><th>Justificación</th></tr></thead>
+  {% for g in m.seguridad.gates %}
+  <tr>
+    <td>Gate {{ g.gate }}</td>
+    <td>{% if g.aprobado %}<span class="ok">aprobado</span>{% else %}<span class="alerta">rechazado</span>{% endif %}</td>
+    <td>{% if g.hallazgos is none %}<span class="muted">sin datos</span>{% else %}{% for severidad, n in g.hallazgos.items() if n %}{{ severidad }}: {{ n }}{% if not loop.last %} · {% endif %}{% else %}ninguno{% endfor %}{% endif %}</td>
+    <td>{{ g.exceptuados }}</td>
+    <td>{{ g.justificacion }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="alerta">Sin datos: ningún gate dejó su decisión.</p>
+{% endif %}
+
+<h2>Métricas</h2>
+<table>
+  <thead><tr><th>Dimensión</th><th>Métrica</th><th>Valor</th></tr></thead>
+  <tr><td rowspan="3">Seguridad</td><td>Altos y críticos en el Gate 1</td><td>{{ dato(m.seguridad.iniciales) }}</td></tr>
+  <tr><td>Riesgo residual (Gate 3 más exceptuados)</td><td>{{ dato(m.seguridad.riesgo_residual) }}</td></tr>
+  <tr><td>Reducción</td><td>{% if m.seguridad.iniciales == 0 %}no aplica: no había altos ni críticos{% else %}{{ dato(m.seguridad.reduccion_pct, " %") }}{% endif %}</td></tr>
+  <tr><td rowspan="6">Calidad</td><td>Servicios que compilan</td><td>{{ dato(m.calidad.servicios_que_compilan) }} de {{ m.calidad.servicios }}</td></tr>
+  <tr><td>Lógica aceptada al primer intento</td><td>{{ dato(m.calidad.logica_al_primer_intento_pct, " %") }}</td></tr>
+  <tr><td>Pruebas e2e y de contrato (fallidas)</td><td>{{ dato(m.calidad.pruebas) }} ({{ dato(m.calidad.pruebas_fallidas) }})</td></tr>
+  <tr><td>Cobertura de código</td><td>{{ dato(m.calidad.cobertura_de_codigo_pct, " %") }}</td></tr>
+  <tr><td>Requisitos implementados</td><td>{{ dato(m.calidad.requisitos_implementados_pct, " %") }}</td></tr>
+  <tr><td>Requisitos implementados o parciales</td><td>{{ dato(m.calidad.requisitos_con_avance_pct, " %") }}</td></tr>
+  <tr><td rowspan="3">Arquitectura</td><td>Requisitos trazados</td><td>{{ dato(m.arquitectura.requisitos_trazados_pct, " %") }}</td></tr>
+  <tr><td>Reglas de arquitectura cumplidas</td><td>{{ dato(m.arquitectura.reglas_cumplidas) }} de {{ dato(m.arquitectura.reglas) }}</td></tr>
+  <tr><td>Dependencias por servicio (acoplamiento)</td><td>{{ dato(m.arquitectura.dependencias_por_servicio) }}</td></tr>
+  <tr><td rowspan="3">Eficiencia</td><td>Iteraciones de refinamiento</td><td>{{ dato(m.eficiencia.iteraciones_refinamiento) }}</td></tr>
+  <tr><td>Tokens del LLM en la fase 3</td><td>{{ dato(m.eficiencia.tokens) }}</td></tr>
+  <tr><td>Duración</td><td>{% for fase, tiempo in m.eficiencia.duracion.items() %}{{ fase }}: {{ tiempo }}{% if not loop.last %} · {% endif %}{% else %}<span class="muted">sin datos</span>{% endfor %}</td></tr>
+  <tr><td>Efectividad</td><td>Controles ASVS exigidos que están en servicios con pruebas en verde</td><td>{{ dato(m.efectividad.controles_en_servicios_probados) }} de {{ dato(m.efectividad.controles_exigidos) }}</td></tr>
+</table>
+{% endif %}
+
+{% if informe.decisiones %}
+<h2>Decisiones de arquitectura</h2>
+<table>
+  <thead><tr><th>Decisión</th><th>Título</th><th>Estado</th><th>Regla o patrón que la justifica</th></tr></thead>
+  {% for d in informe.decisiones %}
+  <tr>
+    <td><code>{{ d.id }}</code></td><td>{{ d.titulo }}</td><td>{{ d.estado }}</td>
+    <td>{% if d.patron %}<code>{{ d.patron }}</code>{% else %}{% for r in d.reglas %}<code>{{ r.regla }}</code>{% if not r.cumple %} (no cumple){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h2>Matriz de trazabilidad</h2>
+{% if informe.matriz %}
+<p class="muted">Ejecución <code>{{ informe.matriz.ejecucion_id }}</code>. Las pruebas verifican el servicio completo, no un requisito concreto.</p>
+<table>
+  <thead><tr><th>Cobertura</th><th>Requisitos</th><th>Qué significa</th></tr></thead>
+  {% for estado, n in informe.matriz.por_cobertura.items() %}
+  <tr><td>{{ estado }}</td><td>{{ n }}</td><td>{{ informe.matriz.explicacion[estado] }}</td></tr>
+  {% endfor %}
+</table>
+<table class="matriz">
+  <thead><tr><th>Requisito</th><th>Decisión</th><th>Servicio</th><th>Archivos</th><th>Pruebas</th><th>Controles</th><th>Cobertura</th></tr></thead>
+  {% for f in informe.matriz.filas %}
+  <tr>
+    <td><strong>{{ f.id }}</strong> {{ f.texto | truncate(110) }}</td>
+    <td>{{ f.decisiones | join(", ") or "—" }}</td>
+    <td>{{ f.servicios | join(", ") or "—" }}</td>
+    <td>{% for a in f.archivos %}<code>{{ a }}</code>{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</td>
+    <td>{% for p in f.pruebas %}{{ p.id }}: {{ p.total - p.fallidas }}/{{ p.total }}{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</td>
+    <td>{{ f.controles | join(", ") or "—" }}</td>
+    <td class="{{ {'implementado': 'ok', 'parcial': 'parcial', 'pendiente': 'alerta', 'sin asignar': 'alerta'}.get(f.cobertura.value, 'muted') }}">{{ f.cobertura.value }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="alerta">Sin datos: el informe se generó sin una ejecución de Neo4j.</p>
+{% endif %}
+
+{% if informe.matriz %}
+<h2>Historial de refinamiento</h2>
+{% if informe.iteraciones %}
+<table>
+  <thead><tr><th>Iteración</th><th>Estado</th><th>Hallazgos</th><th>Con control</th><th>Parches</th><th>Motivo</th></tr></thead>
+  {% for i in informe.iteraciones %}
+  <tr><td>{{ i.numero }}</td><td>{{ i.estado }}</td><td>{{ i.identificados }}</td><td>{{ i.seleccionados }}</td><td>{{ i.parches }}</td><td>{{ i.motivo or "—" }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">Esta ejecución no tiene iteraciones de refinamiento.</p>
+{% endif %}
+{% endif %}
+</body>
+</html>

@@ -906,6 +906,37 @@ jobs:
             --jq '.jobs[] | select(.runner_name == env.RUNNER_NAME)' \
             | uv run python -m orchestrator.tiempos_ci | tee salida/integracion/tiempos.md >> "$GITHUB_STEP_SUMMARY"
 
+      # Informe de evidencia: la matriz de trazabilidad sale de Neo4j. La base se levanta aquí y no
+      # como servicio del job para no quitarle memoria a los tres ZAP de la fase 11. Corre aunque
+      # un gate haya rechazado: ese veredicto también es evidencia.
+      - name: Informe de evidencia (matriz, métricas y PDF)
+        if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
+        env:
+          NEO4J_URI: bolt://localhost:7687
+          NEO4J_PASSWORD: ci-${{ github.run_id }}
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core
+          docker run -d --rm --name neo4j-informe -p 127.0.0.1:7687:7687 \
+            -e "NEO4J_AUTH=neo4j/$NEO4J_PASSWORD" neo4j:5.26-community
+          for _ in $(seq 30); do
+            docker exec neo4j-informe cypher-shell -u neo4j -p "$NEO4J_PASSWORD" 'RETURN 1' \
+              > /dev/null 2>&1 && break
+            sleep 3
+          done
+          uv run framework grafo esquema
+          uv run framework informe registrar salida/sistema \
+            --requisitos "$EJEMPLO/requisitos-docx.modelo_requisitos.json" \
+            --intentos "$EJEMPLO/requisitos-docx.intentos.json" | tee registro-informe.txt
+          uv run framework informe generar salida/sistema/sistema.json \
+            --sarif salida/security/sarif/servicios --evidencias salida \
+            --intentos "$EJEMPLO/requisitos-docx.intentos.json" \
+            --ejecucion "$(sed -n 's/^Ejecución: //p' registro-informe.txt)" --pdf \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          docker stop neo4j-informe
+
       - name: Estado y registros si algo falló
         if: ${{ failure() && hashFiles('salida/sistema/docker-compose.yml') != '' }}
         working-directory: salida/sistema
@@ -960,6 +991,7 @@ jobs:
             salida/integracion/
             salida/imagenes/
             salida/dast/
+            salida/informe/
             salida/sbom/sistema/
             salida/sistema/docker-compose.yml
             salida/sistema/gate1.json

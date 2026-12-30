@@ -1,7 +1,7 @@
 """Interfaz de línea de comandos del framework."""
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -3075,6 +3075,270 @@ def respaldo_verificar(
     if problemas:
         raise typer.Exit(1)
     typer.echo("Verificado: cada archivo coincide con su SHA-256.")
+
+
+pruebas_app = typer.Typer(help="Fase 9: pruebas automatizadas del sistema.", no_args_is_help=True)
+app.add_typer(pruebas_app, name="pruebas")
+
+
+@pruebas_app.command("sistema")
+def pruebas_sistema(
+    carpeta: Annotated[
+        Path,
+        typer.Argument(help="Carpeta de los servicios de la fase 3 (la que tiene sistema.json)."),
+    ],
+    cobertura: Annotated[
+        bool, typer.Option("--cobertura/--sin-cobertura", help="Ejecutar Jest con cobertura.")
+    ] = False,
+) -> None:
+    """Ejecuta las pruebas Jest de cada servicio completo y muestra el resultado por servicio."""
+    from orchestrator.generation.logica import ErrorLogica, _ejecutar
+    from orchestrator.integration.compose import ErrorIntegracion, leer_servicios
+
+    try:
+        servicios = leer_servicios(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    comando = ["npx", "jest", "--ci"]
+    if cobertura:
+        comando.append("--coverage")
+
+    fallidos: list[str] = []
+    for servicio in servicios:
+        ruta = carpeta / servicio.carpeta
+        typer.echo(f"{servicio.servicio}: {' '.join(comando)} en {ruta.as_posix()}")
+        try:
+            proceso = _ejecutar(comando, ruta, 900)
+        except ErrorLogica as error:
+            typer.echo(f"  Error: {error}", err=True)
+            fallidos.append(servicio.servicio)
+            continue
+        salida = (proceso.stdout + proceso.stderr).strip().splitlines()
+        for linea in salida[-12:]:
+            typer.echo(f"  {linea}")
+        if proceso.returncode != 0:
+            fallidos.append(servicio.servicio)
+            typer.echo(f"  {servicio.servicio}: FALLO (código {proceso.returncode})")
+        else:
+            typer.echo(f"  {servicio.servicio}: PASS")
+
+    pasan = len(servicios) - len(fallidos)
+    typer.echo(f"Pruebas del sistema: {pasan}/{len(servicios)} servicios pasan")
+    if fallidos:
+        typer.echo(f"Servicios con fallos: {', '.join(fallidos)}", err=True)
+        raise typer.Exit(1)
+
+
+@refinamiento_app.command("iterar")
+def refinamiento_iterar(
+    servicio: Annotated[
+        Path,
+        typer.Argument(help="Carpeta del servicio generado (la que tiene package.json)."),
+    ],
+    ejecucion: Annotated[
+        str, typer.Option("--ejecucion", help="Identificador de la ejecución en Neo4j.")
+    ],
+    maximo: Annotated[
+        int | None,
+        typer.Option("--max", help="Máximo de iteraciones (por defecto, la configuración)."),
+    ] = None,
+) -> None:
+    """Refina el servicio con los hallazgos de su Gate 1; cada parche se aplica solo si pasa
+    las salvaguardas (tsc, Jest, regresiones y endpoints)."""
+    from orchestrator.gates.sarif import leer_carpeta_sarif
+    from orchestrator.knowledge.base_conocimiento import cargar_base_conocimiento
+    from orchestrator.knowledge.grafo import conectar
+    from orchestrator.llm.fabrica import crear_proveedor
+    from orchestrator.refinement.aplicar import (
+        SARIF_SERVICIOS,
+        RegistroAplicacion,
+        refinar_servicio,
+    )
+
+    nombre = servicio.resolve().name
+    carpeta_sarif = SARIF_SERVICIOS / nombre
+    if not carpeta_sarif.is_dir():
+        typer.echo(
+            f"Error: no hay hallazgos del Gate 1 para {nombre}. Corre antes la fase 4 "
+            "(scripts/gate1-servicios.sh).",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+    hallazgos = leer_carpeta_sarif(carpeta_sarif)
+    registro = RegistroAplicacion()
+    typer.echo(f"{nombre}: {len(hallazgos)} hallazgo(s) del Gate 1 al empezar")
+    resultado = refinar_servicio(
+        carpeta=servicio.resolve(),
+        nombre=nombre,
+        ejecucion_id=ejecucion,
+        hallazgos=hallazgos,
+        base=cargar_base_conocimiento(),
+        proveedor=crear_proveedor(),
+        abrir_sesion=lambda: conectar().session(),
+        max_iteraciones=maximo,
+        estado=registro,
+    )
+
+    for aplicacion in registro.aplicaciones:
+        estado = "APLICADO" if aplicacion.veredicto.aceptado else "RECHAZADO"
+        typer.echo(
+            f"  iteración {aplicacion.numero} · {aplicacion.parche.archivo}: {estado}"
+            f" ({aplicacion.veredicto.motivo})"
+        )
+    typer.echo(f"Resultado: {'aprobado' if resultado.aprobado else 'no aprobado'}")
+    typer.echo(f"Motivo: {resultado.motivo}")
+
+
+informe_app = typer.Typer(help="Informe de evidencia del sistema generado.", no_args_is_help=True)
+app.add_typer(informe_app, name="informe")
+
+
+def _leer_modelo(modelo: Any, ruta: Path) -> Any:
+    from pydantic import ValidationError
+
+    try:
+        return modelo.model_validate_json(ruta.read_bytes())
+    except (OSError, ValidationError) as error:
+        typer.echo(f"Error: no se pudo leer {ruta}: {error}", err=True)
+        raise typer.Exit(1) from error
+
+
+@informe_app.command("registrar")
+def informe_registrar(
+    sistema: Annotated[Path, typer.Argument(help="Carpeta del sistema generado (fase 3).")],
+    requisitos: Annotated[Path, typer.Option("--requisitos", help="modelo_requisitos.json.")],
+    intentos: Annotated[
+        Path, typer.Option("--intentos", help="intentos.json de «arquitectura proponer».")
+    ],
+    ejecucion: Annotated[
+        str | None, typer.Option("--ejecucion", help="Por defecto se crea una nueva.")
+    ] = None,
+) -> None:
+    """Registra en Neo4j la cadena completa: requisitos, decisiones, archivos y pruebas."""
+    from orchestrator.architecture import ResultadoCiclo
+    from orchestrator.generation import ErrorParametros
+    from orchestrator.generation.trazabilidad import ErrorTrazabilidad
+    from orchestrator.ingest import ModeloRequisitos
+    from orchestrator.knowledge import ErrorGrafo, conectar
+    from orchestrator.report.cadena import DocumentosDistintos, registrar_cadena
+    from orchestrator.report.evidencia import ErrorEvidencia
+
+    modelo = _leer_modelo(ModeloRequisitos, requisitos)
+    ciclo = _leer_modelo(ResultadoCiclo, intentos)
+    config = obtener_configuracion()
+    try:
+        driver = conectar(config)
+        try:
+            cadena = registrar_cadena(
+                driver, sistema, modelo, ciclo, ejecucion, config.neo4j_database
+            )
+        finally:
+            driver.close()
+    except (
+        ErrorGrafo,
+        ErrorEvidencia,
+        ErrorTrazabilidad,
+        ErrorParametros,
+        DocumentosDistintos,
+    ) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    ejecucion_id, traza, resumen = cadena.ejecucion_id, cadena.trazabilidad, cadena.evidencia
+    _guardar_ejecucion_del_pipeline(config.directorio_salida, ejecucion_id)
+    typer.echo(f"Ejecución: {ejecucion_id}")
+    typer.echo(
+        f"Requisitos: {len(modelo.requisitos)} · servicios: {traza.servicios} · "
+        f"archivos: {traza.archivos}"
+    )
+    typer.echo(" · ".join(f"{clave}: {n}" for clave, n in resumen.escritos.items()))
+    # Un enlace sin nodo desaparecería de la matriz sin avisar.
+    for clave, n in resumen.perdidos.items():
+        typer.echo(f"Aviso: {n} {clave} sin enlazar: no existe su requisito o archivo", err=True)
+
+
+@informe_app.command("generar")
+def informe_generar(
+    sistema: Annotated[Path, typer.Argument(help="sistema.json del pipeline (fase 3).")],
+    sarif: Annotated[
+        Path,
+        typer.Option("--sarif", help="Carpeta con un subdirectorio de SARIF por servicio."),
+    ],
+    salida: Annotated[Path, typer.Option("--salida", help="Archivo HTML a generar.")] = Path(
+        "salida/informe/informe_evidencia.html"
+    ),
+    ejecucion: Annotated[
+        str | None,
+        typer.Option("--ejecucion", help="Ejecución de Neo4j: añade la matriz de trazabilidad."),
+    ] = None,
+    intentos: Annotated[
+        Path | None,
+        typer.Option("--intentos", help="intentos.json: añade las métricas de arquitectura."),
+    ] = None,
+    evidencias: Annotated[
+        Path | None,
+        typer.Option("--evidencias", help="Carpeta con gates/ e integracion/ (p. ej. salida)."),
+    ] = None,
+    pdf: Annotated[bool, typer.Option("--pdf", help="Genera también el PDF.")] = False,
+) -> None:
+    """Genera el informe de evidencia en HTML, metricas.json y, con --pdf, el PDF."""
+    from orchestrator.architecture import ResultadoCiclo
+    from orchestrator.knowledge import ErrorGrafo, conectar
+    from orchestrator.knowledge.registro import listar_decisiones
+    from orchestrator.report.datos import construir_informe
+    from orchestrator.report.evidencia import ErrorEvidencia
+    from orchestrator.report.informe import generar_informe
+    from orchestrator.report.matriz import consultar_matriz, listar_iteraciones
+    from orchestrator.report.metricas import calcular_metricas
+    from orchestrator.report.pdf import ErrorPdf, generar_pdf
+
+    informe = construir_informe(sistema, sarif)
+    ciclo = _leer_modelo(ResultadoCiclo, intentos) if intentos else None
+    config = obtener_configuracion()
+    try:
+        if ejecucion:
+            driver = conectar(config)
+            try:
+                db = config.neo4j_database
+                informe.matriz = consultar_matriz(driver, ejecucion, db)
+                informe.decisiones = listar_decisiones(driver, ejecucion, db)
+                informe.iteraciones = listar_iteraciones(driver, ejecucion, db)
+            finally:
+                driver.close()
+        if evidencias:
+            informe.metricas = calcular_metricas(
+                sistema.parent,
+                evidencias,
+                matriz=informe.matriz,
+                ciclo=ciclo,
+                iteraciones=len(informe.iteraciones) if informe.matriz else None,
+            )
+    except (ErrorGrafo, ErrorEvidencia) as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+
+    ruta = generar_informe(informe, salida)
+    typer.echo(f"Informe generado: {ruta}")
+    if informe.metricas:
+        metricas = salida.with_name("metricas.json")
+        metricas.write_text(informe.metricas.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        typer.echo(f"Métricas: {metricas}")
+    typer.echo(
+        f"Servicios: {len(informe.servicios)} · entidades con lógica: "
+        f"{informe.entidades_con_logica}/{informe.total_entidades} · "
+        f"hallazgos: {informe.total_hallazgos}"
+    )
+    if informe.matriz:
+        conteo = informe.matriz.por_cobertura.items()
+        typer.echo("Matriz: " + " · ".join(f"{estado}: {n}" for estado, n in conteo))
+    if pdf:
+        try:
+            typer.echo(f"PDF: {generar_pdf(ruta.read_text('utf-8'), salida.with_suffix('.pdf'))}")
+        except ErrorPdf as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(1) from error
 
 
 if __name__ == "__main__":
