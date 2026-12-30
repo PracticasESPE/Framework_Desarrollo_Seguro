@@ -11,3 +11,7 @@ efcbb40c922947b2cdefb44efc843693dbb465f5:.gitleaksignore:generic-api-key:2
 # No copiar aquí la línea: Gitleaks también escanea este archivo.
 c2da570a541edfb9d3c4429b656456a7b4e99d98:orchestrator/config.py:generic-api-key:87
 31a8afa75002f21d0f35cff28fbee9358836710c:orchestrator/config.py:generic-api-key:87
+# Falso positivo revisado: token inventado (RS256 con una firma de 20 caracteres) de una prueba del
+# verificador de evidencias, que comprueba justamente que un token dentro del artefacto se rechace.
+# No es una credencial. No copiar aquí el valor: Gitleaks también escanea este archivo.
+d2d5da814e989e6cb6d50f9d1f709118a15dc3c9:tests/test_entregable.py:jwt:212

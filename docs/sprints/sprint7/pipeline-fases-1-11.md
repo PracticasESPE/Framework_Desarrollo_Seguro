@@ -65,10 +65,10 @@ El primer PR falló en dos jobs, por causas distintas:
 - **«Gate 1 sobre los servicios generados»:** `public.ecr.aws` contestó
   `TOOMANYREQUESTS: Data limit exceeded` a la descarga de la base de Trivy (límite de descargas
   anónimas del runner compartido) y los tres reintentos fallaron. Es el mismo fallo transitorio de
-  la ejecución de `dev` del 29/12. Ahora la base tiene una lista de orígenes (ECR, ghcr.io y
-  mirror.gcr.io): Trivy pasa al siguiente cuando recibe un 429 o un 5xx. Se comprobó en local con
-  un registro falso que contesta 429 y, después, ghcr.io: Trivy pasó al segundo origen y empezó
-  a bajar la base (la descarga completa no se esperó).
+  la ejecución de `dev` del 29/12. cmacuna7 lo arregló a la vez en `dev` (PR #292): la base se baja
+  de una lista de orígenes (ECR, ghcr.io y mirror.gcr.io) y Trivy pasa al siguiente cuando recibe
+  un 429 o un 5xx. Esta rama tomó esa versión. Antes se comprobó en local con un registro falso que
+  contesta 429: Trivy pasó a ghcr.io y empezó a bajar la base (la descarga completa no se esperó).
 
 ## Lo que no hace
 

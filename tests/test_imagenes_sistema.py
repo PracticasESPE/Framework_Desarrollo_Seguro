@@ -412,22 +412,3 @@ def test_el_comando_sale_con_uno_si_una_imagen_corre_como_root(sistema, tmp_path
     )
 
     assert resultado.exit_code == 1
-
-
-def test_la_base_de_trivy_tiene_origenes_alternativos_si_el_primero_limita_las_descargas(
-    monkeypatch,
-):
-    """public.ecr.aws contesta «TOOMANYREQUESTS» a veces: Trivy debe poder pasar a otro origen."""
-    monkeypatch.delenv("DB_TRIVY", raising=False)
-
-    opciones = imagenes.Opciones(
-        sarif=Path("sarif"), sbom=Path("sbom"), informe=Path("informe"), cache=Path("cache")
-    )
-
-    orden = imagenes._trivy(opciones, [], ["image"])
-
-    variable = next(a for a in orden if a.startswith("TRIVY_DB_REPOSITORY="))
-    origenes = variable.split("=", 1)[1].split(",")
-    assert origenes[0].startswith("public.ecr.aws/")
-    assert len(origenes) >= 2
-    assert all(o.endswith("trivy-db:2") for o in origenes)
