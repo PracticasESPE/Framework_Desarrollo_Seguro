@@ -29,6 +29,9 @@ RAIZ=$PWD
 # Node necesita la ruta nativa: en Git Bash de Windows, /d/... sería D:\d\... (en Linux, igual).
 RAIZ_NODE=$RAIZ
 if command -v cygpath >/dev/null 2>&1; then RAIZ_NODE=$(cygpath -m "$RAIZ"); fi
+# La carpeta de servicios puede venir relativa a la raíz (../x) o absoluta (C:/... o /d/...). Una
+# absoluta no se pega a la raíz: si no, Docker recibe una ruta como /d/.../D:/... y falla (código 125).
+ruta_host() { case "$1" in /*|[A-Za-z]:*) printf "%s" "$1" ;; *) printf "%s" "$RAIZ/$1" ;; esac; }
 
 SERVICIOS=${1:-salida/servicios}
 SARIF_RAIZ=salida/security/sarif/servicios
@@ -131,7 +134,7 @@ trivy_servicio() {
     return
   fi
   docker run --rm -e TRIVY_DB_REPOSITORY="$DB_TRIVY" \
-    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/$out:/salida" \
+    -v "$(ruta_host "$dir"):/servicio:ro" -v "$RAIZ/$out:/salida" \
     -v "$RAIZ/$CACHE:/root/.cache/trivy" "$TRIVY_IMG" "$orden" --timeout "$TIEMPO_TRIVY" "$@" /servicio
 }
 
@@ -162,7 +165,7 @@ semgrep_servicio() {
     return "$codigo"
   fi
   docker run --rm -w /src \
-    -v "$RAIZ/$dir/src:/src/src:ro" -v "$RAIZ/semgrep_rules:/src/semgrep_rules:ro" \
+    -v "$(ruta_host "$dir")/src:/src/src:ro" -v "$RAIZ/semgrep_rules:/src/semgrep_rules:ro" \
     -v "$RAIZ/$out:/salida" "$SEMGREP" \
     semgrep scan "${opciones[@]}" --sarif-output=/salida/semgrep.sarif src
 }
@@ -175,7 +178,7 @@ gitleaks_servicio() {
     return
   fi
   docker run --rm \
-    -v "$RAIZ/$dir:/servicio:ro" -v "$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro" \
+    -v "$(ruta_host "$dir"):/servicio:ro" -v "$RAIZ/scripts/gitleaks-servicios.toml:/gitleaks.toml:ro" \
     -v "$RAIZ/$out:/salida" "$GITLEAKS" \
     "${opciones[@]}" --config /gitleaks.toml --report-path /salida/gitleaks.sarif /servicio
 }
@@ -185,7 +188,7 @@ hadolint_servicio() {
     ( cd "$dir" && hadolint "$@" Dockerfile )
     return
   fi
-  docker run --rm -v "$RAIZ/$dir:/servicio:ro" -w /servicio "$HADOLINT" hadolint "$@" Dockerfile
+  docker run --rm -v "$(ruta_host "$dir"):/servicio:ro" -w /servicio "$HADOLINT" hadolint "$@" Dockerfile
 }
 
 hadolint_sarif() {
