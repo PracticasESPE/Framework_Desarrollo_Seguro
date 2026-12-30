@@ -461,7 +461,7 @@ function simularApi({
     }
     if (recurso === 'requisitos' && requisitos) return Promise.resolve(respuesta(requisitos))
     if (recurso === 'arquitectura' && arquitectura) return Promise.resolve(respuesta(arquitectura))
-    if (recurso === 'requisitos' || recurso === 'arquitectura') {
+    if (['requisitos', 'arquitectura', 'informe'].includes(recurso ?? '')) {
       return Promise.resolve(respuesta({ detail: 'No existe' }, 404))
     }
     return Promise.reject(new Error(`Ruta no simulada: ${ruta}`))

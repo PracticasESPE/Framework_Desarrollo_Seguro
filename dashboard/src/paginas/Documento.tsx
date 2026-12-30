@@ -7,6 +7,7 @@ import {
   type Fase,
 } from '../api'
 import { GestionDocumento } from '../componentes/GestionDocumento'
+import { InformeDocumento } from '../componentes/InformeDocumento'
 import { NombreDocumento } from '../componentes/NombreDocumento'
 import { PanelFase } from '../componentes/PanelFase'
 import { PistaFases } from '../componentes/PistaFases'
@@ -137,6 +138,13 @@ export function Documento(props: Props) {
         />
       ) : (
         <p className="vacio">El pipeline no tiene una fase {activa}.</p>
+      )}
+      {estado?.servicios && (
+        <InformeDocumento
+          id={documento.id}
+          procesando={enCurso !== undefined}
+          version={`${version}|${decisiones}`}
+        />
       )}
       <GestionDocumento
         documento={documento}

@@ -9,11 +9,14 @@ from __future__ import annotations
 import json
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from orchestrator.gates.hallazgos import ORDEN_SEVERIDAD, Hallazgo
 from orchestrator.gates.sarif import leer_carpeta_sarif
+from orchestrator.report.matriz import Matriz
+from orchestrator.report.metricas import Metricas
 
 LOGICA_ACEPTADA = "aceptada"
 
@@ -45,6 +48,11 @@ class Informe(BaseModel):
     documento: str
     compilado: bool
     servicios: list[ServicioInforme]
+    avisos: list[str] = Field(default_factory=list, description="Límites de esta evidencia")
+    metricas: Metricas | None = None
+    matriz: Matriz | None = None
+    decisiones: list[dict[str, Any]] = Field(default_factory=list)
+    iteraciones: list[dict[str, Any]] = Field(default_factory=list)
 
     @property
     def total_entidades(self) -> int:
@@ -96,7 +104,16 @@ def construir_informe(sistema: Path, sarif_raiz: Path) -> Informe:
                 hallazgos_por_herramienta=herramientas,
             )
         )
+    avisos = []
+    origen = Path(datos.get("carpeta") or sistema.parent.name).name
+    if origen != sistema.parent.name:
+        avisos.append(
+            f"La lógica y los pendientes son de la ejecución «{origen}». Los servicios de "
+            f"«{sistema.parent.name}» se volvieron a generar: los gates y las pruebas miden ese "
+            "código, que puede no incluir la lógica del LLM."
+        )
     return Informe(
+        avisos=avisos,
         documento=datos.get("documento", ""),
         compilado=bool(datos.get("compilado", False)),
         servicios=servicios,

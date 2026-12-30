@@ -1,0 +1,11 @@
+# Qué controles de OWASP ASVS exige cada etiqueta de seguridad de un requisito (fase 1).
+# Lo usa la matriz de trazabilidad: (:Requisito)-[:EXIGE]->(:Control).
+# Los identificadores son los de controles/asvs.yaml (lo comprueba tests/test_matriz.py).
+autenticacion: [ASVS-V3.3.1, ASVS-V3.5.3]
+autorizacion: [ASVS-V4.1.1, ASVS-V4.1.3, ASVS-V4.1.5]
+control_acceso_recursos: [ASVS-V4.1.3, ASVS-V4.2.1]
+hash_password: [ASVS-V2.4.1]
+cifrado_transito: [ASVS-V9.1.1, ASVS-V9.2.1]
+validacion_entrada: [ASVS-V5.1.3, ASVS-V5.1.4]
+limite_peticiones: [ASVS-V11.1.4]
+punto_unico_acceso: [ASVS-V1.4.1, ASVS-V1.14.1]

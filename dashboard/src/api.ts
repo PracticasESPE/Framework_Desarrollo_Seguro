@@ -650,6 +650,73 @@ export async function renombrarDocumento(id: string, nombre: string): Promise<Do
   )
 }
 
+export type FormatoInforme = 'html' | 'pdf' | 'json'
+
+export interface GateMedido {
+  gate: number
+  aprobado: boolean
+  /** Por severidad; null si no se conocen todos: no es lo mismo que cero. */
+  hallazgos: Record<string, number> | null
+  exceptuados: number
+  justificacion: string
+}
+
+export interface FilaMatriz {
+  id: string
+  texto: string
+  decisiones: string[]
+  servicios: string[]
+  archivos: string[]
+  controles: string[]
+  cobertura: string
+}
+
+/** Un dato que no existe llega como null («sin datos»), nunca como cero. */
+export interface InformeEvidencia {
+  fecha: string
+  metricas: {
+    seguridad: { gates: GateMedido[] }
+    calidad: {
+      entidades: number
+      entidades_con_logica: number
+      pruebas: number | null
+      pruebas_fallidas: number | null
+    }
+    arquitectura: { requisitos_trazados_pct: number | null }
+    eficiencia: { tokens: number | null }
+  }
+  matriz: {
+    filas: FilaMatriz[]
+    por_cobertura: Record<string, number>
+    explicacion: Record<string, string>
+  } | null
+  avisos: string[]
+  formatos: FormatoInforme[]
+  /** false si una fase cambió algo después de generarlo. */
+  vigente: boolean
+}
+
+/** El último informe del documento; null si todavía no se ha generado. */
+export async function obtenerInforme(id: string): Promise<InformeEvidencia | null> {
+  const respuesta = await fetch(`/documentos/${encodeURIComponent(id)}/informe`)
+  if (respuesta.status === 404) return null
+  return leer<InformeEvidencia>(respuesta)
+}
+
+export async function generarInforme(id: string): Promise<InformeEvidencia> {
+  return leer<InformeEvidencia>(
+    await fetch(`/documentos/${encodeURIComponent(id)}/informe`, { method: 'POST' }),
+  )
+}
+
+export async function descargarInforme(id: string, formato: FormatoInforme): Promise<Blob> {
+  const respuesta = await fetch(
+    `/documentos/${encodeURIComponent(id)}/informe/descarga?formato=${formato}`,
+  )
+  await comprobarRespuesta(respuesta)
+  return respuesta.blob()
+}
+
 export interface EspacioDocumento {
   bytes: number
   generaciones: number

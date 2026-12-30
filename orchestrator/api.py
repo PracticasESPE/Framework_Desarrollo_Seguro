@@ -98,6 +98,7 @@ from orchestrator.fases import FASES, Fase
 from orchestrator.gates.ejecucion import gate1_disponible, gate2_disponible
 from orchestrator.gates.revision import ARCHIVO_GATE1, ResultadoGate1
 from orchestrator.generation.sistema import ARCHIVO_RESUMEN, ResultadoSistema
+from orchestrator.informe_documento import router as router_informe
 from orchestrator.ingest.requisito import ModeloRequisitos
 from orchestrator.llm import ProveedorLLM, crear_proveedor
 from orchestrator.refinement import correcciones as correcciones_fase6
@@ -1060,5 +1061,6 @@ def montar_dashboard(aplicacion: FastAPI, carpeta: Path = DASHBOARD) -> bool:
 app.include_router(router_acceso)
 app.include_router(motor)
 app.include_router(router_archivos)
+app.include_router(router_informe)
 app.include_router(router_documentacion)
 montar_dashboard(app)
