@@ -50,6 +50,7 @@ CARPETAS_DEL_ARTEFACTO = (
     "integracion/",
     "imagenes/",
     "dast/",
+    "informe/",
     "sbom/sistema/",
     "sistema/docker-compose.yml",
     "sistema/gate1.json",
@@ -151,6 +152,13 @@ def _problema_de_json(ruta: Path) -> str | None:
     return _documento(ruta)[1]
 
 
+def _problema_de_pdf(ruta: Path) -> str | None:
+    if not ruta.is_file():
+        return "no existe"
+    with ruta.open("rb") as archivo:
+        return None if archivo.read(5) == b"%PDF-" else "no es un PDF"
+
+
 def _problema_de_texto(ruta: Path) -> str | None:
     if not ruta.is_file():
         return "no existe"
@@ -202,6 +210,12 @@ def _de_las_fases(salida: Path) -> Iterator[Comprobacion]:
     for carpeta in ("imagenes", "dast"):
         yield _comprobar("Informes", salida, f"{carpeta}/resumen.json", _problema_de_json)
         yield _comprobar("Informes", salida, f"{carpeta}/informe.md", _problema_de_texto)
+    yield _comprobar(
+        "Informe de evidencia", salida, "informe/informe_evidencia.html", _problema_de_texto
+    )
+    yield _comprobar(
+        "Informe de evidencia", salida, "informe/informe_evidencia.pdf", _problema_de_pdf
+    )
     for archivo in ("gate1.json", "e2e/reporte/resumen.json", "contrato/resumen.json"):
         yield _comprobar("Pruebas y gate 1", sistema, archivo, _problema_de_json)
     yield _comprobar("Pruebas y gate 1", sistema, "docker-compose.yml", _problema_de_texto)

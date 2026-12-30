@@ -28,7 +28,7 @@ o una contraseña dentro del artefacto pasarían sin que nadie lo notara. La ver
 | SARIF del Gate 1 (6 herramientas por servicio) | Lo mismo | Roto: falla. Ausente: advertencia, porque la herramienta caída ya la cuenta OPA |
 | SBOM | CycloneDX con `specVersion` y al menos un componente, uno por servicio | Falla |
 | Decisiones de OPA | `gate2.json` y `gate3.json` con la decisión «aprobado» | Falla |
-| Informes y pruebas | `resumen.json` e `informe.md` de las fases 10 y 11, `gate1.json`, `docker-compose.yml`, resúmenes e2e y de contrato | Falla |
+| Informes y pruebas | `resumen.json` e `informe.md` de las fases 10 y 11, el informe de evidencia (HTML y un PDF de verdad), `gate1.json`, `docker-compose.yml`, resúmenes e2e y de contrato | Falla |
 | Secretos | Ningún valor del `.env` del sistema, ningún token JWT y ningún `.env` en lo que se sube | Falla |
 
 La lista de servicios sale de `sistema.json`, no de los archivos que hay: lo que falta es una
@@ -38,6 +38,8 @@ workflow: si una dejara de subirse, la verificación revisaría algo que no lleg
 
 El **manifiesto** (`manifiesto.json`) lista cada archivo del artefacto con su tamaño y su SHA-256:
 sirve para comprobar después que lo descargado es lo que produjo el pipeline.
+
+El paso va **después** del informe de evidencia, para que el manifiesto lo cubra.
 
 La verificación corre aunque una fase haya fallado (`!cancelled()`), y su resultado no se ignora:
 si el entregable no sirve, el job falla.
@@ -51,6 +53,22 @@ si el entregable no sirve, el job falla.
   los informes y las decisiones de los gates 2 y 3 que no existen.
 - En los reportes de la fase 11 de un sistema real no hay ningún token JWT ni cabecera
   `Authorization`: ZAP y Nuclei no dejan el token en sus reportes.
+
+## Un fallo de CI que apareció al abrir el PR
+
+El primer PR falló en dos jobs, por causas distintas:
+
+- **«Pipeline por fases»:** una prueba mía exigía que el artefacto subiera exactamente mis
+  carpetas, y `dev` ya traía `salida/informe/` (el informe de evidencia de cmacuna7). El CI prueba
+  la fusión con `dev`, no la rama sola. Se fusionó `dev`, `informe/` entró en la verificación
+  (HTML y PDF) y el paso se movió después del informe.
+- **«Gate 1 sobre los servicios generados»:** `public.ecr.aws` contestó
+  `TOOMANYREQUESTS: Data limit exceeded` a la descarga de la base de Trivy (límite de descargas
+  anónimas del runner compartido) y los tres reintentos fallaron. Es el mismo fallo transitorio de
+  la ejecución de `dev` del 29/12. Ahora la base tiene una lista de orígenes (ECR, ghcr.io y
+  mirror.gcr.io): Trivy pasa al siguiente cuando recibe un 429 o un 5xx. Se comprobó en local con
+  un registro falso que contesta 429 y, después, ghcr.io: Trivy pasó al segundo origen y empezó
+  a bajar la base (la descarga completa no se esperó).
 
 ## Lo que no hace
 

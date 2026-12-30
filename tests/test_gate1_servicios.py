@@ -399,3 +399,13 @@ def test_jest_comprueba_los_tipos(tmp_path: Path):
     # Ninguna otra transformación puede quitarle a ts-jest el código del servicio.
     codigo = "src/pedidos/pedidos.service.ts"
     assert not [patron for patron in transformaciones if re.search(patron, codigo)]
+
+
+def test_la_base_de_trivy_pasa_a_otro_origen_si_el_primero_limita_las_descargas():
+    script = (RAIZ / "scripts" / "gate1-servicios.sh").read_text(encoding="utf-8")
+    predeterminado = re.search(r"DB_TRIVY=\$\{DB_TRIVY:-([^}]+)\}", script)
+
+    assert predeterminado
+    origenes = predeterminado.group(1).split(",")
+    assert origenes[0].startswith("public.ecr.aws/")
+    assert any(o.startswith("ghcr.io/") for o in origenes)

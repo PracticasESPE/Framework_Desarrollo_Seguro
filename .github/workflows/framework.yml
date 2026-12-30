@@ -857,17 +857,6 @@ jobs:
         if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
         run: uv run framework gates decidir --gate 3 --sistema salida/sistema --sin-grafo
 
-      # Que el pipeline termine en verde no dice que sus evidencias sirvan: aquí se comprueba que
-      # cada SARIF lo acepte GitHub, que cada SBOM describa componentes, que los gates 2 y 3
-      # aprobaran y que ni el .env ni un token viajen en el artefacto. Deja el manifiesto con el
-      # SHA-256 de cada archivo. Corre aunque una fase haya fallado: una evidencia que falta es
-      # una falla del entregable, no un hueco.
-      - name: Verificación de las evidencias, SARIF, SBOM y entregable
-        if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
-        run: |
-          set -o pipefail
-          uv run framework integracion entregable salida | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Resumen de la integración
         if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
         run: |
@@ -936,6 +925,17 @@ jobs:
             --ejecucion "$(sed -n 's/^Ejecución: //p' registro-informe.txt)" --pdf \
             | tee -a "$GITHUB_STEP_SUMMARY"
           docker stop neo4j-informe
+
+      # Que el pipeline termine en verde no dice que sus evidencias sirvan: aquí se comprueba que
+      # cada SARIF lo acepte GitHub, que cada SBOM describa componentes, que los gates 2 y 3
+      # aprobaran y que ni el .env ni un token viajen en el artefacto. Deja el manifiesto con el
+      # SHA-256 de cada archivo. Va después del informe de evidencia, para cubrirlo, y corre aunque una fase haya fallado: una evidencia que falta es
+      # una falla del entregable, no un hueco.
+      - name: Verificación de las evidencias, SARIF, SBOM y entregable
+        if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
+        run: |
+          set -o pipefail
+          uv run framework integracion entregable salida | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Estado y registros si algo falló
         if: ${{ failure() && hashFiles('salida/sistema/docker-compose.yml') != '' }}

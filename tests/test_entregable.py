@@ -65,6 +65,8 @@ def _evidencias(salida: Path, servicios=SERVICIOS) -> None:
     aprobado = json.dumps({"decision": {"aprobado": True, "justificacion": "ok"}})
     _escribir(salida / "gates" / "sistema" / "gate2.json", aprobado)
     _escribir(salida / "gates" / "sistema" / "gate3.json", aprobado)
+    _escribir(salida / "informe" / "informe_evidencia.html", "<h1>Informe</h1>")
+    (salida / "informe" / "informe_evidencia.pdf").write_bytes(b"%PDF-1.7\n")
     sistema = salida / "sistema"
     _escribir(sistema / "gate1.json", json.dumps({"servicios": []}))
     _escribir(sistema / "docker-compose.yml", "services: {}\n")
@@ -173,6 +175,16 @@ def test_una_decision_de_gate_rechazada_es_una_falla(salida):
     _escribir(salida / "gates/sistema/gate3.json", rechazo)
 
     assert _fallas(salida) == ["Decisiones de OPA: gate3.json"]
+
+
+def test_el_informe_de_evidencia_debe_existir_y_el_pdf_ser_un_pdf(salida):
+    (salida / "informe/informe_evidencia.html").unlink()
+    _escribir(salida / "informe/informe_evidencia.pdf", "esto no es un PDF")
+
+    assert _fallas(salida) == [
+        "Informe de evidencia: informe/informe_evidencia.html",
+        "Informe de evidencia: informe/informe_evidencia.pdf",
+    ]
 
 
 def test_el_gate_1_sin_una_herramienta_es_advertencia_y_no_falla(salida):

@@ -327,12 +327,14 @@ def test_los_sarif_del_dast_se_publican_con_la_categoria_que_trae_cada_uno():
     assert "category" not in publicar["with"]
 
 
-def test_la_verificacion_de_las_evidencias_corre_tras_la_fase_11_y_antes_de_subir_el_artefacto():
+def test_la_verificacion_de_las_evidencias_corre_tras_el_informe_y_antes_de_subir_el_artefacto():
     pasos = _job()["steps"]
     nombres = [p.get("name", "") for p in pasos]
     verificacion = next(i for i, n in enumerate(nombres) if n.startswith("Verificación de las"))
 
-    assert nombres.index("Decisión OPA: Gate 3 del sistema") < verificacion
+    informe = next(i for i, n in enumerate(nombres) if n.startswith("Informe de evidencia"))
+    # Después del Gate 3 y del informe de evidencia: el manifiesto tiene que cubrirlo todo.
+    assert nombres.index("Decisión OPA: Gate 3 del sistema") < informe < verificacion
     assert verificacion < nombres.index("Guardar las evidencias como artefacto")
     assert "framework integracion entregable salida" in pasos[verificacion]["run"]
     # Corre aunque una fase haya fallado y no se puede ignorar su resultado.
