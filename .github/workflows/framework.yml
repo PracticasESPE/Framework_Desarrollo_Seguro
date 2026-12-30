@@ -227,7 +227,7 @@ jobs:
 
       - name: "Fase 7: Integración de microservicios"
         run: |
-          echo "El sistema generado se integra y se prueba en el job «Pipeline de las fases 1–9»"
+          echo "El sistema generado se integra y se prueba en el job «Pipeline de las fases 1–11»"
           uv run python -m orchestrator.notify.cli omitir "Fase 7: Integración"
 
       - name: Instalar Spectral (Gate 2)
@@ -664,7 +664,7 @@ jobs:
   # Los servicios salen solo de la plantilla: la lógica que escribió el LLM no está guardada en el
   # repositorio, así que este job no dice nada sobre la calidad de ese código.
   pipeline-sistema:
-    name: Pipeline de las fases 1–9
+    name: Pipeline de las fases 1–11
     if: github.event_name != 'workflow_dispatch' || inputs.documento == 'ninguno'
     runs-on: ubuntu-24.04
     # Última ejecución verde, medida: 16 min con la fase 10. El DAST (ZAP hasta 4 min más Nuclei,
@@ -857,6 +857,17 @@ jobs:
         if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
         run: uv run framework gates decidir --gate 3 --sistema salida/sistema --sin-grafo
 
+      # Que el pipeline termine en verde no dice que sus evidencias sirvan: aquí se comprueba que
+      # cada SARIF lo acepte GitHub, que cada SBOM describa componentes, que los gates 2 y 3
+      # aprobaran y que ni el .env ni un token viajen en el artefacto. Deja el manifiesto con el
+      # SHA-256 de cada archivo. Corre aunque una fase haya fallado: una evidencia que falta es
+      # una falla del entregable, no un hueco.
+      - name: Verificación de las evidencias, SARIF, SBOM y entregable
+        if: ${{ !cancelled() && hashFiles('salida/sistema/sistema.json') != '' }}
+        run: |
+          set -o pipefail
+          uv run framework integracion entregable salida | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Resumen de la integración
         if: ${{ !cancelled() && hashFiles('salida/integracion/*.txt') != '' }}
         run: |
@@ -937,7 +948,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: pipeline-fases-1-9
+          name: pipeline-fases-1-11
           path: |
             salida/requisitos/
             salida/arquitectura/
@@ -955,6 +966,7 @@ jobs:
             salida/sistema/refinamiento.json
             salida/sistema/e2e/reporte/
             salida/sistema/contrato/
+            salida/entregable/
           if-no-files-found: warn
 
       - name: Apagar el sistema
