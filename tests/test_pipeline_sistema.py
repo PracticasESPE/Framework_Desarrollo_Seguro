@@ -1,4 +1,4 @@
-"""El job «Pipeline de las fases 1–9»: el sistema generado, levantado, integrado y probado.
+"""El job «Pipeline de las fases 1–11»: el sistema generado, levantado, integrado y probado.
 
 Se comprueba la forma del workflow (orden de las fases, gates antes de levantar y evidencias sin
 secretos) y que la fase 4 por línea de comandos deje lo que necesita la fase 5.
@@ -199,8 +199,8 @@ def test_la_fase_4_deja_el_gate1_json_que_lee_la_fase_5(tmp_path):
 # --- La fase 9 completa, los tiempos y la caché (#104) -----------------------------------------
 
 
-def test_el_job_se_llama_pipeline_de_las_fases_1_a_9():
-    assert _job()["name"] == "Pipeline de las fases 1–9"
+def test_el_job_se_llama_pipeline_de_las_fases_1_a_11():
+    assert _job()["name"] == "Pipeline de las fases 1–11"
 
 
 def test_las_pruebas_de_contrato_van_con_el_sistema_levantado_y_antes_del_limite_de_peticiones():
@@ -325,3 +325,18 @@ def test_los_sarif_del_dast_se_publican_con_la_categoria_que_trae_cada_uno():
     assert publicar["uses"].startswith("github/codeql-action/upload-sarif")
     assert publicar["with"]["sarif_file"] == "salida/security/sarif/sistema/dast"
     assert "category" not in publicar["with"]
+
+
+def test_la_verificacion_de_las_evidencias_corre_tras_el_informe_y_antes_de_subir_el_artefacto():
+    pasos = _job()["steps"]
+    nombres = [p.get("name", "") for p in pasos]
+    verificacion = next(i for i, n in enumerate(nombres) if n.startswith("Verificación de las"))
+
+    informe = next(i for i, n in enumerate(nombres) if n.startswith("Informe de evidencia"))
+    # Después del Gate 3 y del informe de evidencia: el manifiesto tiene que cubrirlo todo.
+    assert nombres.index("Decisión OPA: Gate 3 del sistema") < informe < verificacion
+    assert verificacion < nombres.index("Guardar las evidencias como artefacto")
+    assert "framework integracion entregable salida" in pasos[verificacion]["run"]
+    # Corre aunque una fase haya fallado y no se puede ignorar su resultado.
+    assert "!cancelled()" in pasos[verificacion]["if"]
+    assert "continue-on-error" not in pasos[verificacion]

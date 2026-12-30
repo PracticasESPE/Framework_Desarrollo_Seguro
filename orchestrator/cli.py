@@ -2881,6 +2881,36 @@ def integracion_dast(
     )
 
 
+@integracion_app.command("entregable")
+def integracion_entregable(
+    salida: Annotated[
+        Path | None,
+        typer.Argument(help="Carpeta con las evidencias (por defecto, la de salida del motor)."),
+    ] = None,
+) -> None:
+    """Verifica las evidencias del pipeline: SARIF, SBOM, decisiones y secretos (#117).
+
+    Deja `entregable/manifiesto.json` (cada archivo con su SHA-256) y `entregable/informe.md`.
+    Sale con código 1 si falta una evidencia obligatoria, si un SARIF o un SBOM no sirven, si un
+    gate no aprobó o si el artefacto lleva un secreto.
+    """
+    from orchestrator.integration import entregable
+    from orchestrator.integration.compose import ErrorIntegracion
+
+    carpeta = salida or obtener_configuracion().directorio_salida
+    try:
+        verificacion = entregable.verificar_entregable(carpeta)
+    except ErrorIntegracion as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(1) from error
+    destino = carpeta / entregable.CARPETA_DEL_ENTREGABLE
+    entregable.escribir_verificacion(verificacion, destino)
+    typer.echo((destino / "informe.md").read_text(encoding="utf-8"))
+    typer.echo(f"Manifiesto e informe en {destino.as_posix()}")
+    if not verificacion.aprobado:
+        raise typer.Exit(1)
+
+
 @integracion_app.command("calibrar")
 def integracion_calibrar(
     objetivo: Annotated[

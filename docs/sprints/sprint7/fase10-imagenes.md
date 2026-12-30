@@ -68,7 +68,7 @@ así los seis se publican en Code scanning en una sola subida.
 
 El job `pipeline-sistema` ejecuta la fase después de las pruebas de la fase 9 y del límite de
 peticiones del gateway. Sube los SARIF a Code scanning, la tabla al resumen de la ejecución y las
-tres carpetas de evidencias al artefacto `pipeline-fases-1-9`.
+tres carpetas de evidencias al artefacto `pipeline-fases-1-11` (antes `pipeline-fases-1-9`).
 
 ## Resultado medido
 
