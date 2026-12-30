@@ -9,7 +9,9 @@
 # un servicio y una alerta concretos: ZAP no encuentra siempre las mismas en sus 4 minutos de
 # escaneo activo, así que se listan todas las que ya aparecieron.
 #
-# Aprobadas por el responsable del proyecto el 29/12/2026 (issue #113).
+# Aprobadas por el responsable del proyecto el 29/12/2026 (issue #113). La de gestion se añadió el
+# mismo día, con la misma aprobación y el mismo motivo, al activar el vector de la ruta de la URL en
+# ZAP (issue #115).
 #
 # Comprobación (29/12/2026, sistema de citas médicas): POST /api/citas/especialidad y /sede con
 # nombre = "1' OR '1'='1" responde 201 y se guarda como texto literal (consulta parametrizada);
@@ -47,4 +49,14 @@ excepciones:
     motivo: >-
       Falso positivo de Path Traversal: el valor «/sede» no accede a ningún archivo; la diferencia
       de respuesta es el 409 de la clave única de «nombre».
+    caduca: 2027-01-28
+  - huella: "zap:zapHallazgo/v1:3e1c3c2eb3e54ed433e4471a6dee3f77"
+    servicio: gestion
+    regla: ZAP-6-5
+    ubicacion: api/gestion/sede
+    motivo: >-
+      Falso positivo de Path Traversal: el valor «sede» (o con una barra) no accede a ningún
+      archivo; la diferencia de respuesta es el 409 de la clave única de «nombre». Comprobado a
+      mano el 29/12/2026: 201 la primera vez, 409 la segunda y 201 con «\nombre» guardado como
+      texto.
     caduca: 2027-01-28

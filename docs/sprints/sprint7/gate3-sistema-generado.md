@@ -37,9 +37,10 @@ huella, el servicio, la regla, la ubicación, el motivo y una **fecha de caducid
 - cada alerta exceptuada sale como **advertencia** (`gate3.excepcion`) y queda en
   `exceptuados` del `gate3.json`, con su motivo y su fecha.
 
-Hoy hay cuatro entradas, todas de `citas`, aprobadas por el responsable del proyecto el 29/12/2026
-y válidas hasta el 28/1/2027. Son falsos positivos de ZAP en los endpoints `POST
-/api/citas/especialidad` y `/sede`:
+Hoy hay cinco entradas, aprobadas por el responsable del proyecto el 29/12/2026 y válidas hasta el
+28/1/2027: cuatro de `citas` (los endpoints `POST /api/citas/especialidad` y `/sede`) y una de
+`gestion` (`POST /api/gestion/sede`), que apareció al activar en ZAP el vector de la ruta de la URL
+([calibración, #115](calibracion-dast.md)). Son falsos positivos de ZAP:
 
 - `ZAP-40018` (inyección SQL) y `ZAP-6-5` (Path Traversal) salen de que ZAP toma como señal la
   diferencia entre el `201` de la primera petición y el `409` de las siguientes, que es la clave
@@ -55,7 +56,8 @@ La excepción no se renueva sola: al caducar hay que revisar la alerta o justifi
   219. Pruebas agregadas: 374, 0 fallidas.
 - Imágenes: sin CVE altas ni críticas en los seis servicios (con la excepción de caducidad de
   `libc6` ya vigente en `.trivyignore.yaml`).
-- DAST: Nuclei no encontró nada en los seis; ZAP solo encontró las cuatro alertas de `citas`.
+- DAST: Nuclei no encontró nada en los seis; ZAP solo encontró las cuatro alertas de `citas` (con
+  el vector de la ruta, también una de `gestion`: ver la calibración).
 - Sin excepciones: **RECHAZADO**, con `gate3.dast` incumplido (4 bloqueantes). Con las excepciones:
   **APROBADO**, 5 de 5 criterios y 4 advertencias.
 
